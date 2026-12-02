@@ -168,11 +168,11 @@ function createWindow(): void {
   const preloadJs = path.join(MAIN_DIR, "../preload/index.js");
   const preloadPath = fs.existsSync(preloadMjs) ? preloadMjs : preloadJs;
 
-  const leafIcoPath = path.resolve(MAIN_DIR, "../../resources/myvibe-leaf.ico");
+  const folioIcoPath = path.resolve(MAIN_DIR, "../../resources/myvibe-folio.ico");
   const icoPath = path.resolve(MAIN_DIR, "../../resources/myvibe.ico");
   const pngPath = path.resolve(MAIN_DIR, "../../resources/myvibe.png");
-  const iconPath = fs.existsSync(leafIcoPath)
-    ? leafIcoPath
+  const iconPath = fs.existsSync(folioIcoPath)
+    ? folioIcoPath
     : fs.existsSync(icoPath)
       ? icoPath
       : fs.existsSync(pngPath)

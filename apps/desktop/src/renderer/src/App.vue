@@ -33,7 +33,7 @@
         >
           <div class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 256 256" width="30" height="30" fill="none">
-              <rect x="6" y="6" width="244" height="244" rx="64" fill="#181F2B" stroke="#3A4350" stroke-width="6" />
+              <rect x="6" y="6" width="244" height="244" rx="64" fill="#161D29" stroke="#3A4350" stroke-width="6" />
               <path
                 d="M66 190 C66 108 118 62 191 61 C191 138 142 189 66 190 Z"
                 stroke="#FFFFFF"
@@ -48,7 +48,7 @@
                 stroke-linecap="round"
                 stroke-linejoin="round"
               />
-              <circle cx="181" cy="182" r="20" fill="#14B8A6" />
+              <circle cx="181" cy="182" r="20" fill="#FFFFFF" />
             </svg>
           </div>
           <div class="brand-text">
