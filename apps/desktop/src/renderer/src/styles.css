@@ -197,6 +197,11 @@ body,
     background: var(--btn-ink);
   }
 
+  .app-shell.is-collapsed .sidebar-resizer {
+    display: none;
+    pointer-events: none;
+  }
+
   .app-shell.is-collapsed .sidebar {
     width: 68px;
     padding-left: 10px;

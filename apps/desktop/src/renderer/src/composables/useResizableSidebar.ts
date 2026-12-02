@@ -1,15 +1,14 @@
 /**
  * 高性能可拖拽侧边栏组合式逻辑（rAF 合并合帧 + PointerCapture + 直接写 CSS 变量）：
+ * - 仅在展开态下允许手动拖拽拉伸；收起态严格锁定 68px 窄图标栏并禁用拖拽，折叠/展开仅由顶部 Logo 触发
  * - 拖拽期间不触发 Vue 响应式重渲染、不写 localStorage，并临时关闭 CSS transition 消除滞后回弹感
- * - 收起态向右拖拽跨过阈值自动无缝展开，松手后仅持久化并派发一次 window resize 事件
+ * - 松手后仅持久化并派发一次 window resize 事件；双击分隔线可恢复默认宽度
  */
 import { onBeforeUnmount, ref } from "vue";
 
 const DEFAULT_WIDTH = 214;
 const MIN_WIDTH = 168;
 const MAX_WIDTH = 340;
-const COLLAPSED_WIDTH = 68;
-const EXPAND_DRAG_THRESHOLD = 124;
 
 const STORAGE_WIDTH_KEY = "myvibe:sidebar-width";
 const STORAGE_COLLAPSED_KEY = "myvibe:sidebar-collapsed";
@@ -38,6 +37,7 @@ export function useResizableSidebar() {
   }
 
   function resetSidebarWidth() {
+    if (collapsed.value) return;
     sidebarWidth.value = DEFAULT_WIDTH;
     localStorage.setItem(STORAGE_WIDTH_KEY, String(DEFAULT_WIDTH));
     shellRef.value?.style.setProperty("--sidebar-width", `${DEFAULT_WIDTH}px`);
@@ -45,7 +45,8 @@ export function useResizableSidebar() {
   }
 
   function onResizeStart(e: PointerEvent) {
-    if (e.button !== 0) return;
+    // 缩小收起态锁定为固定窄图标栏，不允许拖拽拉伸
+    if (e.button !== 0 || collapsed.value) return;
     e.preventDefault();
 
     activeCleanup?.();
@@ -61,11 +62,10 @@ export function useResizableSidebar() {
     }
 
     const startX = e.clientX;
-    const startWidth = collapsed.value ? COLLAPSED_WIDTH : sidebarWidth.value;
-    const wasCollapsed = collapsed.value;
+    const startWidth = sidebarWidth.value;
 
     let rafId = 0;
-    let latestWidth = sidebarWidth.value;
+    let latestWidth = startWidth;
     let hasMoved = false;
 
     isResizing.value = true;
@@ -75,16 +75,9 @@ export function useResizableSidebar() {
     };
 
     const onPointerMove = (moveEvent: PointerEvent) => {
-      const rawWidth = startWidth + (moveEvent.clientX - startX);
-      if (wasCollapsed && collapsed.value && rawWidth >= EXPAND_DRAG_THRESHOLD) {
-        collapsed.value = false;
-        localStorage.setItem(STORAGE_COLLAPSED_KEY, "0");
-      }
-
       if (collapsed.value) return;
-
       hasMoved = true;
-      latestWidth = clampWidth(rawWidth);
+      latestWidth = clampWidth(startWidth + (moveEvent.clientX - startX));
 
       // 每帧最多调度 1 次 CSS 自定义属性写入，避免高频 pointermove 引起连续重排掉帧
       if (rafId === 0) {

@@ -81,8 +81,9 @@
         </nav>
       </aside>
 
-      <!-- 高性能手动拖拽拉伸热区（置于 sidebar 外侧避免被 overflow:hidden 裁切） -->
+      <!-- 高性能手动拖拽拉伸热区（仅展开态可用；收起态锁定窄栏禁止拖拽） -->
       <div
+        v-if="!collapsed"
         class="sidebar-resizer"
         role="separator"
         aria-orientation="vertical"
