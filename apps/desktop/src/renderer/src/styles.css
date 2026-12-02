@@ -528,3 +528,32 @@ body,
   z-index: 50;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
 }
+
+.toast.is-error {
+  background: var(--danger-text);
+}
+
+.file-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.file-tab {
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-2);
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-family: Consolas, monospace;
+  cursor: pointer;
+}
+
+.file-tab.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}

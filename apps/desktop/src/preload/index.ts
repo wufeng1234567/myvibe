@@ -1,52 +1,62 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
+
+function invokeIpc<K extends IpcChannel>(
+  channel: K,
+  ...args: IpcContract[K]["args"]
+): Promise<IpcContract[K]["result"]> {
+  return ipcRenderer.invoke(channel, ...args) as Promise<IpcContract[K]["result"]>;
+}
 
 const api = {
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
-  getStatus: () => ipcRenderer.invoke("status:get"),
+  getStatus: () => invokeIpc(IPC_CHANNELS.STATUS_GET),
   checkOutboundSecurity: (includeVaultCompanionNotes = true) =>
-    ipcRenderer.invoke("security:checkOutbound", includeVaultCompanionNotes),
+    invokeIpc(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, includeVaultCompanionNotes),
 
   // Vault
-  listVaultFiles: (filters?: Record<string, string>) => ipcRenderer.invoke("vault:list", filters),
-  searchVault: (opts: { query: string; subKind?: string; tag?: string; limit?: number }) =>
-    ipcRenderer.invoke("vault:search", opts),
-  getVaultDetail: (id: string) => ipcRenderer.invoke("vault:detail", id),
+  listVaultFiles: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_LIST]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_LIST, ...args),
+  searchVault: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_SEARCH]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_SEARCH, ...args),
+  getVaultDetail: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DETAIL, id),
   readFileChunk: (id: string, chunkIndex: number) =>
-    ipcRenderer.invoke("vault:readChunk", id, chunkIndex),
-  ingestVaultFiles: (payload: { paths: string[]; sourceMode: "managed" | "linked"; tags?: string[] }) =>
-    ipcRenderer.invoke("vault:ingestFiles", payload),
-  ingestVaultDir: (payload: {
-    dirPath: string;
-    sourceMode: "managed" | "linked";
-    tags?: string[];
-    recursive?: boolean;
-  }) => ipcRenderer.invoke("vault:ingestDir", payload),
-  saveLightText: (id: string, content: string) => ipcRenderer.invoke("vault:saveInline", id, content),
-  getCompanionNote: (id: string) => ipcRenderer.invoke("vault:getCompanion", id),
+    invokeIpc(IPC_CHANNELS.VAULT_READ_CHUNK, id, chunkIndex),
+  ingestVaultFiles: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_INGEST_FILES]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_INGEST_FILES, ...args),
+  ingestVaultDir: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_INGEST_DIR]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_INGEST_DIR, ...args),
+  refreshVaultHealth: () => invokeIpc(IPC_CHANNELS.VAULT_REFRESH_HEALTH),
+  saveLightText: (id: string, content: string) => invokeIpc(IPC_CHANNELS.VAULT_SAVE_INLINE, id, content),
+  getCompanionNote: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_GET_COMPANION, id),
   saveCompanionNote: (id: string, markdown: string, tags?: string[]) =>
-    ipcRenderer.invoke("vault:saveCompanion", id, markdown, tags),
-  relocateVaultFile: (id: string, newPath: string) =>
-    ipcRenderer.invoke("vault:relocate", id, newPath),
-  deleteVaultFile: (id: string) => ipcRenderer.invoke("vault:delete", id),
+    invokeIpc(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
+  relocateVaultFile: (id: string, newPath: string) => invokeIpc(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
+  deleteVaultFile: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DELETE, id),
 
   // Bricks & Notes
-  listBricks: (opts?: { query?: string; category?: string }) => ipcRenderer.invoke("bricks:list", opts),
-  getBrick: (id: string, includeFiles = true) => ipcRenderer.invoke("bricks:get", id, includeFiles),
-  publishBrick: (payload: Record<string, unknown>) => ipcRenderer.invoke("bricks:publish", payload),
-  deleteBrick: (id: string) => ipcRenderer.invoke("bricks:delete", id),
+  listBricks: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_LIST]["args"]) =>
+    invokeIpc(IPC_CHANNELS.BRICKS_LIST, ...args),
+  getBrick: (id: string, includeFiles = true) => invokeIpc(IPC_CHANNELS.BRICKS_GET, id, includeFiles),
+  publishBrick: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_PUBLISH]["args"]) =>
+    invokeIpc(IPC_CHANNELS.BRICKS_PUBLISH, ...args),
+  deleteBrick: (id: string) => invokeIpc(IPC_CHANNELS.BRICKS_DELETE, id),
 
-  listNotes: (opts?: { query?: string; topic?: string }) => ipcRenderer.invoke("notes:list", opts),
-  getNote: (id: string) => ipcRenderer.invoke("notes:get", id),
-  saveNote: (payload: Record<string, unknown>) => ipcRenderer.invoke("notes:save", payload),
-  deleteNote: (id: string) => ipcRenderer.invoke("notes:delete", id),
+  listNotes: (...args: IpcContract[typeof IPC_CHANNELS.NOTES_LIST]["args"]) =>
+    invokeIpc(IPC_CHANNELS.NOTES_LIST, ...args),
+  getNote: (id: string) => invokeIpc(IPC_CHANNELS.NOTES_GET, id),
+  saveNote: (...args: IpcContract[typeof IPC_CHANNELS.NOTES_SAVE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.NOTES_SAVE, ...args),
+  deleteNote: (id: string) => invokeIpc(IPC_CHANNELS.NOTES_DELETE, id),
 
   // Export & Native Shell
-  exportBundle: (opts: Record<string, unknown>) => ipcRenderer.invoke("bundle:export", opts),
-  importBundle: (srcDir: string) => ipcRenderer.invoke("bundle:import", srcDir),
-  openPath: (targetPath: string) => ipcRenderer.invoke("shell:openPath", targetPath),
-  showItemInFolder: (targetPath: string) => ipcRenderer.invoke("shell:showItemInFolder", targetPath),
-  pickFiles: () => ipcRenderer.invoke("dialog:pickFiles"),
-  pickDirectory: (title?: string) => ipcRenderer.invoke("dialog:pickDirectory", title)
+  exportBundle: (...args: IpcContract[typeof IPC_CHANNELS.BUNDLE_EXPORT]["args"]) =>
+    invokeIpc(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
+  importBundle: (srcDir: string) => invokeIpc(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
+  openAsset: (assetId: string) => invokeIpc(IPC_CHANNELS.SHELL_OPEN_ASSET, assetId),
+  revealAsset: (assetId: string) => invokeIpc(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
+  pickFiles: () => invokeIpc(IPC_CHANNELS.DIALOG_PICK_FILES),
+  pickDirectory: (title?: string) => invokeIpc(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)
 };
 
 contextBridge.exposeInMainWorld("myvibe", api);

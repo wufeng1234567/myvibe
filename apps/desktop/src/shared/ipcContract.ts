@@ -1,0 +1,169 @@
+import type {
+  BrickFileEntry,
+  BrickMeta,
+  ExportBundleOptions,
+  ExportBundleResult,
+  ExtractedChunk,
+  NoteMeta,
+  OutboundSecurityReport,
+  PublishBrickPayload,
+  PublishBrickResult,
+  SaveNotePayload,
+  SaveNoteResult,
+  SourceMode,
+  VaultAsset,
+  VaultFileDetail,
+  VaultHealthReport,
+  VaultListFilters,
+  VaultSearchHit,
+  VaultSubKind,
+  WorkbenchStatus
+} from "@myvibe/core";
+
+export const IPC_CHANNELS = {
+  STATUS_GET: "status:get",
+  SECURITY_CHECK_OUTBOUND: "security:checkOutbound",
+  VAULT_LIST: "vault:list",
+  VAULT_SEARCH: "vault:search",
+  VAULT_DETAIL: "vault:detail",
+  VAULT_READ_CHUNK: "vault:readChunk",
+  VAULT_INGEST_FILES: "vault:ingestFiles",
+  VAULT_INGEST_DIR: "vault:ingestDir",
+  VAULT_REFRESH_HEALTH: "vault:refreshHealth",
+  VAULT_SAVE_INLINE: "vault:saveInline",
+  VAULT_GET_COMPANION: "vault:getCompanion",
+  VAULT_SAVE_COMPANION: "vault:saveCompanion",
+  VAULT_RELOCATE: "vault:relocate",
+  VAULT_DELETE: "vault:delete",
+  BRICKS_LIST: "bricks:list",
+  BRICKS_GET: "bricks:get",
+  BRICKS_PUBLISH: "bricks:publish",
+  BRICKS_DELETE: "bricks:delete",
+  NOTES_LIST: "notes:list",
+  NOTES_GET: "notes:get",
+  NOTES_SAVE: "notes:save",
+  NOTES_DELETE: "notes:delete",
+  BUNDLE_EXPORT: "bundle:export",
+  BUNDLE_IMPORT: "bundle:import",
+  SHELL_OPEN_ASSET: "shell:openAsset",
+  SHELL_REVEAL_ASSET: "shell:revealAsset",
+  DIALOG_PICK_FILES: "dialog:pickFiles",
+  DIALOG_PICK_DIRECTORY: "dialog:pickDirectory"
+} as const;
+
+export interface IpcContract {
+  [IPC_CHANNELS.STATUS_GET]: {
+    args: [];
+    result: WorkbenchStatus;
+  };
+  [IPC_CHANNELS.SECURITY_CHECK_OUTBOUND]: {
+    args: [includeVaultCompanionNotes?: boolean];
+    result: OutboundSecurityReport;
+  };
+  [IPC_CHANNELS.VAULT_LIST]: {
+    args: [filters?: VaultListFilters];
+    result: { allTotal: number; items: VaultAsset[] };
+  };
+  [IPC_CHANNELS.VAULT_SEARCH]: {
+    args: [opts: { query: string; subKind?: VaultSubKind; tag?: string; limit?: number }];
+    result: VaultSearchHit[];
+  };
+  [IPC_CHANNELS.VAULT_DETAIL]: {
+    args: [id: string];
+    result: VaultFileDetail;
+  };
+  [IPC_CHANNELS.VAULT_READ_CHUNK]: {
+    args: [id: string, chunkIndex: number];
+    result: ExtractedChunk & { totalChunks: number; title: string };
+  };
+  [IPC_CHANNELS.VAULT_INGEST_FILES]: {
+    args: [payload: { paths: string[]; sourceMode: SourceMode; tags?: string[] }];
+    result: VaultAsset[];
+  };
+  [IPC_CHANNELS.VAULT_INGEST_DIR]: {
+    args: [payload: { dirPath: string; sourceMode: SourceMode; tags?: string[]; recursive?: boolean }];
+    result: { imported: VaultAsset[]; skipped: string[] };
+  };
+  [IPC_CHANNELS.VAULT_REFRESH_HEALTH]: {
+    args: [];
+    result: VaultHealthReport;
+  };
+  [IPC_CHANNELS.VAULT_SAVE_INLINE]: {
+    args: [id: string, content: string];
+    result: VaultAsset;
+  };
+  [IPC_CHANNELS.VAULT_GET_COMPANION]: {
+    args: [id: string];
+    result: { id: string; title: string; markdown: string };
+  };
+  [IPC_CHANNELS.VAULT_SAVE_COMPANION]: {
+    args: [id: string, markdown: string, tags?: string[]];
+    result: VaultAsset;
+  };
+  [IPC_CHANNELS.VAULT_RELOCATE]: {
+    args: [id: string, newPath: string];
+    result: VaultAsset;
+  };
+  [IPC_CHANNELS.VAULT_DELETE]: {
+    args: [id: string];
+    result: { deleted: string };
+  };
+  [IPC_CHANNELS.BRICKS_LIST]: {
+    args: [opts?: { query?: string; category?: string }];
+    result: BrickMeta[];
+  };
+  [IPC_CHANNELS.BRICKS_GET]: {
+    args: [id: string, includeFiles?: boolean];
+    result: { meta: BrickMeta; brickMd: string; files?: BrickFileEntry[] };
+  };
+  [IPC_CHANNELS.BRICKS_PUBLISH]: {
+    args: [payload: PublishBrickPayload];
+    result: PublishBrickResult;
+  };
+  [IPC_CHANNELS.BRICKS_DELETE]: {
+    args: [id: string];
+    result: { deleted: string; gitCommitted: boolean; gitNote: string };
+  };
+  [IPC_CHANNELS.NOTES_LIST]: {
+    args: [opts?: { query?: string; topic?: string }];
+    result: NoteMeta[];
+  };
+  [IPC_CHANNELS.NOTES_GET]: {
+    args: [id: string];
+    result: { meta: NoteMeta; content: string; filePath: string };
+  };
+  [IPC_CHANNELS.NOTES_SAVE]: {
+    args: [payload: SaveNotePayload];
+    result: SaveNoteResult;
+  };
+  [IPC_CHANNELS.NOTES_DELETE]: {
+    args: [id: string];
+    result: { deleted: string; gitCommitted: boolean; gitNote: string };
+  };
+  [IPC_CHANNELS.BUNDLE_EXPORT]: {
+    args: [opts: ExportBundleOptions];
+    result: ExportBundleResult;
+  };
+  [IPC_CHANNELS.BUNDLE_IMPORT]: {
+    args: [srcDir: string];
+    result: { importedBricks: number; importedNotes: number };
+  };
+  [IPC_CHANNELS.SHELL_OPEN_ASSET]: {
+    args: [assetId: string];
+    result: boolean;
+  };
+  [IPC_CHANNELS.SHELL_REVEAL_ASSET]: {
+    args: [assetId: string];
+    result: boolean;
+  };
+  [IPC_CHANNELS.DIALOG_PICK_FILES]: {
+    args: [];
+    result: string[];
+  };
+  [IPC_CHANNELS.DIALOG_PICK_DIRECTORY]: {
+    args: [title?: string];
+    result: string | null;
+  };
+}
+
+export type IpcChannel = keyof IpcContract;

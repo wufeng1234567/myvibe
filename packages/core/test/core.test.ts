@@ -8,14 +8,18 @@ import {
   checkOutboundRedLight,
   closeAllDatabases,
   exportMyVibeBundle,
+  extractFileInBackground,
   getBrick,
   getCompanionNote,
+  getDatabase,
   getVaultFileDetail,
   ingestVaultFile,
   listVaultFiles,
   publishBrick,
   readFileChunk,
   recallContext,
+  reconcileDiskAssetsToDb,
+  refreshVaultHealth,
   relocateVaultFile,
   saveCompanionNote,
   saveLightTextContent,
@@ -261,13 +265,26 @@ describe("@myvibe/core v0.1.0", () => {
     // 5. Missing source detection & relocate for linked files
     const movedMd = path.join(externalDir, "本地备忘-renamed.md");
     fs.renameSync(extMd, movedMd);
-    const missingDetail = getVaultFileDetail(root, mdAsset.id);
+    const missingDetail = await getVaultFileDetail(root, mdAsset.id);
     assert.equal(missingDetail.asset.indexStatus, "missing_source");
     assert.ok(missingDetail.companionMarkdown.includes("交接文档"));
+    const persistedMissing = listVaultFiles(root, { status: "missing_source" });
+    assert.equal(persistedMissing.items.length, 1);
+    assert.equal(persistedMissing.items[0].id, mdAsset.id);
 
     const relocated = await relocateVaultFile(root, mdAsset.id, movedMd);
     assert.equal(relocated.indexStatus, "ready");
     assert.equal(listVaultFiles(root).allTotal, 3);
+
+    // 6. External linked file modification triggers incremental mtime/size re-indexing
+    fs.writeFileSync(movedMd, "# 项目交接备忘\n更新内容：workerIncrementalToken998\n", "utf8");
+    const mtimeFuture = new Date(Date.now() + 2000);
+    fs.utimesSync(movedMd, mtimeFuture, mtimeFuture);
+    const refreshedDetail = await getVaultFileDetail(root, mdAsset.id);
+    assert.ok(refreshedDetail.inlineContent?.includes("workerIncrementalToken998"));
+    const reindexedHits = searchVault(root, { query: "workerIncrementalToken998" });
+    assert.equal(reindexedHits.length, 1);
+    assert.equal(reindexedHits[0].id, mdAsset.id);
   });
 
   it("enforces Outbound Red-Light Gate on share exports while allowing exclude or force", async () => {
@@ -331,5 +348,89 @@ describe("@myvibe/core v0.1.0", () => {
     // Precision recallContext remains accurate
     const recall = recallContext(root, { query: "干净工具" });
     assert.ok(recall.bricks.some((b) => b.id === "utils/clean-helper"));
+  });
+
+  it("supports multi-file brick updates, disk-to-SQLite reconciliation, worker extraction, and health refresh", async () => {
+    const root = makeTempDir("myvibe-core-reconcile-");
+    const extDir = makeTempDir("myvibe-core-worker-");
+
+    // 1. Publish multi-file brick and update preserving omitted stack/aliases & multiple files
+    const pub1 = publishBrick(root, {
+      id: "utils/stream-suite",
+      title: "多文件流式工具",
+      aliases: ["stream-suite"],
+      summary: "多文件轮子测试",
+      stack: ["typescript", "sse"],
+      tags: ["stream"],
+      brickMd: "# Stream Suite",
+      files: [
+        { path: "index.ts", content: "export * from './parser.js';\n" },
+        { path: "parser.ts", content: "export function parseSse() { return true; }\n" }
+      ]
+    });
+    assert.equal(pub1.fileCount, 2);
+
+    const pub2 = publishBrick(root, {
+      id: "utils/stream-suite",
+      summary: "多文件轮子测试（已更新）",
+      brickMd: "# Stream Suite v2",
+      files: [
+        { path: "index.ts", content: "export * from './parser.js';\n" },
+        { path: "parser.ts", content: "export function parseSse() { return false; }\n" }
+      ]
+    });
+    assert.equal(pub2.version, "1.0.1");
+    assert.deepEqual(pub2.stack, ["typescript", "sse"]);
+    assert.deepEqual(pub2.aliases, ["stream-suite"]);
+    assert.equal(getBrick(root, "utils/stream-suite", { includeFiles: true }).files?.length, 2);
+
+    saveNote(root, {
+      id: "prefs/test-pref",
+      title: "测试规范",
+      summary: "测试 reconcile 同步到 SQLite",
+      tags: ["reconcile"],
+      content: "# 测试规范\n确保磁盘资产能自动同步进 SQLite。"
+    });
+
+    // 2. Wipe SQLite DB & verify reconcileDiskAssetsToDb rebuilds index from disk files
+    closeAllDatabases();
+    fs.rmSync(path.join(root, "myvibe.sqlite"), { force: true });
+    fs.rmSync(path.join(root, "myvibe.sqlite-wal"), { force: true });
+    fs.rmSync(path.join(root, "myvibe.sqlite-shm"), { force: true });
+
+    const firstReconcile = reconcileDiskAssetsToDb(root);
+    assert.equal(firstReconcile.syncedBricks, 1);
+    assert.equal(firstReconcile.syncedNotes, 1);
+    assert.equal(firstReconcile.removedStale, 0);
+
+    const db = getDatabase(root);
+    const dbCount = (
+      db.prepare("SELECT COUNT(*) AS cnt FROM assets WHERE kind IN ('brick', 'note')").get() as { cnt: number }
+    ).cnt;
+    assert.equal(dbCount, 2);
+
+    const repeatReconcile = reconcileDiskAssetsToDb(root);
+    assert.equal(repeatReconcile.syncedBricks, 0);
+    assert.equal(repeatReconcile.syncedNotes, 0);
+
+    // 3. Worker-thread extraction on .docx & .html and refreshVaultHealth incremental reindex
+    const docxPath = path.join(extDir, "worker-spec.docx");
+    fs.writeFileSync(docxPath, buildMinimalDocxBuffer("WorkerThreadExtractionToken42"));
+    const docxRes = await extractFileInBackground(docxPath);
+    assert.equal(docxRes.indexStatus, "ready");
+    assert.ok(docxRes.fullText.includes("WorkerThreadExtractionToken42"));
+
+    const htmlPath = path.join(extDir, "linked-page.html");
+    fs.writeFileSync(htmlPath, "<html><head><title>Worker HTML</title></head><body>InitialHtmlToken</body></html>");
+    const linkedHtml = await ingestVaultFile(root, { sourcePath: htmlPath, sourceMode: "linked" });
+    assert.equal(linkedHtml.indexStatus, "ready");
+
+    fs.writeFileSync(htmlPath, "<html><head><title>Worker HTML</title></head><body>UpdatedHealthToken777</body></html>");
+    const later = new Date(Date.now() + 2500);
+    fs.utimesSync(htmlPath, later, later);
+    const health = await refreshVaultHealth(root);
+    assert.equal(health.checked, 1);
+    assert.equal(health.reindexed, 1);
+    assert.equal(searchVault(root, { query: "UpdatedHealthToken777" }).length, 1);
   });
 });

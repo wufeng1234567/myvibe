@@ -50,14 +50,24 @@
           </div>
         </div>
         <div class="panel-scroll" style="display: flex; flex-direction: column; gap: 8px">
-          <input v-model="form.id" class="input" placeholder="ASCII ID，如 pitfalls/wx-rich-text" />
-          <input v-model="form.title" class="input" placeholder="中文标题" />
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+            <input v-model="form.id" class="input" placeholder="ASCII ID，如 pitfalls/wx-rich-text" />
+            <input v-model="form.title" class="input" placeholder="中文标题" />
+          </div>
           <input v-model="form.summary" class="input" placeholder="一句话摘要" />
-          <input v-model="form.tagsText" class="input" placeholder="标签（逗号分隔）" />
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+            <input v-model="form.tagsText" class="input" placeholder="标签（逗号分隔）" />
+            <input v-model="form.stackText" class="input" placeholder="技术栈（逗号分隔，可选）" />
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+            <input v-model="form.aliasesText" class="input" placeholder="别名（逗号分隔，可选）" />
+            <input v-model="form.symptomsText" class="input" placeholder="典型症状关键词（逗号分隔，可选）" />
+          </div>
+          <input v-model="form.relatedBricksText" class="input" placeholder="关联积木 ID（逗号分隔，可选）" />
           <textarea
             v-model="form.content"
             class="textarea"
-            style="flex: 1; min-height: 280px"
+            style="flex: 1; min-height: 260px"
             placeholder="Markdown 正文..."
           />
         </div>
@@ -108,34 +118,55 @@
 </template>
 
 <script setup lang="ts">
+import type { NoteMeta, SensitiveWarning } from "@myvibe/core";
 import { computed, onMounted, reactive, ref } from "vue";
+import { runWithErrorToast } from "../utils/errorToast.js";
 import { renderMarkdown } from "../utils/markdown.js";
 
-const emit = defineEmits<{ (e: "refresh-status"): void; (e: "notify", msg: string): void }>();
+const emit = defineEmits<{
+  (e: "refresh-status"): void;
+  (e: "notify", msg: string, isError?: boolean): void;
+}>();
+
+const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const query = ref("");
 const topic = ref("");
-const notes = ref<Array<Record<string, unknown>>>([]);
+const notes = ref<NoteMeta[]>([]);
 const selectedId = ref<string | null>(null);
-const detail = ref<{ meta: Record<string, unknown>; content: string } | null>(null);
+const detail = ref<{ meta: NoteMeta; content: string; filePath: string } | null>(null);
 const editing = ref(false);
-const pendingWarnings = ref<Array<{ label: string; rule: string; sample: string }>>([]);
+const pendingWarnings = ref<SensitiveWarning[]>([]);
 
 const form = reactive({
   id: "",
   title: "",
   summary: "",
   tagsText: "",
+  stackText: "",
+  aliasesText: "",
+  symptomsText: "",
+  relatedBricksText: "",
   content: ""
 });
 
 const noteHtml = computed(() => renderMarkdown(detail.value?.content || ""));
 
+function splitList(raw: string): string[] {
+  return raw
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 async function reload() {
-  notes.value = await window.myvibe.listNotes({
-    query: query.value.trim() || undefined,
-    topic: topic.value || undefined
-  });
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.listNotes({
+      query: query.value.trim() || undefined,
+      topic: topic.value || undefined
+    })
+  );
+  if (res) notes.value = res;
 }
 
 function setTopic(next: string) {
@@ -146,7 +177,8 @@ function setTopic(next: string) {
 async function selectNote(id: string) {
   editing.value = false;
   selectedId.value = id;
-  detail.value = await window.myvibe.getNote(id);
+  const res = await runWithErrorToast(notify, () => window.myvibe.getNote(id));
+  if (res) detail.value = res;
 }
 
 function startNew() {
@@ -156,6 +188,10 @@ function startNew() {
     title: "",
     summary: "",
     tagsText: "",
+    stackText: "",
+    aliasesText: "",
+    symptomsText: "",
+    relatedBricksText: "",
     content: "# 标题\n\n## 核心内容\n"
   });
 }
@@ -163,28 +199,37 @@ function startNew() {
 function editCurrent() {
   if (!detail.value) return;
   editing.value = true;
+  const m = detail.value.meta;
   Object.assign(form, {
-    id: String(detail.value.meta.id || ""),
-    title: String(detail.value.meta.title || ""),
-    summary: String(detail.value.meta.summary || ""),
-    tagsText: Array.isArray(detail.value.meta.tags) ? detail.value.meta.tags.join(", ") : "",
+    id: m.id,
+    title: m.title || "",
+    summary: m.summary || "",
+    tagsText: (m.tags || []).join(", "),
+    stackText: (m.stack || []).join(", "),
+    aliasesText: (m.aliases || []).join(", "),
+    symptomsText: (m.symptoms || []).join(", "),
+    relatedBricksText: (m.relatedBricks || []).join(", "),
     content: detail.value.content
   });
 }
 
 async function submitNote(allowSensitive: boolean) {
   pendingWarnings.value = [];
-  const res = await window.myvibe.saveNote({
-    id: form.id.trim(),
-    title: form.title.trim() || undefined,
-    summary: form.summary.trim(),
-    tags: form.tagsText
-      .split(/[,，]/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-    content: form.content,
-    allowSensitive
-  });
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.saveNote({
+      id: form.id.trim(),
+      title: form.title.trim() || undefined,
+      summary: form.summary.trim() || undefined,
+      tags: splitList(form.tagsText),
+      stack: splitList(form.stackText),
+      aliases: splitList(form.aliasesText),
+      symptoms: splitList(form.symptomsText),
+      relatedBricks: splitList(form.relatedBricksText),
+      content: form.content,
+      allowSensitive
+    })
+  );
+  if (!res) return;
 
   if (res.requiresConfirmation) {
     pendingWarnings.value = res.securityWarnings || [];
@@ -195,17 +240,19 @@ async function submitNote(allowSensitive: boolean) {
   await reload();
   emit("refresh-status");
   if (res.id) await selectNote(res.id);
-  emit("notify", res.hasSensitiveHint ? "笔记已保存（含敏感软警告标记）" : "笔记已保存到本地");
+  notify(res.hasSensitiveHint ? "笔记已保存（含敏感软警告标记）" : "笔记已保存到本地");
 }
 
 async function removeNote() {
   if (!detail.value) return;
-  await window.myvibe.deleteNote(String(detail.value.meta.id));
+  const id = detail.value.meta.id;
+  const res = await runWithErrorToast(notify, () => window.myvibe.deleteNote(id));
+  if (!res) return;
   detail.value = null;
   selectedId.value = null;
   await reload();
   emit("refresh-status");
-  emit("notify", "已删除笔记");
+  notify("已删除笔记");
 }
 
 onMounted(() => {

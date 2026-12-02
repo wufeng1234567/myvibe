@@ -38,19 +38,53 @@
           </div>
         </div>
         <div class="panel-scroll" style="display: flex; flex-direction: column; gap: 8px">
-          <input v-model="form.id" class="input" placeholder="ASCII ID，如 utils/my-helper" />
-          <input v-model="form.title" class="input" placeholder="中文标题" />
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+            <input v-model="form.id" class="input" placeholder="ASCII ID，如 utils/my-helper" />
+            <input v-model="form.categoryLabel" class="input" placeholder="分类显示名（可选）" />
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+            <input v-model="form.title" class="input" placeholder="中文标题" />
+            <input v-model="form.aliasesText" class="input" placeholder="别名（逗号分隔，可选）" />
+          </div>
           <input v-model="form.summary" class="input" placeholder="一句话简介（必填）" />
-          <input v-model="form.tagsText" class="input" placeholder="标签（逗号分隔）" />
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+            <input v-model="form.stackText" class="input" placeholder="技术栈（逗号分隔，如 vue3, ts）" />
+            <input v-model="form.tagsText" class="input" placeholder="标签（逗号分隔）" />
+          </div>
           <textarea v-model="form.brickMd" class="textarea" rows="5" placeholder="BRICK.md 接入说明书" />
-          <input v-model="form.filePath" class="input" placeholder="主源码相对路径，如 index.ts" />
-          <textarea
-            v-model="form.fileContent"
-            class="textarea"
-            rows="8"
-            style="font-family: Consolas, monospace"
-            placeholder="源码内容..."
-          />
+
+          <div class="file-tabs">
+            <button
+              v-for="(f, idx) in form.files"
+              :key="idx"
+              type="button"
+              class="file-tab"
+              :class="{ active: activeFileIdx === idx }"
+              @click="activeFileIdx = idx"
+            >
+              {{ f.path || `文件 ${idx + 1}` }}
+            </button>
+            <button type="button" class="btn" @click="addFileEntry">+ 添加源码文件</button>
+            <button
+              v-if="form.files.length > 1"
+              type="button"
+              class="btn btn-danger"
+              @click="removeCurrentFileEntry"
+            >
+              移除当前文件
+            </button>
+          </div>
+
+          <template v-if="activeFile">
+            <input v-model="activeFile.path" class="input" placeholder="源码相对路径，如 index.ts" />
+            <textarea
+              v-model="activeFile.content"
+              class="textarea"
+              rows="9"
+              style="font-family: Consolas, monospace"
+              placeholder="源码内容..."
+            />
+          </template>
         </div>
       </template>
 
@@ -110,85 +144,141 @@
 </template>
 
 <script setup lang="ts">
+import type { BrickFileEntry, BrickMeta, SensitiveWarning } from "@myvibe/core";
 import { computed, onMounted, reactive, ref } from "vue";
+import { runWithErrorToast } from "../utils/errorToast.js";
 import { renderMarkdown } from "../utils/markdown.js";
 
-const emit = defineEmits<{ (e: "refresh-status"): void; (e: "notify", msg: string): void }>();
+const emit = defineEmits<{
+  (e: "refresh-status"): void;
+  (e: "notify", msg: string, isError?: boolean): void;
+}>();
+
+const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const query = ref("");
-const bricks = ref<Array<Record<string, unknown>>>([]);
+const bricks = ref<BrickMeta[]>([]);
 const selectedId = ref<string | null>(null);
-const detail = ref<{
-  meta: Record<string, unknown>;
-  brickMd: string;
-  files: Array<{ path: string; content: string }>;
-} | null>(null);
+const detail = ref<{ meta: BrickMeta; brickMd: string; files: BrickFileEntry[] } | null>(null);
 const creating = ref(false);
-const pendingWarnings = ref<Array<{ label: string; rule: string; sample: string }>>([]);
+const pendingWarnings = ref<SensitiveWarning[]>([]);
+const activeFileIdx = ref(0);
 
-const form = reactive({
+const form = reactive<{
+  id: string;
+  categoryLabel: string;
+  title: string;
+  aliasesText: string;
+  summary: string;
+  stackText: string;
+  tagsText: string;
+  brickMd: string;
+  files: BrickFileEntry[];
+}>({
   id: "",
+  categoryLabel: "",
   title: "",
+  aliasesText: "",
   summary: "",
+  stackText: "",
   tagsText: "",
   brickMd: "# 适用场景\n\n## 契约说明\n",
-  filePath: "index.ts",
-  fileContent: ""
+  files: [{ path: "index.ts", content: "" }]
 });
 
+const activeFile = computed(() => form.files[activeFileIdx.value] || form.files[0]);
 const brickHtml = computed(() => renderMarkdown(detail.value?.brickMd || ""));
 
+function splitList(raw: string): string[] {
+  return raw
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 async function reload() {
-  bricks.value = await window.myvibe.listBricks({ query: query.value.trim() || undefined });
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.listBricks({ query: query.value.trim() || undefined })
+  );
+  if (res) bricks.value = res;
 }
 
 async function selectBrick(id: string) {
   creating.value = false;
   selectedId.value = id;
-  detail.value = await window.myvibe.getBrick(id, true);
+  const res = await runWithErrorToast(notify, () => window.myvibe.getBrick(id, true));
+  if (res) {
+    detail.value = {
+      meta: res.meta,
+      brickMd: res.brickMd,
+      files: res.files || []
+    };
+  }
 }
 
 function startNew() {
   creating.value = true;
-  Object.assign(form, {
-    id: "",
-    title: "",
-    summary: "",
-    tagsText: "",
-    brickMd: "# 适用场景\n\n## 契约说明\n",
-    filePath: "index.ts",
-    fileContent: ""
-  });
+  activeFileIdx.value = 0;
+  form.id = "";
+  form.categoryLabel = "";
+  form.title = "";
+  form.aliasesText = "";
+  form.summary = "";
+  form.stackText = "";
+  form.tagsText = "";
+  form.brickMd = "# 适用场景\n\n## 契约说明\n";
+  form.files = [{ path: "index.ts", content: "" }];
 }
 
 function editCurrent() {
   if (!detail.value) return;
   creating.value = true;
-  Object.assign(form, {
-    id: String(detail.value.meta.id || ""),
-    title: String(detail.value.meta.title || ""),
-    summary: String(detail.value.meta.summary || ""),
-    tagsText: Array.isArray(detail.value.meta.tags) ? detail.value.meta.tags.join(", ") : "",
-    brickMd: detail.value.brickMd,
-    filePath: detail.value.files[0]?.path || "index.ts",
-    fileContent: detail.value.files[0]?.content || ""
-  });
+  activeFileIdx.value = 0;
+  const m = detail.value.meta;
+  form.id = m.id;
+  form.categoryLabel = m.categoryLabel || "";
+  form.title = m.title || "";
+  form.aliasesText = (m.aliases || []).join(", ");
+  form.summary = m.summary || "";
+  form.stackText = (m.stack || []).join(", ");
+  form.tagsText = (m.tags || []).join(", ");
+  form.brickMd = detail.value.brickMd;
+  form.files =
+    detail.value.files.length > 0
+      ? detail.value.files.map((f) => ({ path: f.path, content: f.content }))
+      : [{ path: "index.ts", content: "" }];
+}
+
+function addFileEntry() {
+  form.files.push({ path: `module-${form.files.length + 1}.ts`, content: "" });
+  activeFileIdx.value = form.files.length - 1;
+}
+
+function removeCurrentFileEntry() {
+  if (form.files.length <= 1) return;
+  form.files.splice(activeFileIdx.value, 1);
+  if (activeFileIdx.value >= form.files.length) {
+    activeFileIdx.value = form.files.length - 1;
+  }
 }
 
 async function submitBrick(allowSensitive: boolean) {
   pendingWarnings.value = [];
-  const res = await window.myvibe.publishBrick({
-    id: form.id.trim(),
-    title: form.title.trim() || undefined,
-    summary: form.summary.trim(),
-    tags: form.tagsText
-      .split(/[,，]/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-    brickMd: form.brickMd,
-    files: [{ path: form.filePath.trim(), content: form.fileContent }],
-    allowSensitive
-  });
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.publishBrick({
+      id: form.id.trim(),
+      categoryLabel: form.categoryLabel.trim() || undefined,
+      title: form.title.trim() || undefined,
+      aliases: splitList(form.aliasesText),
+      summary: form.summary.trim(),
+      stack: splitList(form.stackText),
+      tags: splitList(form.tagsText),
+      brickMd: form.brickMd,
+      files: form.files.map((f) => ({ path: f.path.trim(), content: f.content })),
+      allowSensitive
+    })
+  );
+  if (!res) return;
 
   if (res.requiresConfirmation) {
     pendingWarnings.value = res.securityWarnings || [];
@@ -199,17 +289,19 @@ async function submitBrick(allowSensitive: boolean) {
   await reload();
   emit("refresh-status");
   if (res.id) await selectBrick(res.id);
-  emit("notify", res.hasSensitiveHint ? "积木已保存（含敏感软警告标记）" : "积木已保存到本地");
+  notify(res.hasSensitiveHint ? "积木已保存（含敏感软警告标记）" : "积木已保存到本地");
 }
 
 async function removeBrick() {
   if (!detail.value) return;
-  await window.myvibe.deleteBrick(String(detail.value.meta.id));
+  const id = detail.value.meta.id;
+  const res = await runWithErrorToast(notify, () => window.myvibe.deleteBrick(id));
+  if (!res) return;
   detail.value = null;
   selectedId.value = null;
   await reload();
   emit("refresh-status");
-  emit("notify", "已删除积木");
+  notify("已删除积木");
 }
 
 onMounted(() => {

@@ -1,0 +1,38 @@
+import { buildProgressiveIndex } from "@myvibe/core";
+
+export function okJson(data: unknown) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(data, null, 2)
+      }
+    ]
+  };
+}
+
+export function errText(err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    isError: true as const,
+    content: [
+      {
+        type: "text" as const,
+        text: `Error: ${message}`
+      }
+    ]
+  };
+}
+
+export function buildServerInstructions(root: string): string {
+  const staticRules = [
+    "MyVibe dual-core local workbench: (1) cross-project source-code bricks & 4-tier knowledge base (`prefs`/`pitfalls`/`patterns`/`refs`) and (2) read-only document vault search.",
+    "Layer 1 (Catalog Scan): Inspect `[Local Catalog]` below first; if summarized (> 30 assets), call `recall_context(intent, cwd)`. Skip immediately when unrelated. For local documents, call `search_vault(query)` only when the user asks about personal files.",
+    "Layer 2 (On-Demand Spec / Note / Chunk): When relevant, call `get_brick(id, includeFiles: false)` to read `BRICK.md`, `get_note(id)` for knowledge notes, or `search_vault` / `get_companion_note` for vault documents.",
+    "Layer 3 (Source Copy / Chunk Read): Call `get_brick(id, includeFiles: true)` only after confirming fit; keep reusable code decoupled. Use `read_file_chunk(id, chunkIndex)` for read-only page/section slices of heavy docs (`.docx`/`.pdf`/`.html`).",
+    "Naming & Storage: Brick/Note disk IDs MUST be pure lowercase ASCII `<category>/<name>` or `<topic>/<slug>` matching [a-z0-9-], while human-facing metadata and Markdown bodies use the user's primary language. When updating an existing note, check `list_notes` and pass `append: true`. Before outward sharing or Git push, call `check_outbound_security`."
+  ].join("\n");
+
+  const catalogBlock = buildProgressiveIndex(root);
+  return `${staticRules}\n\n${catalogBlock}`;
+}

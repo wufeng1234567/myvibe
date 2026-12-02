@@ -39,6 +39,11 @@ const LIGHT_TEXT_EXTS = new Set([
 
 const MAX_LIGHT_TEXT_BYTES = 5 * 1024 * 1024;
 const SKIP_HTML_TAGS = new Set(["script", "style", "svg", "noscript", "template"]);
+const HEAVY_EXTRACT_EXTS = new Set([".docx", ".pdf", ".html", ".htm"]);
+
+export function isHeavyExtractExt(ext: string): boolean {
+  return HEAVY_EXTRACT_EXTS.has(ext.toLowerCase());
+}
 
 export interface RawChunk {
   chunkIndex: number;

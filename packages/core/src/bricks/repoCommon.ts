@@ -1,0 +1,218 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+export const CORE_VERSION = "0.1.1";
+export const ASSET_ID_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
+
+export function validateTwoSegmentId(
+  id: string,
+  kindLabel: string,
+  example = "utils/helper"
+): { id: string; first: string; second: string } {
+  if (typeof id !== "string" || !ASSET_ID_RE.test(id)) {
+    throw new Error(
+      `Invalid ${kindLabel} id "${String(id)}". Expected lowercase "<group>/<name>" using [a-z0-9-] (e.g. "${example}").`
+    );
+  }
+  const [first, second] = id.split("/");
+  return { id, first, second };
+}
+
+export function resolveContainedDir(
+  sectionRoot: string,
+  id: string,
+  kindLabel: string,
+  example?: string
+): { dir: string; first: string; second: string } {
+  const { first, second } = validateTwoSegmentId(id, kindLabel, example);
+  const absRoot = path.resolve(sectionRoot);
+  const dir = path.resolve(absRoot, first, second);
+  if (!dir.startsWith(absRoot + path.sep)) {
+    throw new Error(`Resolved ${kindLabel} path escapes root directory: ${id}`);
+  }
+  return { dir, first, second };
+}
+
+export function validateRelativeFilePath(filePath: string): string {
+  if (typeof filePath !== "string") {
+    throw new Error("File path must be a string.");
+  }
+  const normalized = filePath.replace(/\\/g, "/").trim();
+  if (!normalized) {
+    throw new Error("File path cannot be empty.");
+  }
+  if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized) || normalized.includes("\0")) {
+    throw new Error(`Invalid relative file path "${filePath}": must be relative without drive letters.`);
+  }
+  const segments = normalized.split("/");
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") {
+      throw new Error(`Invalid relative file path "${filePath}": disallowed segment "${seg}".`);
+    }
+  }
+  return segments.join("/");
+}
+
+export function readJsonIfExists<T>(filePath: string): T | null {
+  if (!fs.existsSync(filePath)) return null;
+  return JSON.parse(fs.readFileSync(filePath, "utf8")) as T;
+}
+
+export function scanTwoLevelMeta<T extends { id: string }>(sectionRoot: string, metaFileName: string): T[] {
+  if (!fs.existsSync(sectionRoot)) return [];
+
+  const results: T[] = [];
+  for (const groupEntry of fs.readdirSync(sectionRoot, { withFileTypes: true })) {
+    if (!groupEntry.isDirectory() || groupEntry.name.startsWith(".")) continue;
+    const groupDir = path.join(sectionRoot, groupEntry.name);
+    for (const itemEntry of fs.readdirSync(groupDir, { withFileTypes: true })) {
+      if (!itemEntry.isDirectory() || itemEntry.name.startsWith(".")) continue;
+      const metaPath = path.join(groupDir, itemEntry.name, metaFileName);
+      const meta = readJsonIfExists<T>(metaPath);
+      if (meta) results.push(meta);
+    }
+  }
+  results.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  return results;
+}
+
+export function collectFilesRecursive(
+  baseDir: string,
+  currentDir = baseDir,
+  out: Array<{ path: string; content: string }> = []
+): Array<{ path: string; content: string }> {
+  if (!fs.existsSync(currentDir)) return out;
+  for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
+    const fullPath = path.join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesRecursive(baseDir, fullPath, out);
+    } else if (entry.isFile()) {
+      const rel = path.relative(baseDir, fullPath).replace(/\\/g, "/");
+      try {
+        out.push({ path: rel, content: fs.readFileSync(fullPath, "utf8") });
+      } catch {
+        // Ignore unreadable files
+      }
+    }
+  }
+  return out;
+}
+
+export function resolveAssetByQuery<T extends { id: string; title?: string; aliases?: string[] }>(
+  items: T[],
+  idOrName: string,
+  opts: {
+    emptyErr: string;
+    notStringErr: string;
+    multiErrPrefix: string;
+    notFoundPrefix: string;
+    kindEn: string;
+    getSlug: (item: T) => string;
+    getFuzzyExtras?: (item: T) => string[];
+  }
+): string {
+  if (typeof idOrName !== "string") {
+    throw new Error(opts.notStringErr);
+  }
+  const trimmed = idOrName.trim();
+  if (!trimmed) {
+    throw new Error(opts.emptyErr);
+  }
+  if (
+    trimmed.includes("..") ||
+    trimmed.includes("\\") ||
+    trimmed.includes(":") ||
+    trimmed.startsWith("/") ||
+    trimmed.includes("\0")
+  ) {
+    throw new Error(`Invalid ${opts.kindEn} id "${trimmed}": path traversal or disallowed characters.`);
+  }
+
+  if (ASSET_ID_RE.test(trimmed)) {
+    return trimmed;
+  }
+
+  const targetLower = trimmed.toLowerCase();
+  const exactMatches = items.filter((item) => {
+    const title = String(item.title || "").toLowerCase();
+    const slug = String(opts.getSlug(item) || "").toLowerCase();
+    const aliases = (Array.isArray(item.aliases) ? item.aliases : []).map((a) => String(a).toLowerCase());
+    return title === targetLower || slug === targetLower || aliases.includes(targetLower);
+  });
+
+  if (exactMatches.length === 1) return exactMatches[0].id;
+  if (exactMatches.length > 1) {
+    const list = exactMatches.map((item) => `${item.title || opts.getSlug(item)} (${item.id})`).join("、");
+    throw new Error(`${opts.multiErrPrefix}: ${list}`);
+  }
+
+  const fuzzyMatches = items.filter((item) => {
+    const title = String(item.title || "").toLowerCase();
+    const aliases = (Array.isArray(item.aliases) ? item.aliases : []).map((a) => String(a).toLowerCase());
+    const extras = opts.getFuzzyExtras ? opts.getFuzzyExtras(item).map((e) => String(e).toLowerCase()) : [];
+    return (
+      title.includes(targetLower) ||
+      aliases.some((a) => a.includes(targetLower)) ||
+      extras.some((e) => e.includes(targetLower))
+    );
+  });
+
+  if (fuzzyMatches.length === 1) return fuzzyMatches[0].id;
+  if (fuzzyMatches.length > 1) {
+    const list = fuzzyMatches.map((item) => `${item.title || opts.getSlug(item)} (${item.id})`).join("、");
+    throw new Error(`${opts.multiErrPrefix}: ${list}`);
+  }
+
+  throw new Error(`${opts.notFoundPrefix} "${trimmed}"`);
+}
+
+export function escapeTableCell(value: unknown): string {
+  return String(value ?? "")
+    .replace(/\r?\n/g, " ")
+    .replace(/\|/g, "\\|")
+    .trim();
+}
+
+export function normalizeStringArray(items: unknown): string[] {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const val = String(item ?? "").trim();
+    if (!val || seen.has(val)) continue;
+    seen.add(val);
+    out.push(val);
+  }
+  return out;
+}
+
+export function tryAutoCommit(root: string, message: string): { gitCommitted: boolean; gitNote: string } {
+  const gitDir = path.join(root, ".git");
+  if (!fs.existsSync(gitDir)) {
+    return { gitCommitted: false, gitNote: "git not initialized in data repo" };
+  }
+  if (process.env.MYVIBE_AUTO_COMMIT === "false" || process.env.BRICKS_AUTO_COMMIT === "false") {
+    return { gitCommitted: false, gitNote: "auto-commit disabled" };
+  }
+  try {
+    execFileSync("git", ["add", "-A"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    const status = execFileSync("git", ["status", "--porcelain"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    if (!status.trim()) {
+      return { gitCommitted: false, gitNote: "no git changes to commit" };
+    }
+    execFileSync("git", ["commit", "-m", message], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    return { gitCommitted: true, gitNote: `committed: ${message}` };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "unknown git error";
+    return { gitCommitted: false, gitNote: `git commit skipped: ${detail}` };
+  }
+}

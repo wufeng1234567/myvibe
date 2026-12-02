@@ -121,3 +121,49 @@ export interface VaultSearchHit {
   score: number;
   updatedAt: string;
 }
+
+export interface WorkbenchStatus {
+  root: string;
+  exists: boolean;
+  gitEnabled: boolean;
+  totalBricks: number;
+  categories: string[];
+  totalNotes: number;
+  noteTopics: string[];
+  totalVaultFiles: number;
+  serverVersion: string;
+  version: string;
+}
+
+export interface VaultListFilters {
+  subKind?: VaultSubKind;
+  sourceMode?: SourceMode;
+  tag?: string;
+  status?: IndexStatus;
+}
+
+export interface VaultChunkSummary {
+  chunkIndex: number;
+  locator: string;
+  tokenEstimate: number;
+  preview: string;
+}
+
+export interface VaultFileDetail {
+  asset: VaultAsset;
+  companionMarkdown: string;
+  inlineContent?: string;
+  chunks: VaultChunkSummary[];
+}
+
+export interface VaultHealthReport {
+  checked: number;
+  missing: number;
+  reindexed: number;
+}
+
+export interface ReconcileReport {
+  syncedBricks: number;
+  syncedNotes: number;
+  removedStale: number;
+}

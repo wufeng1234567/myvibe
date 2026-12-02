@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { OutboundSecurityReport, RedLightAlert, SensitiveWarning } from "../schemas/index.js";
+import { collectFilesRecursive, scanTwoLevelMeta } from "../bricks/repoCommon.js";
+import type { BrickMeta, NoteMeta, OutboundSecurityReport, RedLightAlert, SensitiveWarning } from "../schemas/index.js";
 
 const SECRET_RULES: Array<{ name: string; regex: RegExp }> = [
   {
@@ -112,23 +113,6 @@ export function scanCouplingWarnings(
   return warnings;
 }
 
-function collectFilesFlat(dir: string, baseDir: string, out: Array<{ label: string; content: string }>): void {
-  if (!fs.existsSync(dir)) return;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectFilesFlat(full, baseDir, out);
-    } else if (entry.isFile()) {
-      const rel = path.relative(baseDir, full).replace(/\\/g, "/");
-      try {
-        out.push({ label: rel, content: fs.readFileSync(full, "utf8") });
-      } catch {
-        // Ignore unreadable files
-      }
-    }
-  }
-}
-
 /**
  * Outbound Red-Light Security Gate run before Share Bundle Export or External Git Push.
  * Audits Module-1 bricks & notes (and optionally companion notes / light-text vault files).
@@ -142,75 +126,55 @@ export function checkOutboundRedLight(
 
   // 1. Audit Bricks
   const bricksRoot = path.join(root, "bricks");
-  if (fs.existsSync(bricksRoot)) {
-    for (const catEntry of fs.readdirSync(bricksRoot, { withFileTypes: true })) {
-      if (!catEntry.isDirectory() || catEntry.name.startsWith(".")) continue;
-      const catDir = path.join(bricksRoot, catEntry.name);
-      for (const brickEntry of fs.readdirSync(catDir, { withFileTypes: true })) {
-        if (!brickEntry.isDirectory() || brickEntry.name.startsWith(".")) continue;
-        const brickDir = path.join(catDir, brickEntry.name);
-        const metaPath = path.join(brickDir, "brick.meta.json");
-        if (!fs.existsSync(metaPath)) continue;
-        checkedCount += 1;
+  for (const meta of scanTwoLevelMeta<BrickMeta>(bricksRoot, "brick.meta.json")) {
+    checkedCount += 1;
+    const brickDir = path.join(bricksRoot, meta.category, meta.name);
+    const scanTargets: Array<{ label: string; content: string }> = [];
+    const brickMdPath = path.join(brickDir, "BRICK.md");
+    if (fs.existsSync(brickMdPath)) {
+      scanTargets.push({ label: "BRICK.md", content: fs.readFileSync(brickMdPath, "utf8") });
+    }
+    const codeFiles = collectFilesRecursive(path.join(brickDir, "files"));
+    for (const f of codeFiles) {
+      scanTargets.push({ label: f.path, content: f.content });
+    }
 
-        const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Record<string, unknown>;
-        const scanTargets: Array<{ label: string; content: string }> = [];
-        const brickMdPath = path.join(brickDir, "BRICK.md");
-        if (fs.existsSync(brickMdPath)) {
-          scanTargets.push({ label: "BRICK.md", content: fs.readFileSync(brickMdPath, "utf8") });
-        }
-        collectFilesFlat(path.join(brickDir, "files"), path.join(brickDir, "files"), scanTargets);
-
-        const hits = scanSensitivePatterns(scanTargets);
-        const reasons = hits.map((h) => `${h.label}: ${h.rule}`);
-        if (meta.hasSensitiveHint && reasons.length === 0) {
-          reasons.push("Marked with sensitive warning on local save");
-        }
-        if (reasons.length > 0) {
-          alerts.push({
-            id: String(meta.id || `${catEntry.name}/${brickEntry.name}`),
-            kind: "brick",
-            title: String(meta.title || brickEntry.name),
-            reasons: [...new Set(reasons)],
-            samples: [...new Set(hits.map((h) => h.sample))]
-          });
-        }
-      }
+    const hits = scanSensitivePatterns(scanTargets);
+    const reasons = hits.map((h) => `${h.label}: ${h.rule}`);
+    if (meta.hasSensitiveHint && reasons.length === 0) {
+      reasons.push("Marked with sensitive warning on local save");
+    }
+    if (reasons.length > 0) {
+      alerts.push({
+        id: meta.id,
+        kind: "brick",
+        title: meta.title || meta.name,
+        reasons: [...new Set(reasons)],
+        samples: [...new Set(hits.map((h) => h.sample))]
+      });
     }
   }
 
   // 2. Audit Notes
   const notesRoot = path.join(root, "notes");
-  if (fs.existsSync(notesRoot)) {
-    for (const topicEntry of fs.readdirSync(notesRoot, { withFileTypes: true })) {
-      if (!topicEntry.isDirectory() || topicEntry.name.startsWith(".")) continue;
-      const topicDir = path.join(notesRoot, topicEntry.name);
-      for (const noteEntry of fs.readdirSync(topicDir, { withFileTypes: true })) {
-        if (!noteEntry.isDirectory() || noteEntry.name.startsWith(".")) continue;
-        const noteDir = path.join(topicDir, noteEntry.name);
-        const metaPath = path.join(noteDir, "note.meta.json");
-        if (!fs.existsSync(metaPath)) continue;
-        checkedCount += 1;
-
-        const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as Record<string, unknown>;
-        const noteMdPath = path.join(noteDir, "NOTE.md");
-        const hits = fs.existsSync(noteMdPath)
-          ? scanSensitivePatterns([{ label: "NOTE.md", content: fs.readFileSync(noteMdPath, "utf8") }])
-          : [];
-        const reasons = hits.map((h) => `${h.label}: ${h.rule}`);
-        if (meta.hasSensitiveHint && reasons.length === 0) {
-          reasons.push("Marked with sensitive warning on local save");
-        }
-        if (reasons.length > 0) {
-          alerts.push({
-            id: String(meta.id || `${topicEntry.name}/${noteEntry.name}`),
-            kind: "note",
-            title: String(meta.title || noteEntry.name),
-            reasons: [...new Set(reasons)],
-            samples: [...new Set(hits.map((h) => h.sample))]
-          });
-        }
-      }
+  for (const meta of scanTwoLevelMeta<NoteMeta>(notesRoot, "note.meta.json")) {
+    checkedCount += 1;
+    const noteMdPath = path.join(notesRoot, meta.topic, meta.slug, "NOTE.md");
+    const hits = fs.existsSync(noteMdPath)
+      ? scanSensitivePatterns([{ label: "NOTE.md", content: fs.readFileSync(noteMdPath, "utf8") }])
+      : [];
+    const reasons = hits.map((h) => `${h.label}: ${h.rule}`);
+    if (meta.hasSensitiveHint && reasons.length === 0) {
+      reasons.push("Marked with sensitive warning on local save");
+    }
+    if (reasons.length > 0) {
+      alerts.push({
+        id: meta.id,
+        kind: "note",
+        title: meta.title || meta.slug,
+        reasons: [...new Set(reasons)],
+        samples: [...new Set(hits.map((h) => h.sample))]
+      });
     }
   }
 

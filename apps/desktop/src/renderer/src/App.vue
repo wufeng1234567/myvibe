@@ -13,7 +13,7 @@
         <div class="brand-mark">叶</div>
         <div class="brand-text">
           <div class="brand-title">拾叶 · MyVibe</div>
-          <div class="brand-sub">v{{ status?.version || '0.1.0' }}</div>
+          <div class="brand-sub">v{{ status?.version || '0.1.1' }}</div>
         </div>
       </div>
 
@@ -54,29 +54,26 @@
       </section>
     </main>
 
-    <div v-if="toast" class="toast">{{ toast }}</div>
+    <div v-if="toast" class="toast" :class="{ 'is-error': toastIsError }">{{ toast }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
+import type { WorkbenchStatus } from "@myvibe/core";
 import { computed, onMounted, ref } from "vue";
 import BricksView from "./components/BricksView.vue";
 import ExportView from "./components/ExportView.vue";
 import NotesView from "./components/NotesView.vue";
 import VaultView from "./components/VaultView.vue";
+import { runWithErrorToast } from "./utils/errorToast.js";
 
 type TabId = "vault" | "bricks" | "notes" | "export";
 
 const activeTab = ref<TabId>("vault");
 const collapsed = ref<boolean>(localStorage.getItem("myvibe:sidebar-collapsed") === "1");
-const status = ref<{
-  root: string;
-  version: string;
-  totalBricks: number;
-  totalNotes: number;
-  totalVaultFiles: number;
-} | null>(null);
+const status = ref<WorkbenchStatus | null>(null);
 const toast = ref("");
+const toastIsError = ref(false);
 let toastTimer: number | undefined;
 
 const navTabs = computed(() => [
@@ -101,16 +98,19 @@ function onSidebarTransitionEnd(e: TransitionEvent) {
   }
 }
 
-function showToast(msg: string) {
+function showToast(msg: string, isError = false) {
   toast.value = msg;
+  toastIsError.value = isError;
   if (toastTimer) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toast.value = "";
-  }, 2800);
+    toastIsError.value = false;
+  }, isError ? 4200 : 2800);
 }
 
 async function refreshStatus() {
-  status.value = await window.myvibe.getStatus();
+  const res = await runWithErrorToast(showToast, () => window.myvibe.getStatus());
+  if (res) status.value = res;
 }
 
 onMounted(() => {

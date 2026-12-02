@@ -17,6 +17,7 @@ import {
   getNote,
   getNotesStats,
   getStatus,
+  getVaultAssetPath,
   getVaultFileDetail,
   importMyVibeBundle,
   ingestVaultDirectory,
@@ -26,13 +27,15 @@ import {
   listVaultFiles,
   publishBrick,
   readFileChunk,
+  reconcileDiskAssetsToDb,
+  refreshVaultHealth,
   relocateVaultFile,
   saveCompanionNote,
   saveLightTextContent,
   saveNote,
-  searchVault,
-  type SourceMode
+  searchVault
 } from "@myvibe/core";
+import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -53,6 +56,13 @@ function resolveDataRoot(): string {
 }
 
 const MYVIBE_HOME = resolveDataRoot();
+
+function handleIpc<K extends IpcChannel>(
+  channel: K,
+  handler: (...args: IpcContract[K]["args"]) => IpcContract[K]["result"] | Promise<IpcContract[K]["result"]>
+): void {
+  ipcMain.handle(channel, (_event, ...args) => handler(...(args as IpcContract[K]["args"])));
+}
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -79,8 +89,9 @@ function createWindow(): void {
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
+  reconcileDiskAssetsToDb(MYVIBE_HOME);
 
-  ipcMain.handle("status:get", () => {
+  handleIpc(IPC_CHANNELS.STATUS_GET, () => {
     const brickStatus = getStatus(MYVIBE_HOME);
     const noteStatus = getNotesStats(MYVIBE_HOME);
     const vaultStatus = listVaultFiles(MYVIBE_HOME);
@@ -92,74 +103,75 @@ function registerIpcHandlers(): void {
     };
   });
 
-  ipcMain.handle("security:checkOutbound", (_e, includeVaultCompanionNotes = true) =>
+  handleIpc(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, (includeVaultCompanionNotes = true) =>
     checkOutboundRedLight(MYVIBE_HOME, { includeVaultCompanionNotes: Boolean(includeVaultCompanionNotes) })
   );
 
   // --- Module 2: Vault ---
-  ipcMain.handle("vault:list", (_e, filters) => listVaultFiles(MYVIBE_HOME, filters || {}));
-  ipcMain.handle("vault:search", (_e, opts) => searchVault(MYVIBE_HOME, opts));
-  ipcMain.handle("vault:detail", (_e, id: string) => getVaultFileDetail(MYVIBE_HOME, id));
-  ipcMain.handle("vault:readChunk", (_e, id: string, chunkIndex: number) =>
-    readFileChunk(MYVIBE_HOME, id, chunkIndex)
-  );
-  ipcMain.handle(
-    "vault:ingestFiles",
-    async (_e, payload: { paths: string[]; sourceMode: SourceMode; tags?: string[] }) => {
-      const results = [];
-      for (const filePath of payload.paths) {
-        results.push(
-          await ingestVaultFile(MYVIBE_HOME, {
-            sourcePath: filePath,
-            sourceMode: payload.sourceMode,
-            tags: payload.tags
-          })
-        );
-      }
-      return results;
+  handleIpc(IPC_CHANNELS.VAULT_LIST, (filters) => listVaultFiles(MYVIBE_HOME, filters || {}));
+  handleIpc(IPC_CHANNELS.VAULT_SEARCH, (opts) => searchVault(MYVIBE_HOME, opts));
+  handleIpc(IPC_CHANNELS.VAULT_DETAIL, (id) => getVaultFileDetail(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.VAULT_READ_CHUNK, (id, chunkIndex) => readFileChunk(MYVIBE_HOME, id, chunkIndex));
+  handleIpc(IPC_CHANNELS.VAULT_INGEST_FILES, async (payload) => {
+    const results = [];
+    for (const filePath of payload.paths) {
+      results.push(
+        await ingestVaultFile(MYVIBE_HOME, {
+          sourcePath: filePath,
+          sourceMode: payload.sourceMode,
+          tags: payload.tags
+        })
+      );
     }
-  );
-  ipcMain.handle(
-    "vault:ingestDir",
-    async (_e, payload: { dirPath: string; sourceMode: SourceMode; tags?: string[]; recursive?: boolean }) =>
-      ingestVaultDirectory(MYVIBE_HOME, payload)
-  );
-  ipcMain.handle("vault:saveInline", (_e, id: string, content: string) =>
-    saveLightTextContent(MYVIBE_HOME, id, content)
-  );
-  ipcMain.handle("vault:getCompanion", (_e, id: string) => getCompanionNote(MYVIBE_HOME, id));
-  ipcMain.handle("vault:saveCompanion", (_e, id: string, markdown: string, tags?: string[]) =>
+    return results;
+  });
+  handleIpc(IPC_CHANNELS.VAULT_INGEST_DIR, (payload) => ingestVaultDirectory(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_REFRESH_HEALTH, () => refreshVaultHealth(MYVIBE_HOME));
+  handleIpc(IPC_CHANNELS.VAULT_SAVE_INLINE, (id, content) => saveLightTextContent(MYVIBE_HOME, id, content));
+  handleIpc(IPC_CHANNELS.VAULT_GET_COMPANION, (id) => getCompanionNote(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.VAULT_SAVE_COMPANION, (id, markdown, tags) =>
     saveCompanionNote(MYVIBE_HOME, id, markdown, tags)
   );
-  ipcMain.handle("vault:relocate", (_e, id: string, newPath: string) =>
-    relocateVaultFile(MYVIBE_HOME, id, newPath)
-  );
-  ipcMain.handle("vault:delete", (_e, id: string) => deleteVaultFile(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.VAULT_RELOCATE, (id, newPath) => relocateVaultFile(MYVIBE_HOME, id, newPath));
+  handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
 
   // --- Module 1: Bricks & Notes ---
-  ipcMain.handle("bricks:list", (_e, opts) => listBricks(MYVIBE_HOME, opts || {}));
-  ipcMain.handle("bricks:get", (_e, id: string, includeFiles = true) =>
-    getBrick(MYVIBE_HOME, id, { includeFiles })
-  );
-  ipcMain.handle("bricks:publish", (_e, payload) => publishBrick(MYVIBE_HOME, payload));
-  ipcMain.handle("bricks:delete", (_e, id: string) => deleteBrick(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.BRICKS_LIST, (opts) => listBricks(MYVIBE_HOME, opts || {}));
+  handleIpc(IPC_CHANNELS.BRICKS_GET, (id, includeFiles = true) => getBrick(MYVIBE_HOME, id, { includeFiles }));
+  handleIpc(IPC_CHANNELS.BRICKS_PUBLISH, (payload) => publishBrick(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.BRICKS_DELETE, (id) => deleteBrick(MYVIBE_HOME, id));
 
-  ipcMain.handle("notes:list", (_e, opts) => listNotes(MYVIBE_HOME, opts || {}));
-  ipcMain.handle("notes:get", (_e, id: string) => getNote(MYVIBE_HOME, id));
-  ipcMain.handle("notes:save", (_e, payload) => saveNote(MYVIBE_HOME, payload));
-  ipcMain.handle("notes:delete", (_e, id: string) => deleteNote(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.NOTES_LIST, (opts) => listNotes(MYVIBE_HOME, opts || {}));
+  handleIpc(IPC_CHANNELS.NOTES_GET, (id) => getNote(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.NOTES_SAVE, (payload) => saveNote(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.NOTES_DELETE, (id) => deleteNote(MYVIBE_HOME, id));
 
-  // --- Bundle Export / Import & Native Shell ---
-  ipcMain.handle("bundle:export", (_e, opts) => exportMyVibeBundle(MYVIBE_HOME, opts));
-  ipcMain.handle("bundle:import", (_e, srcDir: string) => importMyVibeBundle(MYVIBE_HOME, srcDir));
+  // --- Bundle Export / Import & Validated Native Shell ---
+  handleIpc(IPC_CHANNELS.BUNDLE_EXPORT, (opts) => exportMyVibeBundle(MYVIBE_HOME, opts));
+  handleIpc(IPC_CHANNELS.BUNDLE_IMPORT, (srcDir) => importMyVibeBundle(MYVIBE_HOME, srcDir));
 
-  ipcMain.handle("shell:openPath", async (_e, targetPath: string) => shell.openPath(targetPath));
-  ipcMain.handle("shell:showItemInFolder", (_e, targetPath: string) => {
-    shell.showItemInFolder(targetPath);
+  handleIpc(IPC_CHANNELS.SHELL_OPEN_ASSET, async (assetId) => {
+    const info = getVaultAssetPath(MYVIBE_HOME, assetId);
+    if (!info.exists) {
+      throw new Error(`原文件不存在或已移动，无法打开：${info.resolvedPath}`);
+    }
+    const openErr = await shell.openPath(info.resolvedPath);
+    if (openErr) {
+      throw new Error(`无法调用系统默认程序打开原件：${openErr}`);
+    }
     return true;
   });
 
-  ipcMain.handle("dialog:pickFiles", async () => {
+  handleIpc(IPC_CHANNELS.SHELL_REVEAL_ASSET, (assetId) => {
+    const info = getVaultAssetPath(MYVIBE_HOME, assetId);
+    if (!info.exists) {
+      throw new Error(`原文件不存在或已移动，无法定位：${info.resolvedPath}`);
+    }
+    shell.showItemInFolder(info.resolvedPath);
+    return true;
+  });
+
+  handleIpc(IPC_CHANNELS.DIALOG_PICK_FILES, async () => {
     const res = await dialog.showOpenDialog({
       title: "选择要纳管或链接的文件",
       properties: ["openFile", "multiSelections"]
@@ -167,7 +179,7 @@ function registerIpcHandlers(): void {
     return res.canceled ? [] : res.filePaths;
   });
 
-  ipcMain.handle("dialog:pickDirectory", async (_e, title?: string) => {
+  handleIpc(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, async (title) => {
     const res = await dialog.showOpenDialog({
       title: title || "选择文件夹",
       properties: ["openDirectory", "createDirectory"]

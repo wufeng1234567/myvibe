@@ -69,76 +69,92 @@
 </template>
 
 <script setup lang="ts">
+import type { OutboundSecurityReport, SourceMode } from "@myvibe/core";
 import { ref } from "vue";
+import { runWithErrorToast } from "../utils/errorToast.js";
 
-const emit = defineEmits<{ (e: "refresh-status"): void; (e: "notify", msg: string): void }>();
+const emit = defineEmits<{
+  (e: "refresh-status"): void;
+  (e: "notify", msg: string, isError?: boolean): void;
+}>();
+
+const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const batchMsg = ref("");
-const auditReport = ref<{
-  passed: boolean;
-  checkedCount: number;
-  alerts: Array<{ id: string; kind: string; title: string; reasons: string[] }>;
-} | null>(null);
-
+const auditReport = ref<OutboundSecurityReport | null>(null);
 const redLightModal = ref(false);
 const pendingDestDir = ref("");
 
-async function batchImportDir(sourceMode: "managed" | "linked") {
-  const dir = await window.myvibe.pickDirectory("选择要批量纳管的文件夹");
+async function batchImportDir(sourceMode: SourceMode) {
+  const dir = await runWithErrorToast(notify, () => window.myvibe.pickDirectory("选择要批量纳管的文件夹"));
   if (!dir) return;
-  const res = await window.myvibe.ingestVaultDir({ dirPath: dir, sourceMode, recursive: true });
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.ingestVaultDir({ dirPath: dir, sourceMode, recursive: true })
+  );
+  if (!res) return;
   batchMsg.value = `已成功纳管 ${res.imported.length} 个文件（跳过 ${res.skipped.length} 个）。`;
   emit("refresh-status");
-  emit("notify", batchMsg.value);
+  notify(batchMsg.value);
 }
 
 async function runOutboundAudit() {
-  auditReport.value = await window.myvibe.checkOutboundSecurity(true);
+  const res = await runWithErrorToast(notify, () => window.myvibe.checkOutboundSecurity(true));
+  if (res) auditReport.value = res;
 }
 
 async function startShareExport() {
-  const dest = await window.myvibe.pickDirectory("选择分享包导出目录");
+  const dest = await runWithErrorToast(notify, () => window.myvibe.pickDirectory("选择分享包导出目录"));
   if (!dest) return;
   pendingDestDir.value = dest;
-  const res = await window.myvibe.exportBundle({
-    destDir: dest,
-    mode: "share",
-    includeBlobs: false,
-    includeVaultCompanionNotes: true
-  });
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.exportBundle({
+      destDir: dest,
+      mode: "share",
+      includeBlobs: false,
+      includeVaultCompanionNotes: true
+    })
+  );
+  if (!res) return;
   auditReport.value = res.report;
   if (res.redLightBlocked) {
     redLightModal.value = true;
     return;
   }
-  emit("notify", `已干净导出分享包至 ${dest}`);
+  notify(`已干净导出分享包至 ${dest}`);
 }
 
 async function finishShareExport(excludeSensitive: boolean, forceExportSensitive: boolean) {
   redLightModal.value = false;
-  const res = await window.myvibe.exportBundle({
-    destDir: pendingDestDir.value,
-    mode: "share",
-    includeBlobs: false,
-    includeVaultCompanionNotes: true,
-    excludeSensitive,
-    forceExportSensitive
-  });
-  emit("notify", `导出完成：积木 ${res.exportedCounts.bricks}，笔记 ${res.exportedCounts.notes}`);
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.exportBundle({
+      destDir: pendingDestDir.value,
+      mode: "share",
+      includeBlobs: false,
+      includeVaultCompanionNotes: true,
+      excludeSensitive,
+      forceExportSensitive
+    })
+  );
+  if (res) {
+    notify(`导出完成：积木 ${res.exportedCounts.bricks}，笔记 ${res.exportedCounts.notes}`);
+  }
 }
 
 async function runBackupExport() {
-  const dest = await window.myvibe.pickDirectory("选择全量备份目录");
+  const dest = await runWithErrorToast(notify, () => window.myvibe.pickDirectory("选择全量备份目录"));
   if (!dest) return;
-  const res = await window.myvibe.exportBundle({
-    destDir: dest,
-    mode: "backup",
-    includeBlobs: true,
-    includeVaultCompanionNotes: true
-  });
-  emit(
-    "notify",
-    `本地备份完成：积木 ${res.exportedCounts.bricks}，笔记 ${res.exportedCounts.notes}，原件 ${res.exportedCounts.blobs}`
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.exportBundle({
+      destDir: dest,
+      mode: "backup",
+      includeBlobs: true,
+      includeVaultCompanionNotes: true
+    })
   );
+  if (res) {
+    notify(
+      `本地备份完成：积木 ${res.exportedCounts.bricks}，笔记 ${res.exportedCounts.notes}，原件 ${res.exportedCounts.blobs}`
+    );
+  }
 }
 </script>

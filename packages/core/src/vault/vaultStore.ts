@@ -1,24 +1,43 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { buildFtsMatchQueries, getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
-import { classifyExtension, extractFileText } from "../extractors/extractText.js";
+import { classifyExtension } from "../extractors/extractText.js";
+import { extractFileInBackground } from "../extractors/workerRunner.js";
 import type {
   ExtractedChunk,
   IndexStatus,
   SourceMode,
   VaultAsset,
+  VaultFileDetail,
+  VaultHealthReport,
+  VaultListFilters,
   VaultSearchHit,
   VaultSubKind
 } from "../schemas/index.js";
 
 const BLOBS_DIR = "blobs";
 const COMPANION_DIR = "companion-notes";
+const TAG_SEP = "\x1f";
+
+const ASSET_SELECT_COLUMNS = `
+  a.*,
+  (SELECT COUNT(*) FROM extracted_chunks ec WHERE ec.asset_id = a.id) AS chunk_count,
+  (SELECT GROUP_CONCAT(t.name, char(31))
+   FROM asset_tags at
+   INNER JOIN tags t ON t.id = at.tag_id
+   WHERE at.asset_id = a.id) AS tags_concat
+`;
 
 function generateDocId(): string {
   const ts = Date.now().toString(36);
   const rand = randomBytes(3).toString("hex");
   return `doc_${ts}_${rand}`;
+}
+
+function formatCompanionPreview(markdown: string): string {
+  return String(markdown || "").replace(/\s+/g, " ").trim().slice(0, 140);
 }
 
 export function getBlobsDir(root: string): string {
@@ -36,7 +55,10 @@ export function resolveVaultSourcePath(root: string, sourceMode: SourceMode, fil
   return path.resolve(filePath);
 }
 
-function sha256File(filePath: string): string {
+function computeFileHash(filePath: string, stat: fs.Stats): string {
+  if (stat.size > 50 * 1024 * 1024) {
+    return `${stat.size}:${Math.round(stat.mtimeMs)}`;
+  }
   const hash = createHash("sha256");
   hash.update(fs.readFileSync(filePath));
   return hash.digest("hex").slice(0, 16);
@@ -49,40 +71,21 @@ function readCompanionContent(root: string, companionRelPath: string | null): st
   return fs.readFileSync(full, "utf8");
 }
 
-function getAssetTags(root: string, assetId: string): string[] {
-  const db = getDatabase(root);
-  const rows = db
-    .prepare(
-      `SELECT t.name FROM tags t
-       INNER JOIN asset_tags at ON at.tag_id = t.id
-       WHERE at.asset_id = ?
-       ORDER BY t.name ASC`
-    )
-    .all(assetId) as Array<{ name: string }>;
-  return rows.map((r) => r.name);
+function parseTagsConcat(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw) return [];
+  return raw
+    .split(TAG_SEP)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
 }
 
-function getChunkCount(root: string, assetId: string): number {
-  const db = getDatabase(root);
-  const row = db
-    .prepare("SELECT COUNT(*) AS cnt FROM extracted_chunks WHERE asset_id = ?")
-    .get(assetId) as { cnt: number } | undefined;
-  return row?.cnt || 0;
-}
-
-function mapRowToVaultAsset(root: string, row: Record<string, unknown>): VaultAsset {
+function mapBatchedRowToVaultAsset(root: string, row: Record<string, unknown>): VaultAsset {
   const id = String(row.id);
   const sourceMode = String(row.source_mode) as SourceMode;
   const filePath = String(row.file_path);
   const resolvedPath = resolveVaultSourcePath(root, sourceMode, filePath);
   const compRel = row.companion_note_path ? String(row.companion_note_path) : `${COMPANION_DIR}/${id}.md`;
-  const compText = readCompanionContent(root, compRel);
-  const companionPreview = compText.replace(/\s+/g, " ").trim().slice(0, 140);
-
-  let indexStatus = String(row.index_status) as IndexStatus;
-  if (!fs.existsSync(resolvedPath)) {
-    indexStatus = "missing_source";
-  }
 
   return {
     id,
@@ -96,17 +99,61 @@ function mapRowToVaultAsset(root: string, row: Record<string, unknown>): VaultAs
     resolvedPath,
     ext: String(row.ext || ""),
     companionNotePath: compRel,
-    companionPreview,
-    tags: getAssetTags(root, id),
+    companionPreview: String(row.companion_preview || ""),
+    tags: parseTagsConcat(row.tags_concat),
     hasSensitiveHint: false,
     fileSize: Number(row.file_size || 0),
     fileMtimeMs: Number(row.file_mtime_ms || 0),
     contentHash: String(row.content_hash || ""),
-    indexStatus,
-    chunkCount: getChunkCount(root, id),
+    indexStatus: String(row.index_status) as IndexStatus,
+    chunkCount: Number(row.chunk_count || 0),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at)
   };
+}
+
+function querySingleBatchedRow(db: DatabaseSync, id: string): Record<string, unknown> | undefined {
+  return db
+    .prepare(`SELECT ${ASSET_SELECT_COLUMNS} FROM assets a WHERE a.id = ? AND a.kind = 'file'`)
+    .get(id) as Record<string, unknown> | undefined;
+}
+
+async function reindexExistingAsset(
+  db: DatabaseSync,
+  root: string,
+  row: Record<string, unknown>,
+  resolvedPath: string,
+  stat: fs.Stats
+): Promise<void> {
+  const id = String(row.id);
+  const extracted = await extractFileInBackground(resolvedPath);
+  const now = new Date().toISOString();
+  const contentHash = computeFileHash(resolvedPath, stat);
+
+  db.prepare(
+    `UPDATE assets
+     SET file_size = ?, file_mtime_ms = ?, content_hash = ?, index_status = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(stat.size, Math.round(stat.mtimeMs), contentHash, extracted.indexStatus, now, id);
+
+  db.prepare("DELETE FROM extracted_chunks WHERE asset_id = ?").run(id);
+  const insertChunk = db.prepare(
+    "INSERT INTO extracted_chunks (asset_id, chunk_index, locator, raw_text, token_estimate) VALUES (?, ?, ?, ?, ?)"
+  );
+  for (const chunk of extracted.chunks) {
+    insertChunk.run(id, chunk.chunkIndex, chunk.locator, chunk.rawText, chunk.tokenEstimate);
+  }
+
+  const tags = parseTagsConcat(row.tags_concat);
+  const compRel = row.companion_note_path ? String(row.companion_note_path) : `${COMPANION_DIR}/${id}.md`;
+  const compText = readCompanionContent(root, compRel);
+
+  upsertFtsEntry(db, id, {
+    title: String(row.title),
+    tags,
+    companion: compText,
+    body: extracted.fullText
+  });
 }
 
 /**
@@ -146,7 +193,7 @@ export async function ingestVaultFile(
   }
 
   const resolvedPath = resolveVaultSourcePath(root, payload.sourceMode, storedFilePath);
-  const extracted = await extractFileText(resolvedPath);
+  const extracted = await extractFileInBackground(resolvedPath);
   const defaultTitle = extracted.detectedTitle || path.basename(absSource);
   const title = payload.title?.trim() || defaultTitle;
   const summary =
@@ -161,18 +208,17 @@ export async function ingestVaultFile(
   if (companionBody) {
     fs.writeFileSync(compPath, `${companionBody}\n`, "utf8");
   }
+  const companionPreview = formatCompanionPreview(companionBody);
 
-  const cleanTags = [
-    ...new Set((payload.tags || []).map((t) => String(t).trim()).filter(Boolean))
-  ];
-  const contentHash = stat.size <= 50 * 1024 * 1024 ? sha256File(resolvedPath) : `${stat.size}:${stat.mtimeMs}`;
+  const cleanTags = [...new Set((payload.tags || []).map((t) => String(t).trim()).filter(Boolean))];
+  const contentHash = computeFileHash(resolvedPath, stat);
 
   db.prepare(
     `INSERT INTO assets (
       id, kind, sub_kind, title, summary, source_mode, open_mode, file_path, ext,
-      companion_note_path, has_sensitive_hint, file_size, file_mtime_ms, content_hash,
+      companion_note_path, companion_preview, has_sensitive_hint, file_size, file_mtime_ms, content_hash,
       index_status, created_at, updated_at
-    ) VALUES (?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     subKind,
@@ -183,6 +229,7 @@ export async function ingestVaultFile(
     storedFilePath,
     ext,
     compRel,
+    companionPreview,
     stat.size,
     Math.round(stat.mtimeMs),
     contentHash,
@@ -206,8 +253,11 @@ export async function ingestVaultFile(
     body: extracted.fullText
   });
 
-  const row = db.prepare("SELECT * FROM assets WHERE id = ?").get(id) as Record<string, unknown>;
-  return mapRowToVaultAsset(root, row);
+  const row = querySingleBatchedRow(db, id);
+  if (!row) {
+    throw new Error(`Failed to load newly ingested file "${id}".`);
+  }
+  return mapBatchedRowToVaultAsset(root, row);
 }
 
 const SKIP_SCAN_DIRS = new Set(["node_modules", ".git", "dist", "out", ".vscode", ".idea"]);
@@ -261,60 +311,93 @@ export async function ingestVaultDirectory(
 
 export function listVaultFiles(
   root: string,
-  {
-    subKind,
-    sourceMode,
-    tag,
-    status
-  }: {
-    subKind?: VaultSubKind;
-    sourceMode?: SourceMode;
-    tag?: string;
-    status?: IndexStatus;
-  } = {}
+  filters: VaultListFilters = {}
 ): { allTotal: number; items: VaultAsset[] } {
   const db = getDatabase(root);
-  const rows = db
-    .prepare("SELECT * FROM assets WHERE kind = 'file' ORDER BY updated_at DESC, title ASC")
-    .all() as Array<Record<string, unknown>>;
+  const allRow = db.prepare("SELECT COUNT(*) AS cnt FROM assets WHERE kind = 'file'").get() as
+    | { cnt: number }
+    | undefined;
+  const allTotal = allRow?.cnt || 0;
 
-  const allAssets = rows.map((r) => mapRowToVaultAsset(root, r));
-  const items = allAssets.filter((item) => {
-    if (subKind && item.subKind !== subKind) return false;
-    if (sourceMode && item.sourceMode !== sourceMode) return false;
-    if (status && item.indexStatus !== status) return false;
-    if (tag && !item.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) return false;
-    return true;
-  });
+  const whereParts = ["a.kind = 'file'"];
+  const params: SQLInputValue[] = [];
+
+  if (filters.subKind) {
+    whereParts.push("a.sub_kind = ?");
+    params.push(filters.subKind);
+  }
+  if (filters.sourceMode) {
+    whereParts.push("a.source_mode = ?");
+    params.push(filters.sourceMode);
+  }
+  if (filters.status) {
+    whereParts.push("a.index_status = ?");
+    params.push(filters.status);
+  }
+  if (filters.tag && filters.tag.trim()) {
+    whereParts.push(
+      `EXISTS (
+        SELECT 1 FROM asset_tags atf
+        INNER JOIN tags tf ON tf.id = atf.tag_id
+        WHERE atf.asset_id = a.id AND LOWER(tf.name) = LOWER(?)
+      )`
+    );
+    params.push(filters.tag.trim());
+  }
+
+  const sql = `
+    SELECT ${ASSET_SELECT_COLUMNS}
+    FROM assets a
+    WHERE ${whereParts.join(" AND ")}
+    ORDER BY a.updated_at DESC, a.title ASC
+  `;
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
 
   return {
-    allTotal: allAssets.length,
-    items
+    allTotal,
+    items: rows.map((r) => mapBatchedRowToVaultAsset(root, r))
   };
 }
 
-export function getVaultFileDetail(
-  root: string,
-  id: string
-): {
-  asset: VaultAsset;
-  companionMarkdown: string;
-  inlineContent?: string;
-  chunks: Array<{ chunkIndex: number; locator: string; tokenEstimate: number; preview: string }>;
-} {
+export async function getVaultFileDetail(root: string, id: string): Promise<VaultFileDetail> {
   const db = getDatabase(root);
-  const row = db
-    .prepare("SELECT * FROM assets WHERE id = ? AND kind = 'file'")
-    .get(id) as Record<string, unknown> | undefined;
+  let row = querySingleBatchedRow(db, id);
   if (!row) {
     throw new Error(`Vault file "${id}" not found.`);
   }
 
-  const asset = mapRowToVaultAsset(root, row);
+  const resolvedPath = resolveVaultSourcePath(
+    root,
+    String(row.source_mode) as SourceMode,
+    String(row.file_path)
+  );
+
+  if (!fs.existsSync(resolvedPath)) {
+    if (row.index_status !== "missing_source") {
+      db.prepare("UPDATE assets SET index_status = 'missing_source' WHERE id = ?").run(id);
+      row = querySingleBatchedRow(db, id) || { ...row, index_status: "missing_source" };
+    }
+  } else {
+    const stat = fs.statSync(resolvedPath);
+    if (
+      row.index_status === "missing_source" ||
+      stat.size !== Number(row.file_size || 0) ||
+      Math.round(stat.mtimeMs) !== Number(row.file_mtime_ms || 0)
+    ) {
+      await reindexExistingAsset(db, root, row, resolvedPath, stat);
+      row = querySingleBatchedRow(db, id) || row;
+    }
+  }
+
+  const asset = mapBatchedRowToVaultAsset(root, row);
   const companionMarkdown = readCompanionContent(root, asset.companionNotePath);
 
   let inlineContent: string | undefined;
-  if (asset.openMode === "inline_edit" && asset.indexStatus !== "missing_source" && fs.existsSync(asset.resolvedPath)) {
+  if (
+    asset.openMode === "inline_edit" &&
+    asset.indexStatus !== "missing_source" &&
+    fs.existsSync(asset.resolvedPath)
+  ) {
     inlineContent = fs.readFileSync(asset.resolvedPath, "utf8");
   }
 
@@ -334,49 +417,86 @@ export function getVaultFileDetail(
   return { asset, companionMarkdown, inlineContent, chunks };
 }
 
+export async function refreshVaultHealth(root: string): Promise<VaultHealthReport> {
+  const db = getDatabase(root);
+  const rows = db
+    .prepare(`SELECT ${ASSET_SELECT_COLUMNS} FROM assets a WHERE a.kind = 'file'`)
+    .all() as Array<Record<string, unknown>>;
+
+  let checked = 0;
+  let missing = 0;
+  let reindexed = 0;
+
+  for (const row of rows) {
+    checked += 1;
+    const id = String(row.id);
+    const resolvedPath = resolveVaultSourcePath(
+      root,
+      String(row.source_mode) as SourceMode,
+      String(row.file_path)
+    );
+
+    if (!fs.existsSync(resolvedPath)) {
+      missing += 1;
+      if (row.index_status !== "missing_source") {
+        db.prepare("UPDATE assets SET index_status = 'missing_source' WHERE id = ?").run(id);
+      }
+      continue;
+    }
+
+    const stat = fs.statSync(resolvedPath);
+    if (
+      row.index_status === "missing_source" ||
+      stat.size !== Number(row.file_size || 0) ||
+      Math.round(stat.mtimeMs) !== Number(row.file_mtime_ms || 0)
+    ) {
+      await reindexExistingAsset(db, root, row, resolvedPath, stat);
+      reindexed += 1;
+    }
+  }
+
+  return { checked, missing, reindexed };
+}
+
+export function getVaultAssetPath(root: string, id: string): { id: string; resolvedPath: string; exists: boolean } {
+  const db = getDatabase(root);
+  const row = db
+    .prepare("SELECT source_mode, file_path FROM assets WHERE id = ? AND kind = 'file'")
+    .get(id) as { source_mode: SourceMode; file_path: string } | undefined;
+  if (!row) {
+    throw new Error(`Vault file "${id}" not found.`);
+  }
+  const resolvedPath = resolveVaultSourcePath(root, row.source_mode, row.file_path);
+  return {
+    id,
+    resolvedPath,
+    exists: fs.existsSync(resolvedPath)
+  };
+}
+
 export async function saveLightTextContent(
   root: string,
   id: string,
   content: string
 ): Promise<VaultAsset> {
   const db = getDatabase(root);
-  const row = db
-    .prepare("SELECT * FROM assets WHERE id = ? AND kind = 'file'")
-    .get(id) as Record<string, unknown> | undefined;
+  const row = querySingleBatchedRow(db, id);
   if (!row) throw new Error(`Vault file "${id}" not found.`);
 
-  const asset = mapRowToVaultAsset(root, row);
+  const asset = mapBatchedRowToVaultAsset(root, row);
   if (asset.openMode !== "inline_edit") {
     throw new Error(`Heavy document "${asset.title}" is read-only inside MyVibe; open with system default app.`);
   }
 
   fs.writeFileSync(asset.resolvedPath, content, "utf8");
   const stat = fs.statSync(asset.resolvedPath);
-  const extracted = await extractFileText(asset.resolvedPath);
-  const now = new Date().toISOString();
+  await reindexExistingAsset(db, root, row, asset.resolvedPath, stat);
 
-  db.prepare(
-    "UPDATE assets SET file_size = ?, file_mtime_ms = ?, content_hash = ?, index_status = ?, updated_at = ? WHERE id = ?"
-  ).run(stat.size, Math.round(stat.mtimeMs), sha256File(asset.resolvedPath), extracted.indexStatus, now, id);
-
-  db.prepare("DELETE FROM extracted_chunks WHERE asset_id = ?").run(id);
-  const insertChunk = db.prepare(
-    "INSERT INTO extracted_chunks (asset_id, chunk_index, locator, raw_text, token_estimate) VALUES (?, ?, ?, ?, ?)"
-  );
-  for (const chunk of extracted.chunks) {
-    insertChunk.run(id, chunk.chunkIndex, chunk.locator, chunk.rawText, chunk.tokenEstimate);
+  const updatedRow = querySingleBatchedRow(db, id);
+  if (!updatedRow) {
+    throw new Error(`Vault file "${id}" disappeared after update.`);
   }
-
-  const compText = readCompanionContent(root, asset.companionNotePath);
-  upsertFtsEntry(db, id, {
-    title: asset.title,
-    tags: asset.tags,
-    companion: compText,
-    body: extracted.fullText
-  });
-
-  const updatedRow = db.prepare("SELECT * FROM assets WHERE id = ?").get(id) as Record<string, unknown>;
-  return mapRowToVaultAsset(root, updatedRow);
+  return mapBatchedRowToVaultAsset(root, updatedRow);
 }
 
 export function getCompanionNote(root: string, id: string): { id: string; title: string; markdown: string } {
@@ -399,16 +519,20 @@ export function saveCompanionNote(
   tags?: string[]
 ): VaultAsset {
   const db = getDatabase(root);
-  const row = db
-    .prepare("SELECT * FROM assets WHERE id = ? AND kind = 'file'")
-    .get(id) as Record<string, unknown> | undefined;
+  const row = querySingleBatchedRow(db, id);
   if (!row) throw new Error(`Vault file "${id}" not found.`);
 
-  const asset = mapRowToVaultAsset(root, row);
+  const asset = mapBatchedRowToVaultAsset(root, row);
   fs.mkdirSync(getCompanionNotesDir(root), { recursive: true });
   const compPath = path.resolve(root, asset.companionNotePath);
-  fs.writeFileSync(compPath, `${markdown.trimEnd()}\n`, "utf8");
+  const cleanBody = markdown.trimEnd();
+  if (cleanBody) {
+    fs.writeFileSync(compPath, `${cleanBody}\n`, "utf8");
+  } else if (fs.existsSync(compPath)) {
+    fs.rmSync(compPath, { force: true });
+  }
 
+  const companionPreview = formatCompanionPreview(cleanBody);
   const nextTags = Array.isArray(tags)
     ? [...new Set(tags.map((t) => String(t).trim()).filter(Boolean))]
     : asset.tags;
@@ -420,16 +544,19 @@ export function saveCompanionNote(
   const fullBody = chunks.map((c) => c.raw_text).join("\n\n");
 
   const now = new Date().toISOString();
-  db.prepare("UPDATE assets SET updated_at = ? WHERE id = ?").run(now, id);
+  db.prepare("UPDATE assets SET companion_preview = ?, updated_at = ? WHERE id = ?").run(companionPreview, now, id);
   upsertFtsEntry(db, id, {
     title: asset.title,
     tags: nextTags,
-    companion: markdown,
+    companion: cleanBody,
     body: fullBody
   });
 
-  const updatedRow = db.prepare("SELECT * FROM assets WHERE id = ?").get(id) as Record<string, unknown>;
-  return mapRowToVaultAsset(root, updatedRow);
+  const updatedRow = querySingleBatchedRow(db, id);
+  if (!updatedRow) {
+    throw new Error(`Vault file "${id}" not found after companion update.`);
+  }
+  return mapBatchedRowToVaultAsset(root, updatedRow);
 }
 
 export async function relocateVaultFile(root: string, id: string, newPath: string): Promise<VaultAsset> {
@@ -438,15 +565,13 @@ export async function relocateVaultFile(root: string, id: string, newPath: strin
     throw new Error(`New source file does not exist: "${absNew}"`);
   }
   const db = getDatabase(root);
-  const row = db
-    .prepare("SELECT * FROM assets WHERE id = ? AND kind = 'file'")
-    .get(id) as Record<string, unknown> | undefined;
+  const row = querySingleBatchedRow(db, id);
   if (!row) throw new Error(`Vault file "${id}" not found.`);
 
   const stat = fs.statSync(absNew);
   const ext = path.extname(absNew).toLowerCase();
   const { subKind, openMode } = classifyExtension(ext);
-  const extracted = await extractFileText(absNew);
+  const extracted = await extractFileInBackground(absNew);
   const now = new Date().toISOString();
 
   db.prepare(
@@ -461,7 +586,7 @@ export async function relocateVaultFile(root: string, id: string, newPath: strin
     ext,
     stat.size,
     Math.round(stat.mtimeMs),
-    sha256File(absNew),
+    computeFileHash(absNew, stat),
     extracted.indexStatus,
     now,
     id
@@ -475,7 +600,11 @@ export async function relocateVaultFile(root: string, id: string, newPath: strin
     insertChunk.run(id, chunk.chunkIndex, chunk.locator, chunk.rawText, chunk.tokenEstimate);
   }
 
-  const asset = mapRowToVaultAsset(root, db.prepare("SELECT * FROM assets WHERE id = ?").get(id) as Record<string, unknown>);
+  const updatedRow = querySingleBatchedRow(db, id);
+  if (!updatedRow) {
+    throw new Error(`Vault file "${id}" not found after relocate.`);
+  }
+  const asset = mapBatchedRowToVaultAsset(root, updatedRow);
   const compText = readCompanionContent(root, asset.companionNotePath);
   upsertFtsEntry(db, id, {
     title: asset.title,
@@ -528,34 +657,49 @@ export function searchVault(
   if (!andQuery && !orQuery) return [];
 
   const db = getDatabase(root);
+  const whereParts = ["a.kind = 'file'", "fts_assets MATCH ?"];
+  const filterParams: SQLInputValue[] = [];
+
+  if (subKind) {
+    whereParts.push("a.sub_kind = ?");
+    filterParams.push(subKind);
+  }
+  if (tag && tag.trim()) {
+    whereParts.push(
+      `EXISTS (
+        SELECT 1 FROM asset_tags atf
+        INNER JOIN tags tf ON tf.id = atf.tag_id
+        WHERE atf.asset_id = a.id AND LOWER(tf.name) = LOWER(?)
+      )`
+    );
+    filterParams.push(tag.trim());
+  }
+
+  const sql = `
+    SELECT ${ASSET_SELECT_COLUMNS},
+           bm25(fts_assets, 5.0, 4.0, 3.0, 1.0) AS rank_score,
+           snippet(fts_assets, 4, '[', ']', '...', 16) AS body_snip,
+           snippet(fts_assets, 3, '[', ']', '...', 16) AS comp_snip
+    FROM fts_assets
+    INNER JOIN assets a ON a.id = fts_assets.asset_id
+    WHERE ${whereParts.join(" AND ")}
+    ORDER BY rank_score ASC
+    LIMIT ?
+  `;
+
+  const stmt = db.prepare(sql);
   const runMatch = (matchExpr: string) =>
-    db
-      .prepare(
-        `SELECT a.*,
-                bm25(fts_assets, 5.0, 4.0, 3.0, 1.0) AS rank_score,
-                snippet(fts_assets, 4, '[', ']', '...', 16) AS body_snip,
-                snippet(fts_assets, 3, '[', ']', '...', 16) AS comp_snip
-         FROM fts_assets
-         INNER JOIN assets a ON a.id = fts_assets.asset_id
-         WHERE a.kind = 'file' AND fts_assets MATCH ?
-         ORDER BY rank_score ASC
-         LIMIT ?`
-      )
-      .all(matchExpr, limit * 2) as Array<Record<string, unknown>>;
+    stmt.all(matchExpr, ...filterParams, limit) as Array<Record<string, unknown>>;
 
   let rows = runMatch(andQuery);
   if (rows.length === 0 && orQuery !== andQuery) {
     rows = runMatch(orQuery);
   }
 
-  const hits: VaultSearchHit[] = [];
-  for (const r of rows) {
-    const mapped = mapRowToVaultAsset(root, r);
-    if (subKind && mapped.subKind !== subKind) continue;
-    if (tag && !mapped.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) continue;
-
+  return rows.map((r) => {
+    const mapped = mapBatchedRowToVaultAsset(root, r);
     const snip = String(r.comp_snip || r.body_snip || mapped.summary || "").replace(/\s+/g, " ").trim();
-    hits.push({
+    return {
       id: mapped.id,
       title: mapped.title,
       subKind: mapped.subKind,
@@ -570,14 +714,15 @@ export function searchVault(
       chunkCount: mapped.chunkCount,
       score: Number((-Number(r.rank_score || 0)).toFixed(4)),
       updatedAt: mapped.updatedAt
-    });
-    if (hits.length >= limit) break;
-  }
-
-  return hits;
+    };
+  });
 }
 
-export function readFileChunk(root: string, id: string, chunkIndex = 0): ExtractedChunk & { totalChunks: number; title: string } {
+export function readFileChunk(
+  root: string,
+  id: string,
+  chunkIndex = 0
+): ExtractedChunk & { totalChunks: number; title: string } {
   const db = getDatabase(root);
   const asset = db
     .prepare("SELECT title FROM assets WHERE id = ? AND kind = 'file'")
@@ -586,7 +731,11 @@ export function readFileChunk(root: string, id: string, chunkIndex = 0): Extract
     throw new Error(`Vault file "${id}" not found.`);
   }
 
-  const totalChunks = getChunkCount(root, id);
+  const countRow = db
+    .prepare("SELECT COUNT(*) AS cnt FROM extracted_chunks WHERE asset_id = ?")
+    .get(id) as { cnt: number } | undefined;
+  const totalChunks = countRow?.cnt || 0;
+
   const row = db
     .prepare(
       "SELECT id, asset_id, chunk_index, locator, raw_text, token_estimate FROM extracted_chunks WHERE asset_id = ? AND chunk_index = ?"

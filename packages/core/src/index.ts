@@ -43,23 +43,27 @@ export {
   type SaveNotePayload,
   type SaveNoteResult
 } from "./bricks/notesStore.js";
+export { reconcileDiskAssetsToDb } from "./bricks/reconcile.js";
 export {
   buildProgressiveIndex,
   detectWorkspaceStack,
   recallContext,
   type RecallContextResult
 } from "./bricks/recall.js";
-export { classifyExtension, extractFileText } from "./extractors/extractText.js";
+export { classifyExtension, extractFileText, isHeavyExtractExt } from "./extractors/extractText.js";
+export { extractFileInBackground, terminateExtractWorker } from "./extractors/workerRunner.js";
 export {
   deleteVaultFile,
   getBlobsDir,
   getCompanionNote,
   getCompanionNotesDir,
+  getVaultAssetPath,
   getVaultFileDetail,
   ingestVaultDirectory,
   ingestVaultFile,
   listVaultFiles,
   readFileChunk,
+  refreshVaultHealth,
   relocateVaultFile,
   saveCompanionNote,
   saveLightTextContent,

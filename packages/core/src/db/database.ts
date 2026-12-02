@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { terminateExtractWorker } from "../extractors/workerRunner.js";
 
 const DB_FILENAME = "myvibe.sqlite";
 const CJK_WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
@@ -8,7 +9,11 @@ const CJK_RE = /[\u4e00-\u9fff]/;
 
 const dbPool = new Map<string, DatabaseSync>();
 
-function initSchema(db: DatabaseSync): void {
+function formatPreview(markdown: string): string {
+  return String(markdown || "").replace(/\s+/g, " ").trim().slice(0, 140);
+}
+
+function initSchema(db: DatabaseSync, root: string): void {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -25,6 +30,7 @@ function initSchema(db: DatabaseSync): void {
       file_path TEXT NOT NULL DEFAULT '',
       ext TEXT NOT NULL DEFAULT '',
       companion_note_path TEXT,
+      companion_preview TEXT NOT NULL DEFAULT '',
       has_sensitive_hint INTEGER NOT NULL DEFAULT 0,
       file_size INTEGER NOT NULL DEFAULT 0,
       file_mtime_ms INTEGER NOT NULL DEFAULT 0,
@@ -33,6 +39,8 @@ function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE INDEX IF NOT EXISTS idx_assets_kind_updated ON assets(kind, updated_at DESC);
 
     CREATE TABLE IF NOT EXISTS extracted_chunks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -64,6 +72,25 @@ function initSchema(db: DatabaseSync): void {
       body_tokens
     );
   `);
+
+  const columns = db.prepare("PRAGMA table_info(assets)").all() as Array<{ name: string }>;
+  const hasCompanionPreview = columns.some((c) => c.name === "companion_preview");
+  if (!hasCompanionPreview) {
+    db.exec("ALTER TABLE assets ADD COLUMN companion_preview TEXT NOT NULL DEFAULT ''");
+    const rows = db
+      .prepare("SELECT id, companion_note_path FROM assets WHERE kind = 'file' AND companion_note_path IS NOT NULL")
+      .all() as Array<{ id: string; companion_note_path: string }>;
+    const updatePreview = db.prepare("UPDATE assets SET companion_preview = ? WHERE id = ?");
+    for (const row of rows) {
+      const compPath = path.resolve(root, row.companion_note_path);
+      if (fs.existsSync(compPath)) {
+        const preview = formatPreview(fs.readFileSync(compPath, "utf8"));
+        if (preview) {
+          updatePreview.run(preview, row.id);
+        }
+      }
+    }
+  }
 }
 
 export function getDatabase(root: string): DatabaseSync {
@@ -74,7 +101,7 @@ export function getDatabase(root: string): DatabaseSync {
   fs.mkdirSync(resolvedRoot, { recursive: true });
   const dbPath = path.join(resolvedRoot, DB_FILENAME);
   const db = new DatabaseSync(dbPath);
-  initSchema(db);
+  initSchema(db, resolvedRoot);
   dbPool.set(resolvedRoot, db);
   return db;
 }
@@ -101,6 +128,7 @@ export function closeAllDatabases(): void {
     }
     dbPool.delete(key);
   }
+  void terminateExtractWorker();
 }
 
 /**
