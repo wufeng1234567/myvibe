@@ -12,23 +12,29 @@
             class="btn btn-warn"
             @click="$emit('relocate')"
           >
-            重新定位原件
+            <LineIcon name="wrench" :size="14" />
+            <span>重新定位原件</span>
           </button>
           <button
             v-if="detail.asset.openMode === 'external_app' && detail.asset.indexStatus !== 'missing_source'"
             class="btn btn-primary"
             @click="$emit('open-asset', detail.asset.id)"
           >
-            用系统默认程序打开
+            <LineIcon name="external" :size="14" />
+            <span>用系统默认程序打开</span>
           </button>
           <button
             v-if="detail.asset.indexStatus !== 'missing_source'"
             class="btn"
             @click="$emit('reveal-asset', detail.asset.id)"
           >
-            在文件夹中定位
+            <LineIcon name="folder-open" :size="14" />
+            <span>在文件夹中定位</span>
           </button>
-          <button class="btn btn-danger" @click="$emit('remove')">移除记录</button>
+          <button class="btn btn-danger" @click="$emit('remove')">
+            <LineIcon name="trash" :size="14" />
+            <span>移除记录</span>
+          </button>
         </div>
       </div>
 
@@ -39,7 +45,8 @@
               <span class="meta-line">轻文本模式：可直接在拾叶内阅读并实时编辑原文件</span>
               <div style="display: flex; gap: 6px">
                 <button class="btn" @click="$emit('toggle-editing')">
-                  {{ editingInline ? '切换阅读预览' : '切换编辑源码' }}
+                  <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
+                  <span>{{ editingInline ? '切换阅读预览' : '切换编辑源码' }}</span>
                 </button>
                 <button v-if="editingInline" class="btn btn-primary" @click="$emit('save-inline')">
                   保存文件内容
@@ -64,11 +71,11 @@
           <template v-else>
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
               <span class="meta-line">
-                重格式只读检索索引（状态：{{ detail.asset.indexStatus }} · 点击上方按钮用 WPS/阅读器/浏览器保真打开）
+                重格式只读检索索引（{{ formatIndexStatus(detail.asset.indexStatus) }} · 点击右上按钮调用系统默认程序打开）
               </span>
             </div>
             <div v-if="detail.chunks.length === 0" class="alert-box warn" style="margin-top: 4px">
-              未提取到可检索纯文本（可能是扫描件或二进制格式），你依然可以通过下方「伴生便签」与标签检索定位它。
+              未提取到可检索纯文本（可能是扫描件或二进制格式），仍可通过下方「伴生便签」与标签检索定位。
             </div>
             <div v-else style="display: flex; flex-direction: column; gap: 8px; overflow-y: auto">
               <div
@@ -79,8 +86,8 @@
                 @click="$emit('load-chunk', chunk.chunkIndex)"
               >
                 <div class="card-top">
-                  <span class="badge accent">{{ chunk.locator }}</span>
-                  <span class="meta-line">~{{ chunk.tokenEstimate }} tokens（点击查看完整分段）</span>
+                  <span class="badge">{{ chunk.locator }}</span>
+                  <span class="meta-line">约 {{ chunk.tokenEstimate }} 词元（点击展开完整分段）</span>
                 </div>
                 <div class="meta-line">
                   {{ activeChunkIndex === chunk.chunkIndex ? activeChunkText : chunk.preview }}
@@ -90,31 +97,34 @@
           </template>
         </div>
 
-        <div style="border-top: 1px solid var(--border); padding-top: 10px">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
-            <strong>伴生便签卡片 & 标签（独立存放在拾叶数据区，不修改外部原目录）</strong>
+        <div style="border-top: 1px solid var(--border); padding-top: 12px">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+            <strong>伴生便签卡片与标签（独立存于数据目录，不修改外部原文件夹）</strong>
             <button class="btn btn-primary" @click="$emit('save-companion')">保存便签与标签</button>
           </div>
           <input
             :value="companionTagsText"
             class="input"
             style="margin-bottom: 6px"
-            placeholder="逗号分隔标签，例如：合同, 架构评审, PDF"
+            placeholder="标签，逗号分隔，例如：合同, 架构评审, 资料"
             @input="$emit('update:companionTagsText', ($event.target as HTMLInputElement).value)"
           />
           <textarea
             :value="companionDraft"
             class="textarea"
             rows="4"
-            placeholder="在此记录该文件的摘要、核心结论或个人批注（支持 Markdown）..."
+            placeholder="记录该文件的摘要、关键结论或个人批注（支持 Markdown）..."
             @input="$emit('update:companionDraft', ($event.target as HTMLTextAreaElement).value)"
           />
         </div>
       </div>
     </template>
 
-    <div v-else class="panel-scroll" style="display: grid; place-items: center; color: var(--text-3)">
-      从左侧选择一个文件，或直接把文件拖入拾叶工作台
+    <div v-else class="panel-scroll">
+      <div class="empty-state">
+        <LineIcon name="folder-open" :size="28" />
+        <div>从左侧选择一个文件查看，或直接拖入拾叶文件台</div>
+      </div>
     </div>
   </div>
 </template>
@@ -126,7 +136,9 @@
  */
 import type { VaultFileDetail } from "@myvibe/core";
 import { computed } from "vue";
+import { formatIndexStatus } from "../../utils/i18nLabels.js";
 import { renderMarkdown } from "../../utils/markdown.js";
+import LineIcon from "../icons/LineIcon.vue";
 
 const props = defineProps<{
   detail: VaultFileDetail | null;

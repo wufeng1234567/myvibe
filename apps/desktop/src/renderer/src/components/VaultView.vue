@@ -154,7 +154,7 @@ async function confirmIngest(sourceMode: SourceMode, tagsText: string) {
   emit("refresh-status");
   if (ingested.length > 0) {
     await selectItem(ingested[0].id);
-    notify(`已入库 ${ingested.length} 个文件（${sourceMode === "linked" ? "外部链接" : "拷贝托管"}）`);
+    notify(`已入库 ${ingested.length} 个文件（${sourceMode === "linked" ? "原地链接" : "拷贝托管"}）`);
   }
 }
 

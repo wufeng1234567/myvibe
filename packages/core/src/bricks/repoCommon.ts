@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-export const CORE_VERSION = "0.1.1";
+export const CORE_VERSION = "0.1.2";
 export const ASSET_ID_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 
 /** 校验两段式纯小写 ASCII 资产 ID，确保磁盘目录名跨平台安全 */

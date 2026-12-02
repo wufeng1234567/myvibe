@@ -3,25 +3,31 @@
     <div class="panel">
       <div class="panel-head">
         <div style="display: flex; gap: 6px; width: 100%">
-          <input v-model="query" class="input" placeholder="检索经验、规范、避坑或档案..." @keydown.enter="reload" />
-          <button class="btn btn-primary" @click="reload">检索</button>
-          <button class="btn" @click="startNew">+ 新建</button>
+          <input v-model="query" class="input" placeholder="检索经验、偏好、避坑或档案..." @keydown.enter="reload" />
+          <button class="btn btn-primary" @click="reload">
+            <LineIcon name="search" :size="14" />
+            <span>检索</span>
+          </button>
+          <button class="btn" @click="startNew">
+            <LineIcon name="plus" :size="14" />
+            <span>新建</span>
+          </button>
         </div>
 
         <div class="chips">
           <button class="chip" :class="{ active: topic === '' }" @click="setTopic('')">全部</button>
-          <button class="chip" :class="{ active: topic === 'prefs' }" @click="setTopic('prefs')">偏好 prefs</button>
-          <button class="chip" :class="{ active: topic === 'pitfalls' }" @click="setTopic('pitfalls')">
-            避坑 pitfalls
-          </button>
-          <button class="chip" :class="{ active: topic === 'patterns' }" @click="setTopic('patterns')">
-            方案 patterns
-          </button>
-          <button class="chip" :class="{ active: topic === 'refs' }" @click="setTopic('refs')">档案 refs</button>
+          <button class="chip" :class="{ active: topic === 'prefs' }" @click="setTopic('prefs')">偏好</button>
+          <button class="chip" :class="{ active: topic === 'pitfalls' }" @click="setTopic('pitfalls')">避坑</button>
+          <button class="chip" :class="{ active: topic === 'patterns' }" @click="setTopic('patterns')">方案</button>
+          <button class="chip" :class="{ active: topic === 'refs' }" @click="setTopic('refs')">档案</button>
         </div>
       </div>
 
       <div class="panel-scroll">
+        <div v-if="notes.length === 0" class="empty-state">
+          <LineIcon name="book" :size="26" />
+          <div>暂无匹配的经验笔记</div>
+        </div>
         <div
           v-for="n in notes"
           :key="n.id"
@@ -32,7 +38,7 @@
           <div class="card-top">
             <div class="card-title">{{ n.title }}</div>
             <span v-if="n.hasSensitiveHint" class="badge warn">含敏感提示</span>
-            <span v-else class="badge">{{ n.topic }}</span>
+            <span v-else class="badge">{{ formatNoteTopic(n.topic) }}</span>
           </div>
           <div class="meta-line">{{ n.id }}</div>
           <div class="meta-line">{{ n.summary }}</div>
@@ -51,7 +57,7 @@
         </div>
         <div class="panel-scroll" style="display: flex; flex-direction: column; gap: 8px">
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-            <input v-model="form.id" class="input" placeholder="ASCII ID，如 pitfalls/wx-rich-text" />
+            <input v-model="form.id" class="input" placeholder="唯一标识（如 pitfalls/wx-rich-text）" />
             <input v-model="form.title" class="input" placeholder="中文标题" />
           </div>
           <input v-model="form.summary" class="input" placeholder="一句话摘要" />
@@ -63,12 +69,12 @@
             <input v-model="form.aliasesText" class="input" placeholder="别名（逗号分隔，可选）" />
             <input v-model="form.symptomsText" class="input" placeholder="典型症状关键词（逗号分隔，可选）" />
           </div>
-          <input v-model="form.relatedBricksText" class="input" placeholder="关联积木 ID（逗号分隔，可选）" />
+          <input v-model="form.relatedBricksText" class="input" placeholder="关联积木标识（逗号分隔，可选）" />
           <textarea
             v-model="form.content"
             class="textarea"
             style="flex: 1; min-height: 260px"
-            placeholder="Markdown 正文..."
+            placeholder="在此撰写规范化的笔记正文（支持 Markdown）..."
           />
         </div>
       </template>
@@ -80,20 +86,29 @@
             <div class="meta-line">{{ detail.meta.id }} · {{ detail.meta.topicLabel }}</div>
           </div>
           <div style="display: flex; gap: 6px">
-            <button class="btn" @click="editCurrent">编辑</button>
-            <button class="btn btn-danger" @click="removeNote">删除</button>
+            <button class="btn" @click="editCurrent">
+              <LineIcon name="edit" :size="14" />
+              <span>编辑</span>
+            </button>
+            <button class="btn btn-danger" @click="removeNote">
+              <LineIcon name="trash" :size="14" />
+              <span>删除</span>
+            </button>
           </div>
         </div>
         <div class="panel-scroll">
           <div v-if="detail.meta.hasSensitiveHint" class="alert-box warn">
-            该笔记包含疑似敏感信息软警告（本地可正常阅读使用，对外分享或推 Git 时会触发红灯提醒）。
+            该笔记包含疑似敏感信息软警告（本地可正常阅读使用，对外分享或推外部 Git 时会触发红灯提醒）。
           </div>
           <div class="md-body" v-html="noteHtml" />
         </div>
       </template>
 
-      <div v-else class="panel-scroll" style="display: grid; place-items: center; color: var(--text-3)">
-        从左侧选择一篇四层经验笔记阅读或编辑
+      <div v-else class="panel-scroll">
+        <div class="empty-state">
+          <LineIcon name="book" :size="28" />
+          <div>从左侧选择一篇四层经验笔记阅读或编辑</div>
+        </div>
       </div>
     </div>
 
@@ -119,13 +134,15 @@
 
 <script setup lang="ts">
 /**
- * 四层经验知识库视图（偏好 prefs / 避坑 pitfalls / 方案 patterns / 档案 refs）：
+ * 四层经验知识库视图（偏好 / 避坑 / 方案 / 档案）：
  * 完整编辑与保留症状/技术栈/别名/关联积木字段，并支持敏感信息软警告放行保存。
  */
 import type { NoteMeta, SensitiveWarning } from "@myvibe/core";
 import { computed, onMounted, reactive, ref } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
+import { formatNoteTopic } from "../utils/i18nLabels.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import LineIcon from "./icons/LineIcon.vue";
 
 const emit = defineEmits<{
   (e: "refresh-status"): void;

@@ -9,12 +9,19 @@
         @dragleave.prevent="dragging = false"
         @drop.prevent="onDropFiles"
       >
-        <div>拖入任意本地文件到此处（Word / PDF / HTML / Markdown / 源码）</div>
-        <div style="margin-top: 6px; display: flex; justify-content: center; gap: 8px; flex-wrap: wrap">
-          <button class="btn" @click="$emit('pick-files')">选择文件</button>
-          <button class="btn" @click="$emit('reload')">刷新</button>
+        <div>拖入本地文件（文档 / 网页 / 笔记 / 源码）</div>
+        <div style="margin-top: 8px; display: flex; justify-content: center; gap: 6px; flex-wrap: wrap">
+          <button class="btn" @click="$emit('pick-files')">
+            <LineIcon name="upload" :size="14" />
+            <span>选择文件</span>
+          </button>
+          <button class="btn" @click="$emit('reload')">
+            <LineIcon name="refresh" :size="14" />
+            <span>刷新</span>
+          </button>
           <button class="btn" title="检测外部原件断链并增量重建已变更文件索引" @click="$emit('refresh-health')">
-            校验断链/增量索引
+            <LineIcon name="wrench" :size="14" />
+            <span>巡检与增量索引</span>
           </button>
         </div>
       </div>
@@ -27,7 +34,10 @@
           @input="$emit('update:searchQuery', ($event.target as HTMLInputElement).value)"
           @keydown.enter="$emit('reload')"
         />
-        <button class="btn btn-primary" @click="$emit('reload')">搜索</button>
+        <button class="btn btn-primary" @click="$emit('reload')">
+          <LineIcon name="search" :size="14" />
+          <span>搜索</span>
+        </button>
       </div>
 
       <div class="chips">
@@ -59,8 +69,12 @@
     </div>
 
     <div class="panel-scroll">
-      <div v-if="items.length === 0" class="meta-line" style="padding: 18px 4px; text-align: center">
-        暂无匹配文件。可直接把本地文档拖进来，自行选择「原地链接」或「拷贝托管」。
+      <div v-if="items.length === 0" class="empty-state">
+        <LineIcon name="folder" :size="26" />
+        <div>暂无匹配文件</div>
+        <div class="meta-line" style="text-align: center; margin-top: 0">
+          可直接将本地文档拖入上方区域，按需选择「原地链接」或「拷贝托管」
+        </div>
       </div>
       <div
         v-for="item in items"
@@ -71,17 +85,17 @@
       >
         <div class="card-top">
           <div class="card-title">{{ item.title }}</div>
-          <span class="badge" :class="item.indexStatus === 'missing_source' ? 'danger' : 'accent'">
-            {{ item.sourceMode === 'linked' ? '外部链接' : '本地托管' }}
+          <span class="badge" :class="item.indexStatus === 'missing_source' ? 'danger' : ''">
+            {{ formatSourceMode(item.sourceMode) }}
           </span>
         </div>
         <div class="meta-line">
-          <span>{{ item.ext || 'file' }}</span>
-          <span> · {{ item.openMode === 'inline_edit' ? '内嵌读写' : '系统打开' }}</span>
+          <span>{{ item.ext || '未知格式' }}</span>
+          <span> · {{ formatOpenMode(item.openMode) }}</span>
           <span v-if="item.indexStatus === 'missing_source'" style="color: var(--danger-text)">
-            · 原件失联
+            · {{ formatIndexStatus(item.indexStatus) }}
           </span>
-          <span v-else-if="item.chunkCount > 0"> · {{ item.chunkCount }} 片段</span>
+          <span v-else-if="item.chunkCount > 0"> · {{ item.chunkCount }} 个分段</span>
         </div>
         <div v-if="item.snippet || item.companionPreview" class="meta-line">
           {{ item.snippet || item.companionPreview }}
@@ -97,6 +111,8 @@
  */
 import type { VaultAsset, VaultSearchHit } from "@myvibe/core";
 import { ref } from "vue";
+import { formatIndexStatus, formatOpenMode, formatSourceMode } from "../../utils/i18nLabels.js";
+import LineIcon from "../icons/LineIcon.vue";
 
 export type VaultFilterMode = "all" | "light_text" | "heavy_doc" | "missing_source";
 export type VaultDisplayItem = (VaultAsset | VaultSearchHit) & { snippet?: string };

@@ -51,9 +51,13 @@ export const IPC_CHANNELS = {
   BUNDLE_IMPORT: "bundle:import",
   SHELL_OPEN_ASSET: "shell:openAsset",
   SHELL_REVEAL_ASSET: "shell:revealAsset",
+  SHELL_OPEN_DATA_DIR: "shell:openDataDir",
+  WINDOW_POPUP_MENU: "window:popupMenu",
   DIALOG_PICK_FILES: "dialog:pickFiles",
   DIALOG_PICK_DIRECTORY: "dialog:pickDirectory"
 } as const;
+
+export type AppMenuKey = "app" | "edit" | "view";
 
 export interface IpcContract {
   [IPC_CHANNELS.STATUS_GET]: {
@@ -158,6 +162,14 @@ export interface IpcContract {
   };
   [IPC_CHANNELS.SHELL_REVEAL_ASSET]: {
     args: [assetId: string];
+    result: boolean;
+  };
+  [IPC_CHANNELS.SHELL_OPEN_DATA_DIR]: {
+    args: [];
+    result: boolean;
+  };
+  [IPC_CHANNELS.WINDOW_POPUP_MENU]: {
+    args: [menuKey: AppMenuKey, x?: number, y?: number];
     result: boolean;
   };
   [IPC_CHANNELS.DIALOG_PICK_FILES]: {
