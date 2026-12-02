@@ -1,3 +1,7 @@
+/**
+ * 基于 Node 22 原生 `node:sqlite` 的本地索引与全文检索引擎：
+ * 负责 WAL 连接池、幂等建表与字段迁移、中英文分词以及 FTS5 匹配查询构造。
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -73,6 +77,7 @@ function initSchema(db: DatabaseSync, root: string): void {
     );
   `);
 
+  // 幂等兼容迁移：旧库若缺少 companion_preview 列，则在线补列并从伴生便签一次性回填摘要
   const columns = db.prepare("PRAGMA table_info(assets)").all() as Array<{ name: string }>;
   const hasCompanionPreview = columns.some((c) => c.name === "companion_preview");
   if (!hasCompanionPreview) {
@@ -132,8 +137,8 @@ export function closeAllDatabases(): void {
 }
 
 /**
- * Segment mixed CJK + ASCII text into space-delimited FTS5-safe tokens.
- * Preserves compound English identifiers (splitting camelCase/hyphen/dot subtokens too).
+ * 将中英文混合文本切分为空格分隔的 FTS5 安全词元：
+ * 中文长词额外补充 2-gram 滑窗以提升子串召回，英文复合词按符号拆分子词元。
  */
 export function tokenizeForFts(text: string): string {
   const raw = String(text || "").toLowerCase();
@@ -166,8 +171,8 @@ export function tokenizeForFts(text: string): string {
 }
 
 /**
- * Build safe quoted FTS5 MATCH queries (`AND` first, `OR` fallback) so arbitrary
- * punctuation or hyphens never cause FTS5 syntax errors.
+ * 构造双引号包裹的 FTS5 `MATCH` 表达式（先精确 AND，无结果时回退 OR），
+ * 避免路径斜杠、连字符或标点触发 FTS5 语法报错。
  */
 export function buildFtsMatchQueries(rawQuery: string): { andQuery: string; orQuery: string } {
   const tokenSet = new Set<string>();

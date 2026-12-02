@@ -92,6 +92,9 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 文件台左侧检索与列表子面板：承载本地文件拖拽入库、关键词搜索、断链巡检及分级筛选标签。
+ */
 import type { VaultAsset, VaultSearchHit } from "@myvibe/core";
 import { ref } from "vue";
 

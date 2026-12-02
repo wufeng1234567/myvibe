@@ -1,6 +1,11 @@
+/**
+ * MyVibe 核心领域模型与前后端/MCP 共享数据传输契约（DTO）。
+ */
 export type AssetKind = "brick" | "note" | "file";
 export type NoteTopic = "prefs" | "pitfalls" | "patterns" | "refs";
+/** 文件双源模式：managed 拷贝原件至本地 blobs；linked 仅原地引用外部绝对路径 */
 export type SourceMode = "managed" | "linked";
+/** 分级打开策略：轻文本内嵌读写；重格式原件交由操作系统默认程序保真启动 */
 export type OpenMode = "inline_edit" | "external_app";
 export type VaultSubKind = "light_text" | "heavy_doc";
 export type IndexStatus =
@@ -11,12 +16,14 @@ export type IndexStatus =
   | "missing_source"
   | "error";
 
+/** 本地保存时触发的非阻断软警告条目（已对密钥片段做脱敏截断） */
 export interface SensitiveWarning {
   label: string;
   rule: string;
   sample: string;
 }
 
+/** 对外打包分享或外部 Git 推送前触发的出口红灯告警条目 */
 export interface RedLightAlert {
   id: string;
   kind: AssetKind;
@@ -122,6 +129,7 @@ export interface VaultSearchHit {
   updatedAt: string;
 }
 
+/** 桌面端与 MCP 状态栏共享的工作台概览统计 */
 export interface WorkbenchStatus {
   root: string;
   exists: boolean;

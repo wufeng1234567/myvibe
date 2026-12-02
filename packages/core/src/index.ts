@@ -1,3 +1,7 @@
+/**
+ * @myvibe/core 统一出口：汇总模式类型、SQLite/FTS5 数据库、安全扫描、
+ * 模块一（代码轮子与四层经验库）、文本提取 Worker、模块二（双源文档工作台）及导出导入包能力。
+ */
 export * from "./schemas/index.js";
 export {
   closeAllDatabases,

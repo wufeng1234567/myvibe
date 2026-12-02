@@ -1,3 +1,6 @@
+/**
+ * 轻量多语言查询分词与排序工具：支持中英文混排检索，并针对 3 字以上中文词做 2-gram 回退召回。
+ */
 const CJK_RE = /^[\u4e00-\u9fff]+$/;
 
 export interface ParsedTerms {

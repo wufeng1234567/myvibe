@@ -118,6 +118,10 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 四层经验知识库视图（偏好 prefs / 避坑 pitfalls / 方案 patterns / 档案 refs）：
+ * 完整编辑与保留症状/技术栈/别名/关联积木字段，并支持敏感信息软警告放行保存。
+ */
 import type { NoteMeta, SensitiveWarning } from "@myvibe/core";
 import { computed, onMounted, reactive, ref } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";

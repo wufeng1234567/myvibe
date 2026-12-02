@@ -1,3 +1,7 @@
+/**
+ * 三层渐进式披露索引生成（buildProgressiveIndex）与透明 IDF+工作区技术栈精排召回（recallContext）。
+ * 通过字段隔离、停用词过滤、动态 DF 上限剪枝与双关键词门禁，避免黑盒打分并控制高误报。
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../db/database.js";
@@ -33,6 +37,7 @@ const UNIVERSAL_STOPWORDS = new Set([
 const ASCII_TOKEN_RE = /^[a-z0-9][a-z0-9_.-]*$/;
 const CJK_RE = /[\u4e00-\u9fff]/;
 
+/** 识别并探测当前工作区目录的技术栈信号，仅作为平分/接近场景的轻量加权依据 */
 export function detectWorkspaceStack(cwd?: string): string[] {
   if (!cwd || typeof cwd !== "string") return [];
   const signals = new Set<string>();
@@ -122,9 +127,8 @@ function getNoteBadge(id: string): string {
 }
 
 /**
- * Layer-1 Progressive Disclosure catalog for MCP server `instructions`.
- * Inlines `<= maxInlineAssets` bricks+notes as 1-line entries, and appends a
- * concise 1-line summary of managed/linked Vault files when present.
+ * 第一层渐进式披露目录（注入 MCP Server instructions）：
+ * <= maxInlineAssets 条时直列精简清单，超阈值切换分类概览并附带文件台汇总提示。
  */
 export function buildProgressiveIndex(
   root: string,
@@ -365,6 +369,7 @@ export interface RecallContextResult {
   compactText: string;
 }
 
+/** 基于透明 IDF 与症状短语双锚点进行精准召回，返回紧凑型摘要供 LLM 二次按需拉取 */
 export function recallContext(
   root: string,
   {

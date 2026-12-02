@@ -1,3 +1,6 @@
+/**
+ * 模块一代码轮子（Brick）相关 MCP 工具注册：状态查询、列表检索、详情读取、发布更新与删除。
+ */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   deleteBrick,
@@ -100,6 +103,7 @@ export function registerBricksTools(server: McpServer, root: string): void {
         aliases: z.array(z.string()).optional().describe("Alternative search aliases"),
         categoryLabel: z.string().optional().describe("Human-readable category label"),
         summary: z.string().describe("Concise one-sentence summary"),
+        // stack / tags 保持 undefined 时由 core 沿用旧元数据，避免局部更新误清空原有数组
         stack: z.array(z.string()).optional().describe("Tech stack tags"),
         tags: z.array(z.string()).optional().describe("Search tags"),
         triggers: z.array(z.string()).optional().describe("Optional explicit recall triggers"),

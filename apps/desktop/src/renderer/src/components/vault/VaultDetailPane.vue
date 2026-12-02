@@ -120,6 +120,10 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 文件台右侧分级详情子面板：
+ * 轻文本支持内嵌阅读与源码编辑，重格式提供系统打开/定位、按段只读切片浏览与独立伴生便签卡片。
+ */
 import type { VaultFileDetail } from "@myvibe/core";
 import { computed } from "vue";
 import { renderMarkdown } from "../../utils/markdown.js";

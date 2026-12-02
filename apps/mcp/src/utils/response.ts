@@ -1,3 +1,7 @@
+/**
+ * MCP 工具统一响应序列化与三层渐进式 Prompt 指令组装。
+ * 注意：此目录及 tools/* 下所有运行时返回给宿主模型的字符串必须严格保持纯英文，仅源码注释使用中文。
+ */
 import { buildProgressiveIndex } from "@myvibe/core";
 
 export function okJson(data: unknown) {

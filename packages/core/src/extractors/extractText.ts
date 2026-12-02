@@ -1,3 +1,7 @@
+/**
+ * 本地文件分级分类与纯文本静默提取器：
+ * 轻文本按行切分，Word(.docx)/PDF(.pdf)/HTML(.html) 使用纯 TS 库只读提取并按段落或页码分段。
+ */
 import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import mammoth from "mammoth";
@@ -59,6 +63,7 @@ export interface ExtractionResult {
   chunks: RawChunk[];
 }
 
+/** 判定扩展名所属分级类别（轻文本内嵌编辑 vs 重格式交由系统默认程序打开） */
 export function classifyExtension(ext: string): { subKind: VaultSubKind; openMode: OpenMode } {
   const clean = ext.toLowerCase();
   if (LIGHT_TEXT_EXTS.has(clean)) {
@@ -141,6 +146,7 @@ type DomNode = Parameters<typeof textContent>[0];
 
 function collectCleanHtmlText(node: DomNode, out: string[], titleRef: { title?: string }): void {
   const n = node as unknown as { type?: string; name?: string; data?: string; children?: DomNode[] };
+// htmlparser2 对 <script>/<style>/注释节点会使用专属 node.type，必须优先拦截防止脚本源码混入正文索引
   if (n.type === "script" || n.type === "style" || n.type === "comment") return;
   if (n.type === "tag" && n.name) {
     const tag = n.name.toLowerCase();

@@ -1,3 +1,6 @@
+/**
+ * Electron Preload 上下文隔离桥：向渲染进程暴露受控、端到端强类型的 `window.myvibe` API 与拖拽文件物理路径解析。
+ */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
 

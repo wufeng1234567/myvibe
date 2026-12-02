@@ -1,3 +1,7 @@
+/**
+ * @myvibe/mcp 独立 stdio MCP 服务端入口：
+ * 启动时自动对账磁盘资产进 SQLite，按域注册 16 个工具，并将三层渐进式目录注入 Server instructions。
+ */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -20,6 +24,7 @@ const MYVIBE_HOME = path.resolve(
   process.env.MYVIBE_HOME || process.env.BRICKS_ROOT || path.resolve(__dirname, "../../../myvibe-data")
 );
 
+// 启动期安全对账（try/catch 兜底，避免首次空目录初始化异常中断 MCP 握手）
 try {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);

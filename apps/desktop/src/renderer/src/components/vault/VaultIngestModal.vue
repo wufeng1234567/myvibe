@@ -20,6 +20,9 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 双源入库模式选择弹窗：供用户决定采用不拷贝大文件的「原地链接」或「拷贝托管」入库。
+ */
 import type { SourceMode } from "@myvibe/core";
 import { ref } from "vue";
 

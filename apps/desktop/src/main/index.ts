@@ -1,3 +1,7 @@
+/**
+ * 拾叶 · MyVibe Electron 主进程入口：
+ * 负责解析数据仓路径、启动期对账 SQLite、注册强类型 IPC 通道及托管安全原件 Shell 打开/定位。
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +41,7 @@ import {
 } from "@myvibe/core";
 import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
 
+// 命名避开 electron-vite 打包注入的 ESM shim 常量 __dirname，防止重复声明语法错误
 const MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function resolveDataRoot(): string {
@@ -65,6 +70,7 @@ function handleIpc<K extends IpcChannel>(
 }
 
 function createWindow(): void {
+  // electron-vite 在 ESM 包下输出为 preload/index.mjs，优先匹配 .mjs 并兼容 .js 回退
   const preloadMjs = path.join(MAIN_DIR, "../preload/index.mjs");
   const preloadJs = path.join(MAIN_DIR, "../preload/index.js");
   const preloadPath = fs.existsSync(preloadMjs) ? preloadMjs : preloadJs;
@@ -88,6 +94,7 @@ function createWindow(): void {
     }
   });
 
+  // 仅限内部自动化冒烟验收使用：验证预加载桥与 SQLite 读取正常后自动退出进程
   if (process.env.MYVIBE_SMOKE_TEST === "1") {
     let settled = false;
     const smokeTimer = setTimeout(() => {
@@ -202,6 +209,7 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.BUNDLE_EXPORT, (opts) => exportMyVibeBundle(MYVIBE_HOME, opts));
   handleIpc(IPC_CHANNELS.BUNDLE_IMPORT, (srcDir) => importMyVibeBundle(MYVIBE_HOME, srcDir));
 
+  // 原生打开与文件夹定位仅接收 assetId，由主进程查库反解真实路径，禁止渲染层直传任意系统路径
   handleIpc(IPC_CHANNELS.SHELL_OPEN_ASSET, async (assetId) => {
     const info = getVaultAssetPath(MYVIBE_HOME, assetId);
     if (!info.exists) {

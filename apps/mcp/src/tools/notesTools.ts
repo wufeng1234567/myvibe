@@ -1,3 +1,6 @@
+/**
+ * 模块一四层经验知识库（prefs / pitfalls / patterns / refs）与精准召回（recall_context）MCP 工具注册。
+ */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   deleteNote,

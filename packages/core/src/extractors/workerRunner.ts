@@ -1,3 +1,9 @@
+/**
+ * Worker 线程提取调度器：
+ * - 轻文本直接主线程快速读取，免去进程间通信开销
+ * - 重格式（.docx/.pdf/.html）投递到按需创建的 Worker 单例，空闲自动 unref 防止测试/CLI 挂死
+ * - 校验证件实例身份，防止旧 Worker 异步退出误伤新 Worker 任务队列
+ */
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { type ExtractionResult, extractFileText, isHeavyExtractExt } from "./extractText.js";
@@ -57,11 +63,13 @@ function getOrCreateWorker(): Worker {
   });
 
   worker.on("error", (err) => {
+    // 忽略已替换/已销毁的旧 Worker 延迟到达的报错，避免误伤新队列
     if (activeWorker !== worker) return;
     settleWorkerFailure(err.message);
   });
 
   worker.on("exit", (code) => {
+    // 若当前活跃实例已切换，直接跳过旧实例的异步 exit 回调
     if (activeWorker !== worker) return;
     activeWorker = null;
     if (code !== 0 && pendingTasks.size > 0) {
@@ -75,8 +83,7 @@ function getOrCreateWorker(): Worker {
 }
 
 /**
- * Extract document text: light text & unsupported files run directly in-process to skip IPC,
- * while heavy formats (.docx, .pdf, .html, .htm) run in a dedicated worker thread with unref idle cleanup.
+ * 对外暴露的文件文本提取入口：重格式自动入后台 Worker，轻文本直接进程内读取。
  */
 export async function extractFileInBackground(filePath: string): Promise<ExtractionResult> {
   const ext = path.extname(filePath).toLowerCase();

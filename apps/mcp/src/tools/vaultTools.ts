@@ -1,3 +1,6 @@
+/**
+ * 模块二文档工作台 MCP 工具注册：SQLite FTS5 检索、文件列表、按片段只读切片、伴生便签读写。
+ */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   getCompanionNote,

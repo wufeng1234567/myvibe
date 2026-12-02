@@ -1,3 +1,7 @@
+/**
+ * 模块一（代码轮子与四层笔记）共享仓库基础设施：
+ * 收敛双段式纯 ASCII ID 校验、防路径穿越检查、目录扫描、模糊名称解析与 Git 自动提交。
+ */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,6 +9,7 @@ import path from "node:path";
 export const CORE_VERSION = "0.1.1";
 export const ASSET_ID_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 
+/** 校验两段式纯小写 ASCII 资产 ID，确保磁盘目录名跨平台安全 */
 export function validateTwoSegmentId(
   id: string,
   kindLabel: string,
@@ -19,6 +24,7 @@ export function validateTwoSegmentId(
   return { id, first, second };
 }
 
+/** 解析并校验目标目录严格位于 sectionRoot 内部，防止路径逃逸 */
 export function resolveContainedDir(
   sectionRoot: string,
   id: string,
@@ -99,6 +105,7 @@ export function collectFilesRecursive(
   return out;
 }
 
+/** 统一将本地 ID、中文标题或别名解析为唯一规范 ID；多匹配或缺失时明确报错 */
 export function resolveAssetByQuery<T extends { id: string; title?: string; aliases?: string[] }>(
   items: T[],
   idOrName: string,

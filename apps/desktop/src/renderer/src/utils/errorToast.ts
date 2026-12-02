@@ -1,3 +1,6 @@
+/**
+ * 渲染层 IPC 异常清洗与统一 Toast 捕获封装：剥离 Electron 远程调用前缀并向用户呈现可读错误提示。
+ */
 export type NotifyFn = (msg: string, isError?: boolean) => void;
 
 export function formatIpcError(err: unknown): string {

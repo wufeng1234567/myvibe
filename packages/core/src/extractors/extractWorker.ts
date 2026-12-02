@@ -1,3 +1,6 @@
+/**
+ * Node Worker 线程入口：在后台线程中隔离执行重格式文件提取，避免阻塞 Electron 主进程事件循环。
+ */
 import { parentPort } from "node:worker_threads";
 import { extractFileText } from "./extractText.js";
 

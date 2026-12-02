@@ -144,6 +144,10 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 代码轮子管理视图：
+ * 支持多文件源码标签页新建/更新（保留已有 stack/tags/aliases）、契约文档预览以及敏感密钥软警告二次确认保存。
+ */
 import type { BrickFileEntry, BrickMeta, SensitiveWarning } from "@myvibe/core";
 import { computed, onMounted, reactive, ref } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";

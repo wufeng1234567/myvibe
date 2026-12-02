@@ -78,6 +78,10 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 拾叶 · MyVibe 主布局壳：
+ * 遵循 prefs/admin-sidebar（仅顶部 .sidebar-brand 触发折叠，不额外放置折叠箭头或底部用户卡片）。
+ */
 import type { WorkbenchStatus } from "@myvibe/core";
 import { computed, onMounted, ref } from "vue";
 import BricksView from "./components/BricksView.vue";
@@ -112,6 +116,7 @@ function toggleCollapse() {
 }
 
 function onSidebarTransitionEnd(e: TransitionEvent) {
+  // 侧边栏折叠动画完成后主动派发 resize，确保右侧面板自适应组件同步重排
   if (e.propertyName === "width") {
     window.dispatchEvent(new Event("resize"));
   }

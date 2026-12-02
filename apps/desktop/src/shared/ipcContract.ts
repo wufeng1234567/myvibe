@@ -1,3 +1,7 @@
+/**
+ * Electron 主进程、Preload 与渲染进程共享的强类型 IPC 通信契约。
+ * 注意：仅允许 `import type` 引入 `@myvibe/core` 类型，避免预加载脚本打包阶段引入 Node 运行时依赖。
+ */
 import type {
   BrickFileEntry,
   BrickMeta,

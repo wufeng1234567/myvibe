@@ -1,3 +1,6 @@
+/**
+ * 出口红灯安检（check_outbound_security）MCP 工具注册：用于对外分享打包或推送外部 Git 前的安全稽核。
+ */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { checkOutboundRedLight } from "@myvibe/core";
 import { z } from "zod";

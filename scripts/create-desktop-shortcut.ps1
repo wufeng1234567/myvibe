@@ -1,3 +1,7 @@
+﻿<#
+.SYNOPSIS
+生成 拾叶 · MyVibe 多分辨率应用程序图标并在当前用户桌面创建一键启动快捷方式。
+#>
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
@@ -34,8 +38,9 @@ function New-RoundedRectPath {
 }
 
 function New-MasterIconBitmap {
+  # 4 倍超采样（1024px 画布 -> 256~16px 双三次降采样），保证圆角与叶脉贝塞尔曲线平滑锐利
   $masterSize = 1024
-  $scale = 4.0 # 256-unit coordinate system -> 1024px supersampled canvas
+  $scale = 4.0
   $bmp = New-Object System.Drawing.Bitmap($masterSize, $masterSize, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   try {
@@ -136,6 +141,7 @@ try {
   $master.Dispose()
 }
 
+# 写入包含 6 档 PNG 帧的标准 Windows 多分辨率 .ico 容器
 $icoStream = New-Object System.IO.MemoryStream
 $bw = New-Object System.IO.BinaryWriter($icoStream)
 $bw.Write([uint16]0)
@@ -182,7 +188,7 @@ $sc.IconLocation = "$icoPath,0"
 $sc.Description = "MyVibe Dual-Core Local Workbench"
 $sc.Save()
 
-# Refresh Windows Desktop / Shell icon cache immediately
+# 调用 Shell32 主动刷新桌面与资源管理器图标缓存
 [Win32ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
 
 Write-Host "ICON_PNG: $pngPath ($((Get-Item $pngPath).Length) bytes)"

@@ -1,3 +1,9 @@
+/**
+ * 模块二（杂乱文件管理与检索台）核心存储引擎：
+ * - 彻底关闭密钥拦截，支持「本地托管 (managed)」与「原地链接 (linked)」双源统一视图
+ * - 列表与 FTS5 检索采用单条 SQL 聚合标签与片段数，不触发同步磁盘扫描
+ * - 详情读取与健康巡检按 size/mtime 自动触发增量重索引与断链标记持久化
+ */
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,6 +27,7 @@ const BLOBS_DIR = "blobs";
 const COMPANION_DIR = "companion-notes";
 const TAG_SEP = "\x1f";
 
+/** 单条 SQL 关联聚合 chunk_count 与标签列表，避免列表查询时的 N+1 SQL 与磁盘读取 */
 const ASSET_SELECT_COLUMNS = `
   a.*,
   (SELECT COUNT(*) FROM extracted_chunks ec WHERE ec.asset_id = a.id) AS chunk_count,
@@ -157,8 +164,7 @@ async function reindexExistingAsset(
 }
 
 /**
- * Ingest a single local file into Module 2 Vault (zero secret scanning — user owns their files).
- * Supports both `managed` (copies to `<root>/blobs/`) and `linked` (links external path in-place).
+ * 入库单个本地文件到拾叶文件台（模块二零密钥扫描；managed 拷贝至 blobs，linked 仅记录原路径）。
  */
 export async function ingestVaultFile(
   root: string,
@@ -359,6 +365,7 @@ export function listVaultFiles(
   };
 }
 
+/** 读取文件详情；若外部原件缺失或体积/mtime 已变更，则自动持久化断链状态或触发增量重索引 */
 export async function getVaultFileDetail(root: string, id: string): Promise<VaultFileDetail> {
   const db = getDatabase(root);
   let row = querySingleBatchedRow(db, id);
@@ -417,6 +424,7 @@ export async function getVaultFileDetail(root: string, id: string): Promise<Vaul
   return { asset, companionMarkdown, inlineContent, chunks };
 }
 
+/** 全量巡检文件台原件状态：更新断链标记并对发生修改的外部文件增量重建全文索引 */
 export async function refreshVaultHealth(root: string): Promise<VaultHealthReport> {
   const db = getDatabase(root);
   const rows = db

@@ -45,6 +45,10 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 模块二文档工作台协调容器：
+ * 协同左侧检索列表、右侧分级阅览/伴生便签详情及双源入库弹窗，过滤切换保持“全部 (allTotal)”角标稳定。
+ */
 import type { SourceMode, VaultFileDetail, VaultListFilters } from "@myvibe/core";
 import { onMounted, ref } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";

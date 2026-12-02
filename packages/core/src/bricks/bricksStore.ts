@@ -1,3 +1,6 @@
+/**
+ * 模块一代码轮子（Brick）仓库读写、目录生成与 SQLite 同步服务。
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
@@ -269,6 +272,7 @@ export interface PublishBrickResult extends Partial<BrickMeta> {
   gitNote?: string;
 }
 
+/** 发布或更新可复用代码轮子：写入磁盘、刷新目录索引，并返回敏感/耦合软警告 */
 export function publishBrick(root: string, payload: PublishBrickPayload): PublishBrickResult {
   const {
     id,
@@ -322,7 +326,7 @@ export function publishBrick(root: string, payload: PublishBrickPayload): Publis
     { checkProjectImports: true }
   );
 
-  // Soft-warning confirmation gate for Desktop UI pre-check (MCP defaults allowSensitive=true)
+  // 本地软警告放行门禁：仅当桌面 UI 明确要求前置确认（allowSensitive=false）且触发疑似密钥时暂停落盘
   if (!allowSensitive && securityWarnings.length > 0) {
     return {
       id,

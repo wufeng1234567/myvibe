@@ -1,3 +1,8 @@
+/**
+ * 模块一安全防线（「本地宽进、出口严出」两级门禁）：
+ * - 本地写入仅做密钥正则软警告 + 放行确认（模块二文件台完全不启用此扫描）
+ * - 对外分享打包或推送外部 Git 前通过 checkOutboundRedLight 亮红灯拦截提醒
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { collectFilesRecursive, scanTwoLevelMeta } from "../bricks/repoCommon.js";
@@ -38,8 +43,7 @@ function redactSecret(raw: string): string {
 }
 
 /**
- * Scan candidate text blocks for suspected secrets and return redacted soft warnings.
- * Never throws during local Module-1/Module-2 saves; outbound export/push runs the Red-Light Gate.
+ * 扫描文本块中的疑似密钥并返回脱敏后的软警告，本地保存阶段绝不硬拦截。
  */
 export function scanSensitivePatterns(
   items: Array<{ label: string; content: string }>
@@ -72,7 +76,7 @@ const LOCALHOST_URL_RE =
   /https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?[^\s"'`)]*/gi;
 
 /**
- * Scan candidate files/documents for non-blocking coupling hints.
+ * 扫描候选源码中的项目耦合引用（如 `@/api`、`@/stores`）或本机局域网硬编码 URL，给出非阻断提示。
  */
 export function scanCouplingWarnings(
   items: Array<{ label: string; content: string }>,
@@ -114,8 +118,8 @@ export function scanCouplingWarnings(
 }
 
 /**
- * Outbound Red-Light Security Gate run before Share Bundle Export or External Git Push.
- * Audits Module-1 bricks & notes (and optionally companion notes / light-text vault files).
+ * 对外分享或外部 Git 推送前执行的出口红灯安检：
+ * 扫描模块一全部积木与笔记（可选同时扫描模块二伴生便签），命中敏感特征即生成告警清单。
  */
 export function checkOutboundRedLight(
   root: string,

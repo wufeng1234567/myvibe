@@ -69,6 +69,9 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 批量文件夹纳管、本地全量备份及对外打包分享（强制经过出口红灯安检门禁）视图。
+ */
 import type { OutboundSecurityReport, SourceMode } from "@myvibe/core";
 import { ref } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";

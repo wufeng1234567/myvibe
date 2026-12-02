@@ -1,3 +1,7 @@
+/**
+ * 启动期本地资产与 SQLite 增量对账：
+ * 确保手工拷贝进 data 目录或 Git 拉取下来的代码轮子与经验笔记自动进入 FTS5 检索库，并清理失效孤儿记录。
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../db/database.js";
@@ -7,8 +11,7 @@ import { getNotesRoot, readAllNotes, syncNoteToDb } from "./notesStore.js";
 import { collectFilesRecursive } from "./repoCommon.js";
 
 /**
- * Incrementally reconcile on-disk Module-1 bricks and notes into SQLite (`assets` + `fts_assets`),
- * and remove stale SQLite records whose disk folders no longer exist.
+ * 对比磁盘 meta 的 `updatedAt` 与 SQLite 记录，仅对新增或已变更项执行增量同步。
  */
 export function reconcileDiskAssetsToDb(root: string): ReconcileReport {
   const db = getDatabase(root);

@@ -1,3 +1,7 @@
+/**
+ * 便携式备份包（backup）与对外分享包（share）导入导出模块：
+ * share 模式强制经过出口红灯安检，命中密钥时允许一键剔除敏感项或由用户确认后强制放行。
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { readAllBricks, regenerateCatalog, syncBrickToDb } from "../bricks/bricksStore.js";
@@ -44,9 +48,7 @@ function copyDirRecursive(src: string, dest: string): void {
 }
 
 /**
- * Export a portable MyVibe bundle (`backup` or outward `share`).
- * Outward `share` exports enforce the Outbound Red-Light Security Gate unless
- * sensitive items are excluded (`excludeSensitive: true`) or explicitly forced (`forceExportSensitive: true`).
+ * 导出便携式 MyVibe 资产包：share 模式会执行出口红灯门禁校验。
  */
 export function exportMyVibeBundle(root: string, options: ExportBundleOptions): ExportBundleResult {
   const destDir = path.resolve(options.destDir);
@@ -166,7 +168,7 @@ export function exportMyVibeBundle(root: string, options: ExportBundleOptions): 
 }
 
 /**
- * Import bricks and notes from an exported bundle directory into `root`.
+ * 从已导出的 MyVibe 资产包目录中还原积木与经验笔记到目标 data 仓并更新 SQLite 索引。
  */
 export function importMyVibeBundle(
   root: string,

@@ -1,3 +1,6 @@
+/**
+ * 模块一四层经验知识库（prefs / pitfalls / patterns / refs）存储与目录管理服务。
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
@@ -270,6 +273,7 @@ export interface SaveNoteResult extends Partial<NoteMeta> {
   gitNote?: string;
 }
 
+/** 新建、覆写或增量追加（append=true）经验笔记，并同步更新 SQLite 与 NOTES_CATALOG.md */
 export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult {
   const {
     id,
