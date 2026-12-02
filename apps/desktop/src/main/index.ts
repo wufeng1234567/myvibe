@@ -37,13 +37,13 @@ import {
 } from "@myvibe/core";
 import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function resolveDataRoot(): string {
   if (process.env.MYVIBE_HOME) return path.resolve(process.env.MYVIBE_HOME);
   if (process.env.BRICKS_ROOT) return path.resolve(process.env.BRICKS_ROOT);
 
-  let cursor = __dirname;
+  let cursor = MAIN_DIR;
   for (let i = 0; i < 6; i += 1) {
     if (fs.existsSync(path.join(cursor, "pnpm-workspace.yaml"))) {
       return path.resolve(cursor, "..", "myvibe-data");
@@ -65,6 +65,14 @@ function handleIpc<K extends IpcChannel>(
 }
 
 function createWindow(): void {
+  const preloadMjs = path.join(MAIN_DIR, "../preload/index.mjs");
+  const preloadJs = path.join(MAIN_DIR, "../preload/index.js");
+  const preloadPath = fs.existsSync(preloadMjs) ? preloadMjs : preloadJs;
+
+  const icoPath = path.resolve(MAIN_DIR, "../../resources/myvibe.ico");
+  const pngPath = path.resolve(MAIN_DIR, "../../resources/myvibe.png");
+  const iconPath = fs.existsSync(icoPath) ? icoPath : fs.existsSync(pngPath) ? pngPath : undefined;
+
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -72,17 +80,61 @@ function createWindow(): void {
     minHeight: 640,
     title: "拾叶 · MyVibe",
     backgroundColor: "#f7f8fa",
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
-      preload: path.join(__dirname, "../preload/index.js"),
+      preload: preloadPath,
       sandbox: false,
       contextIsolation: true
     }
   });
 
+  if (process.env.MYVIBE_SMOKE_TEST === "1") {
+    let settled = false;
+    const smokeTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      console.error("SMOKE_TIMEOUT");
+      app.exit(1);
+    }, 10_000);
+
+    win.webContents.on("did-fail-load", (_event, code, desc) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(smokeTimer);
+      console.error("SMOKE_LOAD_FAIL", code, desc);
+      app.exit(1);
+    });
+
+    win.webContents.on("console-message", (details) => {
+      if (details.level === "error" || details.level === "warning") {
+        console.error("RENDERER_CONSOLE:", details.message);
+      }
+    });
+
+    win.webContents.once("did-finish-load", async () => {
+      try {
+        const status = await win.webContents.executeJavaScript("window.myvibe.getStatus()");
+        console.log(`SMOKE_OK:${JSON.stringify(status)}`);
+        if (!settled) {
+          settled = true;
+          clearTimeout(smokeTimer);
+          app.quit();
+        }
+      } catch (err) {
+        console.error("SMOKE_ERR:", err);
+        if (!settled) {
+          settled = true;
+          clearTimeout(smokeTimer);
+          app.exit(1);
+        }
+      }
+    });
+  }
+
   if (process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
-    void win.loadFile(path.join(__dirname, "../renderer/index.html"));
+    void win.loadFile(path.join(MAIN_DIR, "../renderer/index.html"));
   }
 }
 
@@ -189,6 +241,9 @@ function registerIpcHandlers(): void {
 }
 
 void app.whenReady().then(() => {
+  if (process.platform === "win32") {
+    app.setAppUserModelId("com.myvibe.desktop");
+  }
   registerIpcHandlers();
   createWindow();
 

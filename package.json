@@ -8,6 +8,7 @@
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "test": "pnpm --filter @myvibe/core test && pnpm --filter @myvibe/mcp test",
     "dev:desktop": "pnpm --filter @myvibe/desktop dev",
-    "start:mcp": "node --no-warnings=ExperimentalWarning apps/mcp/dist/index.js"
+    "start:mcp": "node --no-warnings=ExperimentalWarning apps/mcp/dist/index.js",
+    "shortcut:desktop": "powershell -ExecutionPolicy Bypass -File scripts/create-desktop-shortcut.ps1"
   }
 }
