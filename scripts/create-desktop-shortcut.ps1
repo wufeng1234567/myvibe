@@ -20,6 +20,8 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $desktopDir = Join-Path $repoRoot 'apps\desktop'
 $resourcesDir = Join-Path $desktopDir 'resources'
 $icoPath = Join-Path $resourcesDir 'myvibe.ico'
+# 采用独立文件名绕过 Windows Explorer 按 (IconLocation, index) 键缓存旧图标的问题
+$leafIcoPath = Join-Path $resourcesDir 'myvibe-leaf.ico'
 $pngPath = Join-Path $resourcesDir 'myvibe.png'
 $electronExe = Join-Path $desktopDir 'node_modules\electron\dist\electron.exe'
 
@@ -167,7 +169,9 @@ foreach ($frame in $frames) {
   $bw.Write([byte[]]$frame[1])
 }
 $bw.Flush()
-[System.IO.File]::WriteAllBytes($icoPath, $icoStream.ToArray())
+$icoBytes = $icoStream.ToArray()
+[System.IO.File]::WriteAllBytes($icoPath, $icoBytes)
+[System.IO.File]::WriteAllBytes($leafIcoPath, $icoBytes)
 $bw.Dispose()
 $icoStream.Dispose()
 
@@ -179,18 +183,28 @@ $userDesktop = [Environment]::GetFolderPath('Desktop')
 $shortcutName = "$([char]0x62FE)$([char]0x53F6) $([char]0x00B7) MyVibe.lnk"
 $shortcutPath = Join-Path $userDesktop $shortcutName
 
+# 先删除旧 .lnk 再新建，配合 myvibe-leaf.ico 与 ie4uinit/SHChangeNotify 强制让桌面立即重绘新图标
+if (Test-Path $shortcutPath) {
+  Remove-Item -Force $shortcutPath
+}
+
 $wsh = New-Object -ComObject WScript.Shell
 $sc = $wsh.CreateShortcut($shortcutPath)
 $sc.TargetPath = $electronExe
 $sc.Arguments = "`"$desktopDir`""
 $sc.WorkingDirectory = $desktopDir
-$sc.IconLocation = "$icoPath,0"
+$sc.IconLocation = "$leafIcoPath,0"
 $sc.Description = "MyVibe Dual-Core Local Workbench"
 $sc.Save()
 
+$ie4uinit = Join-Path $env:SystemRoot 'System32\ie4uinit.exe'
+if (Test-Path $ie4uinit) {
+  & $ie4uinit -show | Out-Null
+}
 # 调用 Shell32 主动刷新桌面与资源管理器图标缓存
 [Win32ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
 
 Write-Host "ICON_PNG: $pngPath ($((Get-Item $pngPath).Length) bytes)"
 Write-Host "ICON_ICO: $icoPath ($((Get-Item $icoPath).Length) bytes)"
+Write-Host "ICON_LEAF_ICO: $leafIcoPath ($((Get-Item $leafIcoPath).Length) bytes)"
 Write-Host "SHORTCUT: $shortcutPath ($((Get-Item $shortcutPath).Length) bytes)"

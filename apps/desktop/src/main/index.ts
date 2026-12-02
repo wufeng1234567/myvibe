@@ -75,9 +75,16 @@ function createWindow(): void {
   const preloadJs = path.join(MAIN_DIR, "../preload/index.js");
   const preloadPath = fs.existsSync(preloadMjs) ? preloadMjs : preloadJs;
 
+  const leafIcoPath = path.resolve(MAIN_DIR, "../../resources/myvibe-leaf.ico");
   const icoPath = path.resolve(MAIN_DIR, "../../resources/myvibe.ico");
   const pngPath = path.resolve(MAIN_DIR, "../../resources/myvibe.png");
-  const iconPath = fs.existsSync(icoPath) ? icoPath : fs.existsSync(pngPath) ? pngPath : undefined;
+  const iconPath = fs.existsSync(leafIcoPath)
+    ? leafIcoPath
+    : fs.existsSync(icoPath)
+      ? icoPath
+      : fs.existsSync(pngPath)
+        ? pngPath
+        : undefined;
 
   const win = new BrowserWindow({
     width: 1280,
