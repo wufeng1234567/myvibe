@@ -1,6 +1,17 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
+if (-not ('Win32ShellNotify' -as [type])) {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Win32ShellNotify {
+  [DllImport("shell32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+  public static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
+}
+"@
+}
+
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $desktopDir = Join-Path $repoRoot 'apps\desktop'
 $resourcesDir = Join-Path $desktopDir 'resources'
@@ -22,65 +33,109 @@ function New-RoundedRectPath {
   return $path
 }
 
-function Render-MyVibeIconPngBytes {
-  param([int]$Size)
-
-  $bmp = New-Object System.Drawing.Bitmap($Size, $Size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+function New-MasterIconBitmap {
+  $masterSize = 1024
+  $scale = 4.0 # 256-unit coordinate system -> 1024px supersampled canvas
+  $bmp = New-Object System.Drawing.Bitmap($masterSize, $masterSize, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   try {
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
     $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $pad = [Math]::Max(1, [int][Math]::Round($Size * 0.04))
-    $rectSize = $Size - ($pad * 2)
-    $radius = [float]([Math]::Max(3.0, $Size * 0.22))
-    $bgPath = New-RoundedRectPath -X $pad -Y $pad -W $rectSize -H $rectSize -R $radius
+    $s = { param([float]$v) [float]($v * $scale) }
 
-    $gradBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+    # 1. Squircle background (#181F2B -> #0E131B) + subtle slate border (#3A4350)
+    $bgPath = New-RoundedRectPath -X (& $s 4) -Y (& $s 4) -W (& $s 248) -H (& $s 248) -R (& $s 66)
+    $bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
       (New-Object System.Drawing.PointF(0, 0)),
-      (New-Object System.Drawing.PointF($Size, $Size)),
-      [System.Drawing.ColorTranslator]::FromHtml('#14B8A6'),
-      [System.Drawing.ColorTranslator]::FromHtml('#0F766E')
+      (New-Object System.Drawing.PointF($masterSize, $masterSize)),
+      [System.Drawing.ColorTranslator]::FromHtml('#181F2B'),
+      [System.Drawing.ColorTranslator]::FromHtml('#0E131B')
     )
-    $g.FillPath($gradBrush, $bgPath)
+    $g.FillPath($bgBrush, $bgPath)
+    $bgPen = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml('#3A4350'), (& $s 3.2))
+    $g.DrawPath($bgPen, $bgPath)
 
-    $borderWidth = [float]([Math]::Max(1.0, $Size * 0.025))
-    $borderPen = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml('#0D5C56'), $borderWidth)
-    $g.DrawPath($borderPen, $bgPath)
+    # 2. Pure white geometric leaf silhouette
+    $leafPen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, (& $s 16.5))
+    $leafPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $leafPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $leafPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
 
-    $fontSize = [float]([Math]::Max(9.0, $Size * 0.54))
-    $font = New-Object System.Drawing.Font('Microsoft YaHei UI', $fontSize, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-    $textBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $sf = New-Object System.Drawing.StringFormat
-    $sf.Alignment = [System.Drawing.StringAlignment]::Center
-    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $leafPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $leafPath.AddBezier((& $s 66), (& $s 190), (& $s 66), (& $s 108), (& $s 118), (& $s 62), (& $s 191), (& $s 61))
+    $leafPath.AddBezier((& $s 191), (& $s 61), (& $s 191), (& $s 138), (& $s 142), (& $s 189), (& $s 66), (& $s 190))
+    $leafPath.CloseFigure()
+    $g.DrawPath($leafPen, $leafPath)
 
-    $layoutRect = New-Object System.Drawing.RectangleF(0, ($Size * 0.02), $Size, $Size)
-    $g.DrawString([char]0x53F6, $font, $textBrush, $layoutRect, $sf)
+    # 3. Smooth inner curved midrib vein
+    $veinPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $veinPath.AddBezier((& $s 70), (& $s 186), (& $s 106), (& $s 146), (& $s 140), (& $s 118), (& $s 180), (& $s 94))
+    $g.DrawPath($leafPen, $veinPath)
 
+    # 4. Jade-teal bottom-right accent dot (#2DD4BF -> #14B8A6)
+    $dotX = & $s (181 - 18)
+    $dotY = & $s (182 - 18)
+    $dotD = & $s 36
+    $dotBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+      (New-Object System.Drawing.PointF((& $s 163), (& $s 164))),
+      (New-Object System.Drawing.PointF((& $s 199), (& $s 200))),
+      [System.Drawing.ColorTranslator]::FromHtml('#2DD4BF'),
+      [System.Drawing.ColorTranslator]::FromHtml('#14B8A6')
+    )
+    $g.FillEllipse($dotBrush, $dotX, $dotY, $dotD, $dotD)
+
+    $bgBrush.Dispose()
+    $bgPen.Dispose()
+    $bgPath.Dispose()
+    $leafPen.Dispose()
+    $leafPath.Dispose()
+    $veinPath.Dispose()
+    $dotBrush.Dispose()
+  } finally {
+    $g.Dispose()
+  }
+  return $bmp
+}
+
+function Resize-PngBytes {
+  param([System.Drawing.Bitmap]$MasterBmp, [int]$Size)
+  $target = New-Object System.Drawing.Bitmap($Size, $Size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $g = [System.Drawing.Graphics]::FromImage($target)
+  try {
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.DrawImage($MasterBmp, (New-Object System.Drawing.Rectangle(0, 0, $Size, $Size)))
     $ms = New-Object System.IO.MemoryStream
-    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $target.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     return $ms.ToArray()
   } finally {
     $g.Dispose()
-    $bmp.Dispose()
+    $target.Dispose()
   }
 }
 
-$sizes = @(256, 64, 48, 32, 16)
-$frames = @()
-foreach ($s in $sizes) {
-  $bytes = Render-MyVibeIconPngBytes -Size $s
-  $frames += ,@($s, $bytes)
-  if ($s -eq 256) {
-    [System.IO.File]::WriteAllBytes($pngPath, $bytes)
+$master = New-MasterIconBitmap
+try {
+  $sizes = @(256, 128, 64, 48, 32, 16)
+  $frames = @()
+  foreach ($sz in $sizes) {
+    $bytes = Resize-PngBytes -MasterBmp $master -Size $sz
+    $frames += ,@($sz, $bytes)
+    if ($sz -eq 256) {
+      [System.IO.File]::WriteAllBytes($pngPath, $bytes)
+    }
   }
+} finally {
+  $master.Dispose()
 }
 
-# Build multi-resolution .ico with PNG-encoded frames
 $icoStream = New-Object System.IO.MemoryStream
 $bw = New-Object System.IO.BinaryWriter($icoStream)
 $bw.Write([uint16]0)
@@ -127,6 +182,9 @@ $sc.IconLocation = "$icoPath,0"
 $sc.Description = "MyVibe Dual-Core Local Workbench"
 $sc.Save()
 
-Write-Host "ICON_PNG: $pngPath ($( (Get-Item $pngPath).Length ) bytes)"
-Write-Host "ICON_ICO: $icoPath ($( (Get-Item $icoPath).Length ) bytes)"
-Write-Host "SHORTCUT: $shortcutPath ($( (Get-Item $shortcutPath).Length ) bytes)"
+# Refresh Windows Desktop / Shell icon cache immediately
+[Win32ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+
+Write-Host "ICON_PNG: $pngPath ($((Get-Item $pngPath).Length) bytes)"
+Write-Host "ICON_ICO: $icoPath ($((Get-Item $icoPath).Length) bytes)"
+Write-Host "SHORTCUT: $shortcutPath ($((Get-Item $shortcutPath).Length) bytes)"

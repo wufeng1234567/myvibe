@@ -10,7 +10,26 @@
         @keydown.enter.prevent="toggleCollapse"
         @keydown.space.prevent="toggleCollapse"
       >
-        <div class="brand-mark">叶</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 256 256" width="30" height="30" fill="none">
+            <rect x="6" y="6" width="244" height="244" rx="64" fill="#181F2B" stroke="#3A4350" stroke-width="6" />
+            <path
+              d="M66 190 C66 108 118 62 191 61 C191 138 142 189 66 190 Z"
+              stroke="#FFFFFF"
+              stroke-width="18"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M70 186 C106 146 140 118 180 94"
+              stroke="#FFFFFF"
+              stroke-width="18"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <circle cx="181" cy="182" r="20" fill="#14B8A6" />
+          </svg>
+        </div>
         <div class="brand-text">
           <div class="brand-title">拾叶 · MyVibe</div>
           <div class="brand-sub">v{{ status?.version || '0.1.1' }}</div>
