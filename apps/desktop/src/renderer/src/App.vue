@@ -19,7 +19,12 @@
       </div>
     </header>
 
-    <div class="app-shell" :class="{ 'is-collapsed': collapsed }">
+    <div
+      ref="shellRef"
+      class="app-shell"
+      :class="{ 'is-collapsed': collapsed, 'is-resizing': isResizing }"
+      :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+    >
       <!-- 侧边栏严格遵守 prefs/admin-sidebar：仅顶部品牌区触发折叠，无额外箭头与底部冗余用户卡片 -->
       <aside class="sidebar" @transitionend="onSidebarTransitionEnd">
         <div
@@ -76,6 +81,17 @@
         </nav>
       </aside>
 
+      <!-- 高性能手动拖拽拉伸热区（置于 sidebar 外侧避免被 overflow:hidden 裁切） -->
+      <div
+        class="sidebar-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调整侧边栏宽度"
+        title="拖拽调整侧边栏宽度（双击恢复默认）"
+        @pointerdown="onResizeStart"
+        @dblclick="resetSidebarWidth"
+      />
+
       <main class="main-area">
         <section class="workspace-body">
           <VaultView v-if="activeTab === 'vault'" @refresh-status="refreshStatus" @notify="showToast" />
@@ -104,12 +120,21 @@ import ExportView from "./components/ExportView.vue";
 import LineIcon, { type LineIconName } from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
 import VaultView from "./components/VaultView.vue";
+import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 
 type TabId = "vault" | "bricks" | "notes" | "export";
 
 const activeTab = ref<TabId>("vault");
-const collapsed = ref<boolean>(localStorage.getItem("myvibe:sidebar-collapsed") === "1");
+const {
+  shellRef,
+  collapsed,
+  isResizing,
+  sidebarWidth,
+  toggleCollapse,
+  onResizeStart,
+  resetSidebarWidth
+} = useResizableSidebar();
 const status = ref<WorkbenchStatus | null>(null);
 const toast = ref("");
 const toastIsError = ref(false);
@@ -125,11 +150,6 @@ const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; c
 const currentTabLabel = computed(
   () => navTabs.value.find((t) => t.id === activeTab.value)?.label || "文件台"
 );
-
-function toggleCollapse() {
-  collapsed.value = !collapsed.value;
-  localStorage.setItem("myvibe:sidebar-collapsed", collapsed.value ? "1" : "0");
-}
 
 function onSidebarTransitionEnd(e: TransitionEvent) {
   // 侧边栏折叠动画完成后主动派发 resize，确保右侧面板自适应组件同步重排

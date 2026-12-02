@@ -133,9 +133,9 @@ body,
   background: var(--bg-canvas);
 }
 
-/* 侧边栏严格遵守 prefs/admin-sidebar（浅灰极简底 + 顶部 Logo 一键折叠 + 4px 悬停滚动条） */
+/* 侧边栏严格遵守 prefs/admin-sidebar（浅灰极简底 + 顶部 Logo 一键折叠 + 高性能拖拽拉伸 + 4px 悬停滚动条） */
 .sidebar {
-  width: 214px;
+  width: var(--sidebar-width, 214px);
   flex: none;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -151,7 +151,52 @@ body,
   overflow: hidden;
 }
 
+/* 拖拽拉伸期间禁止选字并立刻关闭宽度过渡动画，保证 1:1 零延迟跟手 */
+.app-shell.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.app-shell.is-resizing .sidebar {
+  transition: none !important;
+}
+
+.sidebar-resizer {
+  display: none;
+}
+
 @media (min-width: 901px) {
+  .sidebar-resizer {
+    display: block;
+    width: 7px;
+    margin-left: -4px;
+    margin-right: -3px;
+    flex: none;
+    position: relative;
+    z-index: 6;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .sidebar-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: transparent;
+    transition: background 0.14s ease;
+  }
+
+  .sidebar-resizer:hover::after {
+    background: rgba(22, 29, 41, 0.28);
+  }
+
+  .app-shell.is-resizing .sidebar-resizer::after {
+    background: var(--btn-ink);
+  }
+
   .app-shell.is-collapsed .sidebar {
     width: 68px;
     padding-left: 10px;
