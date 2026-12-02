@@ -1,15 +1,13 @@
 {
-  "name": "bricks-mcp",
-  "version": "0.1.7",
+  "name": "myvibe",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/index.mjs",
-    "test": "node test/smoke-test.mjs",
-    "test:bench": "node test/recall-benchmark.mjs"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "zod": "^4.6.7"
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
+    "test": "pnpm --filter @myvibe/core test && pnpm --filter @myvibe/mcp test",
+    "dev:desktop": "pnpm --filter @myvibe/desktop dev",
+    "start:mcp": "node --no-warnings=ExperimentalWarning apps/mcp/dist/index.js"
   }
 }

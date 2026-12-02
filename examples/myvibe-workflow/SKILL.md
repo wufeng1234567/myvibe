@@ -1,0 +1,48 @@
+---
+name: myvibe-workflow
+description: >-
+  Standard operating procedure for the MyVibe dual-core local workbench: reusable code bricks,
+  4-tier knowledge base (prefs, pitfalls, patterns, refs), document vault companion notes, and
+  outbound red-light security audits via the myvibe MCP server.
+---
+
+# MyVibe - Dual-Core Workbench Workflow
+
+This skill pairs with the global `myvibe` MCP server.
+
+## 1. Dual-Track Naming & Privacy Rules
+
+1. **Disk IDs** for Module 1 must be pure lowercase ASCII: `<category>/<name>` for bricks, `<topic>/<slug>` (`prefs`, `pitfalls`, `patterns`, `refs`) for notes.
+2. **Metadata & Docs** (`title`, `aliases`, `summary`, `symptoms`, `BRICK.md`, `NOTE.md`) should use the user's primary language.
+3. **Soft Local Warnings, Hard Outbound Gate**:
+   - Local saves (`publish_brick`, `save_note`) return redacted `securityWarnings` instead of blocking local workflow.
+   - Module 2 document vault ingestion has zero secret scanning so users can organize arbitrary local files freely.
+   - Before outward sharing or Git push, run `check_outbound_security` and report red-light alerts explicitly.
+
+---
+
+## 2. Workflow A: Archive or Upgrade a Brick (`publish_brick`)
+
+1. Verify 4 decoupling gates for reusable code: zero `@/api|stores|services` imports, zero hardcoded tenant/business constants, explicit TypeScript/JSDoc contracts, and self-contained helper files.
+2. Author a concise `BRICK.md` (<= 40 lines: Scope, Prerequisites, Props/Adapter Contract, Minimal Example, Known Pitfalls).
+3. Call `publish_brick` (omit `version` to auto-bump patch) and stamp `BRICK_ORIGIN.json` in the source project.
+
+---
+
+## 3. Workflow B: Record Knowledge Base Notes (`save_note`)
+
+1. Classify into `prefs/<slug>`, `pitfalls/<slug>`, `patterns/<slug>`, or `refs/<slug>`.
+2. Call `list_notes` first; pass `append: true` when extending an existing note instead of fragmenting duplicates.
+3. Follow the category template:
+   - `prefs/`: Core Principles / Don't / Do / Scope & Exceptions
+   - `pitfalls/`: Symptom / Common LLM Mistake / Root Cause / Verified Fix / Checklist
+   - `patterns/`: Scenario / Core Design / Model or State Machine / Constraints
+   - `refs/`: Overview & Freshness / Verified Facts & Metrics / Reusable Snippets / Boundaries
+
+---
+
+## 4. Workflow C: Document Vault Read-Only Search (`search_vault` -> `read_file_chunk`)
+
+1. Never dump large external documents into context blindly.
+2. Call `search_vault(query)` first to review BM25 snippets and `get_companion_note(id)` for user annotations.
+3. Call `read_file_chunk(id, chunkIndex)` one page/section at a time. Never overwrite heavy binary originals (`.docx` / `.pdf`).

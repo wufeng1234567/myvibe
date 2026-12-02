@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { readAllNotes } from "./notes.mjs";
-import { readAllBricks } from "./store.mjs";
+import { getDatabase } from "../db/database.js";
+import type { BrickMeta, NoteMeta } from "../schemas/index.js";
+import { readAllBricks } from "./bricksStore.js";
+import { readAllNotes } from "./notesStore.js";
 
 const CJK_WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
 
@@ -9,6 +11,7 @@ const ECHO_PATTERNS = [
   /\[AI Bricks Auto-Recall\]/i,
   /call\s+bricks\/get_brick/i,
   /mcp__bricks__/i,
+  /mcp__myvibe__/i,
   /\bbricks_status\b/i
 ];
 const BADGE_LINE_RE = /^\s*(?:[-*]\s*)?\[(?:Brick|Preference|Pitfall|Pattern|Reference|Note)\]/i;
@@ -17,7 +20,7 @@ const UNIVERSAL_STOPWORDS = new Set([
   "ai", "app", "web", "h5", "ui", "ux", "ts", "js", "vue", "vue3", "react", "css",
   "node", "nodejs", "python", "java", "uniapp", "uni-app", "flutter", "mysql", "postgresql",
   "fastapi", "spring", "springboot", "utils", "prefs", "refs", "pitfalls", "patterns",
-  "bricks", "notes", "brick", "note", "mcp", "json", "pdf",
+  "bricks", "notes", "brick", "note", "mcp", "myvibe", "json", "pdf",
   "小程序", "微信小程序", "微信", "前端", "后端", "全栈", "开发", "桌面", "桌面开发",
   "项目", "功能", "页面", "系统", "模块", "代码", "工具", "技术", "方案", "设计",
   "优化", "问题", "习惯", "样式", "报错", "错误", "异常", "按钮", "提交", "显示",
@@ -30,16 +33,11 @@ const UNIVERSAL_STOPWORDS = new Set([
 const ASCII_TOKEN_RE = /^[a-z0-9][a-z0-9_.-]*$/;
 const CJK_RE = /[\u4e00-\u9fff]/;
 
-/**
- * Inspect a workspace directory to infer active tech stack hints (< 2ms, fail-safe).
- * @param {string | undefined} cwd
- * @returns {string[]}
- */
-export function detectWorkspaceStack(cwd) {
+export function detectWorkspaceStack(cwd?: string): string[] {
   if (!cwd || typeof cwd !== "string") return [];
-  const signals = new Set();
+  const signals = new Set<string>();
 
-  const exists = (rel) => {
+  const exists = (rel: string) => {
     try {
       return fs.existsSync(path.join(cwd, rel));
     } catch {
@@ -58,13 +56,13 @@ export function detectWorkspaceStack(cwd) {
   try {
     const pkgPath = path.join(cwd, "package.json");
     if (fs.existsSync(pkgPath)) {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-      const deps = {
-        ...(pkg.dependencies || {}),
-        ...(pkg.devDependencies || {})
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
       };
+      const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
       const depNames = Object.keys(deps);
-      const hasDep = (name) => Object.prototype.hasOwnProperty.call(deps, name);
+      const hasDep = (name: string) => Object.prototype.hasOwnProperty.call(deps, name);
 
       if (hasDep("@dcloudio/uni-app")) {
         signals.add("uniapp");
@@ -78,12 +76,8 @@ export function detectWorkspaceStack(cwd) {
         signals.add("react");
         signals.add("react-ui");
       }
-      if (hasDep("tailwindcss")) {
-        signals.add("tailwind");
-      }
-      if (hasDep("typescript") || depNames.some((d) => d.startsWith("@types/"))) {
-        signals.add("typescript");
-      }
+      if (hasDep("tailwindcss")) signals.add("tailwind");
+      if (hasDep("typescript") || depNames.some((d) => d.startsWith("@types/"))) signals.add("typescript");
       if (hasDep("express") || hasDep("fastify") || hasDep("koa") || hasDep("@nestjs/core")) {
         signals.add("node-backend");
       }
@@ -107,30 +101,19 @@ export function detectWorkspaceStack(cwd) {
       }
     }
   } catch {
-    // Ignore unreadable Python manifests
+    // Ignore
   }
 
   return [...signals];
 }
 
-/**
- * Truncate text cleanly for compact single-line summaries.
- * @param {string} text
- * @param {number} maxLen
- * @returns {string}
- */
-function shorten(text, maxLen = 60) {
+function shorten(text: string, maxLen = 60): string {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1)}…`;
 }
 
-/**
- * Return semantic recall badge based on note category prefix.
- * @param {string} id
- * @returns {string}
- */
-function getNoteBadge(id) {
+function getNoteBadge(id: string): string {
   if (id.startsWith("prefs/")) return "[Preference]";
   if (id.startsWith("pitfalls/")) return "[Pitfall]";
   if (id.startsWith("patterns/")) return "[Pattern]";
@@ -139,54 +122,75 @@ function getNoteBadge(id) {
 }
 
 /**
- * Build a progressive Layer-1 catalog block for MCP SERVER_INSTRUCTIONS.
- * Emits a compact 1-line-per-asset menu up to `maxInlineAssets`, switching to a
- * category/topic overview once the library grows larger.
- * @param {string} root
- * @param {{ maxInlineAssets?: number }} [options]
- * @returns {string}
+ * Layer-1 Progressive Disclosure catalog for MCP server `instructions`.
+ * Inlines `<= maxInlineAssets` bricks+notes as 1-line entries, and appends a
+ * concise 1-line summary of managed/linked Vault files when present.
  */
-export function buildProgressiveIndex(root, { maxInlineAssets = 30 } = {}) {
+export function buildProgressiveIndex(
+  root: string,
+  { maxInlineAssets = 30 }: { maxInlineAssets?: number } = {}
+): string {
   const bricks = readAllBricks(root);
   const notes = readAllNotes(root);
   const total = bricks.length + notes.length;
 
-  if (total === 0) {
-    return "Local catalog is currently empty.";
-  }
-
-  if (total <= maxInlineAssets) {
-    const lines = [
-      `[Local Catalog (${total} assets — scan before calling get_brick/get_note; skip if unrelated)]`,
-      ...bricks.map((b) => `- [Brick] \`${b.id}\` (v${b.version || "1.0.0"}) | ${b.title || b.name}`),
-      ...notes.map((n) => `- ${getNoteBadge(n.id)} \`${n.id}\` | ${n.title || n.slug}`)
-    ];
-    return lines.join("\n");
-  }
-
-  const countBy = (items, keyFn) => {
-    const map = new Map();
-    for (const item of items) {
-      const k = keyFn(item);
-      map.set(k, (map.get(k) || 0) + 1);
+  let vaultCount = 0;
+  try {
+    const dbPath = path.join(root, "myvibe.sqlite");
+    if (fs.existsSync(dbPath)) {
+      const db = getDatabase(root);
+      const row = db.prepare("SELECT COUNT(*) AS cnt FROM assets WHERE kind = 'file'").get() as
+        | { cnt: number }
+        | undefined;
+      vaultCount = row?.cnt || 0;
     }
-    return [...map.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([k, v]) => `${k}(${v})`)
-      .join(", ");
-  };
+  } catch {
+    vaultCount = 0;
+  }
 
-  const brickSummary = bricks.length > 0 ? countBy(bricks, (b) => b.category || "other") : "none";
-  const noteSummary = notes.length > 0 ? countBy(notes, (n) => n.topic || "other") : "none";
+  const lines: string[] = [];
 
-  return [
-    `[Local Catalog Overview (${total} assets — call recall_context(intent, cwd) to search)]`,
-    `- Bricks (${bricks.length}): ${brickSummary}`,
-    `- Notes (${notes.length}): ${noteSummary}`
-  ].join("\n");
+  if (total === 0) {
+    lines.push("Local bricks/notes catalog is currently empty.");
+  } else if (total <= maxInlineAssets) {
+    lines.push(
+      `[Local Catalog (${total} assets — scan before calling get_brick/get_note; skip if unrelated)]`
+    );
+    for (const b of bricks) {
+      lines.push(`- [Brick] \`${b.id}\` (v${b.version || "1.0.0"}) | ${b.title || b.name}`);
+    }
+    for (const n of notes) {
+      lines.push(`- ${getNoteBadge(n.id)} \`${n.id}\` | ${n.title || n.slug}`);
+    }
+  } else {
+    const countBy = <T>(items: T[], keyFn: (x: T) => string) => {
+      const map = new Map<string, number>();
+      for (const item of items) {
+        const k = keyFn(item);
+        map.set(k, (map.get(k) || 0) + 1);
+      }
+      return [...map.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([k, v]) => `${k}(${v})`)
+        .join(", ");
+    };
+    const brickSummary = bricks.length > 0 ? countBy(bricks, (b) => b.category || "other") : "none";
+    const noteSummary = notes.length > 0 ? countBy(notes, (n) => n.topic || "other") : "none";
+    lines.push(`[Local Catalog Overview (${total} assets — call recall_context(intent, cwd) to search)]`);
+    lines.push(`- Bricks (${bricks.length}): ${brickSummary}`);
+    lines.push(`- Notes (${notes.length}): ${noteSummary}`);
+  }
+
+  if (vaultCount > 0) {
+    lines.push(
+      `[Document Vault (${vaultCount} local files managed/linked — call search_vault(query) and read_file_chunk(id, chunkIndex) only when searching user documents)]`
+    );
+  }
+
+  return lines.join("\n");
 }
 
-function isEchoInput(query) {
+function isEchoInput(query: string): boolean {
   const raw = String(query || "");
   if (ECHO_PATTERNS.some((re) => re.test(raw))) return true;
   let badgeLines = 0;
@@ -196,7 +200,7 @@ function isEchoInput(query) {
   return badgeLines >= 2;
 }
 
-function sanitizeQuery(raw) {
+function sanitizeQuery(raw: string): string {
   let s = String(raw || "");
   s = s.replace(/```[\s\S]*?```/g, " ");
   s = s
@@ -215,11 +219,11 @@ function sanitizeQuery(raw) {
   return s.replace(/\s+/g, " ").trim();
 }
 
-function escapeRegExp(str) {
+function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function queryMatchesAnchor(sanitizedLower, term) {
+function queryMatchesAnchor(sanitizedLower: string, term: string): boolean {
   if (!term || term.length < 2) return false;
   if (ASCII_TOKEN_RE.test(term)) {
     const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:[^a-z0-9]|$)`, "i");
@@ -228,10 +232,10 @@ function queryMatchesAnchor(sanitizedLower, term) {
   return sanitizedLower.includes(term);
 }
 
-function extractTermsFromText(text) {
+function extractTermsFromText(text: string): string[] {
   const cleaned = String(text || "").toLowerCase();
   if (!cleaned) return [];
-  const terms = new Set();
+  const terms = new Set<string>();
 
   const asciiMatches = cleaned.match(/[a-z0-9][a-z0-9_.-]{1,}/g) || [];
   for (const m of asciiMatches) {
@@ -244,22 +248,35 @@ function extractTermsFromText(text) {
     const w = seg.segment.trim();
     if (!CJK_RE.test(w)) continue;
     if (w.length < 2) continue;
-    if (!UNIVERSAL_STOPWORDS.has(w)) {
-      terms.add(w);
-    }
+    if (!UNIVERSAL_STOPWORDS.has(w)) terms.add(w);
   }
   return [...terms];
 }
 
-/**
- * Build data-driven corpus IDF index over curated identity fields + sentence-level symptoms.
- * Strict field isolation prevents body prose or tech-stack lists from false-triggering recall.
- * @param {Array<Record<string, any>>} assets
- */
-function buildPrecisionIndex(assets) {
+interface PrecisionAsset {
+  id: string;
+  kind: "brick" | "note";
+  meta: BrickMeta | NoteMeta;
+  identityTerms: string[];
+  rawPhrases: string[];
+  symptomSentences: Array<{ raw: string; terms: string[] }>;
+}
+
+function buildPrecisionIndex(
+  assets: Array<{
+    id: string;
+    kind: "brick" | "note";
+    meta: BrickMeta | NoteMeta;
+    title?: string;
+    aliases?: string[];
+    tags?: string[];
+    triggers?: string[];
+    symptoms?: string[];
+  }>
+) {
   const totalAssets = assets.length;
-  const docFreq = new Map();
-  const parsedAssets = [];
+  const docFreq = new Map<string, number>();
+  const parsedAssets: PrecisionAsset[] = [];
 
   for (const asset of assets) {
     const identityPhrases = [
@@ -269,8 +286,8 @@ function buildPrecisionIndex(assets) {
       ...(Array.isArray(asset.triggers) ? asset.triggers : [])
     ];
 
-    const identityTerms = new Set();
-    const rawPhrases = new Set();
+    const identityTerms = new Set<string>();
+    const rawPhrases = new Set<string>();
 
     for (const phrase of identityPhrases) {
       const pLower = String(phrase || "").trim().toLowerCase();
@@ -288,11 +305,7 @@ function buildPrecisionIndex(assets) {
       terms: extractTermsFromText(sym)
     }));
 
-    const allAssetTerms = new Set([
-      ...identityTerms,
-      ...symptomSentences.flatMap((s) => s.terms)
-    ]);
-
+    const allAssetTerms = new Set([...identityTerms, ...symptomSentences.flatMap((s) => s.terms)]);
     for (const term of allAssetTerms) {
       docFreq.set(term, (docFreq.get(term) || 0) + 1);
     }
@@ -309,7 +322,7 @@ function buildPrecisionIndex(assets) {
 
   const useDfCutoff = totalAssets >= 6;
   const maxAllowedDf = Math.max(2, Math.floor(totalAssets * 0.4));
-  const idfMap = new Map();
+  const idfMap = new Map<string, number>();
   for (const [term, df] of docFreq.entries()) {
     if (useDfCutoff && df >= maxAllowedDf) continue;
     idfMap.set(term, Math.log((totalAssets + 1) / (df + 1)) + 1);
@@ -318,20 +331,18 @@ function buildPrecisionIndex(assets) {
   return { parsedAssets, idfMap, totalAssets };
 }
 
-/**
- * Compute secondary stack affinity tie-breaker boost for an asset that already passed relevance.
- * Disabled for `refs/*` personal reference sheets so tech-stack mentions don't skew profile facts.
- * @param {Record<string, any>} meta
- * @param {string} kindCategory
- * @param {Set<string>} activeStackSet
- * @returns {number}
- */
-function computeStackTieBreaker(meta, kindCategory, activeStackSet) {
-  if (activeStackSet.size === 0 || meta.topic === "refs") return 0;
+function computeStackTieBreaker(
+  meta: BrickMeta | NoteMeta,
+  kindCategory: string,
+  activeStackSet: Set<string>
+): number {
+  if (activeStackSet.size === 0) return 0;
+  if ("topic" in meta && meta.topic === "refs") return 0;
+
+  const categoryOrTopicLabel = "categoryLabel" in meta ? meta.categoryLabel : meta.topicLabel;
   const hay = [
     kindCategory,
-    meta.categoryLabel,
-    meta.topicLabel,
+    categoryOrTopicLabel,
     ...(Array.isArray(meta.stack) ? meta.stack : []),
     ...(Array.isArray(meta.tags) ? meta.tags : [])
   ]
@@ -347,23 +358,31 @@ function computeStackTieBreaker(meta, kindCategory, activeStackSet) {
   return Math.min(hits * 0.6, 1.2);
 }
 
-/**
- * Recall the most relevant bricks and notes using precision field-isolated matching
- * with automatic workspace tech-stack tie-breaking.
- * @param {string} root
- * @param {{
- *   query: string,
- *   cwd?: string,
- *   stack?: string[],
- *   maxBricks?: number,
- *   maxNotes?: number,
- *   excludeKeys?: string[]
- * }} options
- */
+export interface RecallContextResult {
+  detectedStack: string[];
+  bricks: Array<{ id: string; title: string; version: string; summary: string; score: number }>;
+  notes: Array<{ id: string; title: string; summary: string; score: number }>;
+  compactText: string;
+}
+
 export function recallContext(
-  root,
-  { query, cwd, stack = [], maxBricks = 3, maxNotes = 3, excludeKeys = [] }
-) {
+  root: string,
+  {
+    query,
+    cwd,
+    stack = [],
+    maxBricks = 3,
+    maxNotes = 3,
+    excludeKeys = []
+  }: {
+    query: string;
+    cwd?: string;
+    stack?: string[];
+    maxBricks?: number;
+    maxNotes?: number;
+    excludeKeys?: string[];
+  }
+): RecallContextResult {
   const detectedStack = detectWorkspaceStack(cwd);
   const activeStack = [
     ...new Set([...detectedStack, ...stack.map((s) => String(s).trim().toLowerCase())].filter(Boolean))
@@ -386,7 +405,7 @@ export function recallContext(
   const allAssets = [
     ...bricks.map((meta) => ({
       id: meta.id,
-      kind: "brick",
+      kind: "brick" as const,
       meta,
       title: meta.title,
       aliases: meta.aliases,
@@ -396,7 +415,7 @@ export function recallContext(
     })),
     ...notes.map((meta) => ({
       id: meta.id,
-      kind: "note",
+      kind: "note" as const,
       meta,
       title: meta.title,
       aliases: meta.aliases,
@@ -414,15 +433,14 @@ export function recallContext(
   const isSmallCorpus = totalAssets < 6;
   const minScoreGate = isSmallCorpus ? 2.5 : 4.2;
 
-  const scoredBricks = [];
-  const scoredNotes = [];
+  const scoredBricks: Array<{ meta: BrickMeta; queryScore: number; score: number }> = [];
+  const scoredNotes: Array<{ meta: NoteMeta; queryScore: number; score: number }> = [];
 
   for (const asset of parsedAssets) {
-    const excludeKey = `${asset.kind}:${asset.id}`;
-    if (excludeSet.has(excludeKey)) continue;
+    if (excludeSet.has(`${asset.kind}:${asset.id}`)) continue;
 
     let queryScore = 0;
-    const matchedTerms = new Set();
+    const matchedTerms = new Set<string>();
     let hasStrongSingleAnchor = false;
 
     for (const phrase of asset.rawPhrases) {
@@ -452,7 +470,7 @@ export function recallContext(
     let bestSymptomBonus = 0;
     let hasSymptomPair = false;
     for (const sym of asset.symptomSentences) {
-      const hits = [];
+      const hits: Array<{ term: string; idf: number }> = [];
       for (const term of sym.terms) {
         const idf = idfMap.get(term);
         if (!idf) continue;
@@ -475,18 +493,15 @@ export function recallContext(
 
     if (!qualified || queryScore < minScoreGate) continue;
 
-    const kindCategory = asset.kind === "brick" ? asset.meta.category : asset.meta.topic;
-    const stackBoost = computeStackTieBreaker(asset.meta, kindCategory, activeStackSet);
-    const totalScore = Number((queryScore + stackBoost).toFixed(3));
-
-    const entry = {
-      meta: asset.meta,
-      queryScore,
-      score: totalScore
-    };
-
-    if (asset.kind === "brick") scoredBricks.push(entry);
-    else scoredNotes.push(entry);
+    if (asset.kind === "brick") {
+      const meta = asset.meta as BrickMeta;
+      const stackBoost = computeStackTieBreaker(meta, meta.category, activeStackSet);
+      scoredBricks.push({ meta, queryScore, score: Number((queryScore + stackBoost).toFixed(3)) });
+    } else {
+      const meta = asset.meta as NoteMeta;
+      const stackBoost = computeStackTieBreaker(meta, meta.topic, activeStackSet);
+      scoredNotes.push({ meta, queryScore, score: Number((queryScore + stackBoost).toFixed(3)) });
+    }
   }
 
   scoredBricks.sort((a, b) => b.score - a.score || String(a.meta.id).localeCompare(String(b.meta.id)));
@@ -519,7 +534,7 @@ export function recallContext(
       score: x.score
     }));
 
-  const lines = [];
+  const lines: string[] = [];
   for (const b of topBricks) {
     lines.push(`- [Brick] \`${b.id}\` (v${b.version}) | ${b.title} — ${shorten(b.summary)}`);
   }

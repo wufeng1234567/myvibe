@@ -1,74 +1,44 @@
-# AI Bricks MCP (`bricks-mcp`)
+# 拾叶 · MyVibe
 
-Cross-agent MCP server (`stdio`) for cross-project reuse of decoupled source-code **Bricks** and a structured **4-tier Knowledge Base** (`prefs/`, `pitfalls/`, `patterns/`, `refs/`), built around **3-Layer Progressive Disclosure**.
-
-Works uniformly across **Antigravity**, **DeepSeek Harness**, **Claude Code**, **Cursor**, and any MCP-compatible AI coding agent without relying on proprietary client hooks.
+**纯本地双核全栈 TypeScript 个人工作台**（代码轮子 & 经验库 + 杂乱文件管理与全文检索台），共用同一套 `@myvibe/core` 引擎驱动 **Electron 桌面端** 与跨 Agent **MCP Server**。
 
 ---
 
-## Core Architecture
+## 核心模块与设计原则
 
-### 1. 3-Layer Progressive Disclosure (via Standard MCP `instructions`)
+1. **模块一｜跨领域代码轮子 & 四层经验库（`bricks/` + `notes/`）**
+   - 沉淀可复用源码积木（Brick）与四层经验（`prefs/` / `pitfalls/` / `patterns/` / `refs/`）。
+   - **三层渐进式披露**：MCP 启动时自动将精简目录（`<= 30` 条直列，超阈值切概览）写入 `instructions`，由宿主 LLM 语义判断是否需要进一步按需读取，告别高误报 Hook 弹窗。
+   - **分级防泄露（本地宽进、出口严出）**：本地保存时保留密钥正则扫描作为**软警告 + 放行开关**，仅在对外打包分享（Share Bundle）或推送外部 Git 前通过 `check_outbound_security` 亮红灯提醒。
 
-- **Layer 1 — Inline Catalog (`<= 30` assets)**: On MCP startup, `buildProgressiveIndex()` injects a compact 1-line-per-asset index directly into the server's `instructions`. The host LLM scans it semantically and skips unrelated prompts with zero false-positive hook interruptions. When the repo grows beyond 30 assets, Layer 1 switches automatically to a compact category/topic overview plus on-demand `recall_context`.
-- **Layer 2 — Spec / Note Inspection**: Only when relevant, the agent calls `get_brick(id, includeFiles=false)` to inspect `BRICK.md` integration contracts, or `get_note(id)` to load preferences, pitfalls, patterns, or verified reference facts.
-- **Layer 3 — Source Copy & Decoupling**: Only after confirming fit does the agent call `get_brick(id, includeFiles=true)` to copy editable source files and write a thin project glue layer.
-
-### 2. Precision Recall Engine (`recall_context`)
-
-- **Strict Field Isolation**: Scores only curated identity fields (`title`, `aliases`, `tags`, optional `triggers`, and co-occurring sentence-level `symptoms`) rather than full Markdown prose or `refs/*` tech-stack inventories.
-- **Boundary-Safe Tokenization + IDF**: Uses identifier boundary matching for ASCII tokens, `Intl.Segmenter("zh-CN")` word segmentation for CJK queries, and automatic corpus IDF dampening.
-- **Input Sanitizer & Echo Gate**: Strips fenced code blocks, stack traces, file paths, URLs, and self-echoed MCP tool outputs before scoring.
-
-### 3. Security & Decoupling Guards
-
-- **Secret Hard-Block**: Rejects `publish_brick` and `save_note` before touching disk if PEM private keys, API keys (`sk-`, `ghp_`, `github_pat_`, `AIza`, `AKIA`), or hardcoded secret assignments are detected (with redacted error reporting).
-- **Coupling Soft Warnings**: Warns on project-internal imports (`@/api/*`, `@/stores/*`, `@/services/*`, `@/pages/*`, `@/views/*`) and hardcoded `localhost`/LAN URLs.
-- **Auto Git Versioning**: Automatically commits updates inside your data repository when `.git` is present (`BRICKS_AUTO_COMMIT=false` to disable).
+2. **模块二｜杂乱文件管理与检索台（凯撒的归凯撒）**
+   - **分级打开**：
+     - 轻文本（`.md / .txt` / 代码源码）：界面内直读并无缝切换编辑；
+     - 重格式（`.docx / .pdf / .html`）：保留原排版，点击直接唤起系统默认程序（WPS / 阅读器 / 浏览器）并支持「在文件夹中定位」；后台异步静默提取只读纯文本存入 `node:sqlite` + `FTS5` 供全文检索与 AI 按页切片只读。
+   - **伴生便签卡片**：任意文件皆可在 MyVibe 数据区挂载独立 Markdown 备注与标签，**绝不污染外部原目录**。
+   - **双源统一视图**：同时支持「拷贝托管 (`managed`)」与「外部路径原地链接 (`linked`)」，完全关闭密钥拦截。
 
 ---
 
-## Quick Start
+## Monorepo 结构
 
-```bash
-git clone https://github.com/wufeng1234567/ai-bricks.git
-cd ai-bricks
-npm install
-npm test
+```text
+myvibe/
+├── packages/
+│   └── core/          # 纯 TS 核心引擎（node:sqlite WAL+FTS5 / mammoth / unpdf / htmlparser2）
+├── apps/
+│   ├── mcp/           # 独立 Node stdio MCP Server（16 个工具，跨所有 Agent）
+│   └── desktop/       # Electron + electron-vite + Vue 3 桌面工作台
+└── examples/          # Antigravity / DeepSeek Harness / Claude Code / Cursor 接入模板
 ```
 
-Configure `BRICKS_ROOT` to point to a dedicated local Git repository (kept separate from this server code so your personal notes and credentials stay private). See `.env.example` and the agent templates under `examples/`:
-
-- Standard MCP JSON config (`Claude Code` / `Cursor` / `Antigravity`): [examples/mcp-config.json](examples/mcp-config.json)
-- DeepSeek Harness Cordis patch (`~/.dsh/cordis.patch.yml`): [examples/dsh-cordis.patch.yml](examples/dsh-cordis.patch.yml)
-- Global Agent Rule template (`AGENTS.md`): [examples/AGENTS.md](examples/AGENTS.md)
-- Archiving & Lookup SOP Skill: [examples/brick-workflow/SKILL.md](examples/brick-workflow/SKILL.md)
-
----
-
-## Available MCP Tools (10)
-
-| Tool | Purpose |
-|---|---|
-| `bricks_status` | Check repo path, Git status, counts, server version, and `progressiveMode` |
-| `recall_context` | Single-call precision search across bricks & notes with workspace stack tie-breaking |
-| `list_bricks` | Lightweight catalog search across `bricks/` (`brick.meta.json` + `BRICK.md`) |
-| `get_brick` | Fetch `BRICK.md` contract (`includeFiles: false`) or full source files (`true`) |
-| `publish_brick` | Publish or update a decoupled brick (auto patch bump + secret guard + Git commit) |
-| `delete_brick` | Delete a brick by ASCII ID or localized title/alias |
-| `list_notes` | Search 4-tier knowledge base notes (`prefs`, `pitfalls`, `patterns`, `refs`) |
-| `get_note` | Read full `NOTE.md` and metadata by ASCII ID or localized title/alias |
-| `save_note` | Create, overwrite, or merge (`append: true`) a note (secret guard + Git commit) |
-| `delete_note` | Delete a note by ASCII ID or localized title/alias |
-
----
-
-## Testing
+## 快速开始
 
 ```bash
-# End-to-end MCP stdio smoke tests (19 cases against isolated temp repo)
-npm test
-
-# Optional precision recall benchmark (requires populated BRICKS_ROOT repo)
-npm run test:bench
+pnpm install
+pnpm build
+pnpm test
+pnpm dev:desktop
 ```
+
+数据默认存放于相邻的 `../myvibe-data/` 目录（或通过 `MYVIBE_HOME` 环境变量指定），使大原件与代码仓彻底隔离。跨 Agent 接入模板见 `examples/`。

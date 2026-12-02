@@ -1,27 +1,21 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { rankByQuery, scanCouplingWarnings, scanSecrets } from "./search-guard.mjs";
+import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
+import type { BrickFileEntry, BrickMeta, SensitiveWarning } from "../schemas/index.js";
+import { scanCouplingWarnings, scanSensitivePatterns } from "../security/scanner.js";
+import { rankByQuery } from "./queryUtils.js";
 
 export const BRICK_ID_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 const BRICKS_DIR_NAME = "bricks";
 const BRICKS_CATALOG_NAME = "BRICKS_CATALOG.md";
-const SERVER_VERSION = "0.1.7";
+export const CORE_VERSION = "0.1.0";
 
-/**
- * Resolve `<root>/bricks` path.
- * @param {string} root
- */
-export function getBricksRoot(root) {
+export function getBricksRoot(root: string): string {
   return path.join(root, BRICKS_DIR_NAME);
 }
 
-/**
- * Validate brick ID in `<category>/<name>` lowercase kebab-case format.
- * @param {string} id
- * @returns {{ id: string, category: string, name: string }}
- */
-export function validateBrickId(id) {
+export function validateBrickId(id: string): { id: string; category: string; name: string } {
   if (typeof id !== "string" || !BRICK_ID_RE.test(id)) {
     throw new Error(
       `Invalid brick id "${String(id)}". Expected lowercase "<category>/<name>" using [a-z0-9-] (e.g. "uniapp/chat-window").`
@@ -31,12 +25,7 @@ export function validateBrickId(id) {
   return { id, category, name };
 }
 
-/**
- * Validate and normalize a relative file path inside a brick's `files/` directory.
- * @param {string} filePath
- * @returns {string}
- */
-export function validateRelativeFilePath(filePath) {
+export function validateRelativeFilePath(filePath: string): string {
   if (typeof filePath !== "string") {
     throw new Error("File path must be a string.");
   }
@@ -56,11 +45,7 @@ export function validateRelativeFilePath(filePath) {
   return segments.join("/");
 }
 
-/**
- * Ensure bricks repository directory and BRICKS_CATALOG.md exist.
- * @param {string} root
- */
-export function ensureRepoInitialized(root) {
+export function ensureRepoInitialized(root: string): void {
   fs.mkdirSync(getBricksRoot(root), { recursive: true });
   const catalogPath = path.join(root, BRICKS_CATALOG_NAME);
   if (!fs.existsSync(catalogPath)) {
@@ -68,12 +53,7 @@ export function ensureRepoInitialized(root) {
   }
 }
 
-/**
- * Resolve brick directory safely inside `<root>/bricks`.
- * @param {string} root
- * @param {string} id
- */
-function resolveBrickDir(root, id) {
+function resolveBrickDir(root: string, id: string): { brickDir: string; category: string; name: string } {
   const { category, name } = validateBrickId(id);
   const bricksRoot = path.resolve(getBricksRoot(root));
   const brickDir = path.resolve(bricksRoot, category, name);
@@ -83,38 +63,22 @@ function resolveBrickDir(root, id) {
   return { brickDir, category, name };
 }
 
-/**
- * Safely read and parse brick.meta.json if present.
- * @param {string} metaPath
- * @returns {Record<string, any> | null}
- */
-function readMetaIfExists(metaPath) {
+function readMetaIfExists(metaPath: string): BrickMeta | null {
   if (!fs.existsSync(metaPath)) return null;
-  const raw = fs.readFileSync(metaPath, "utf8");
-  return JSON.parse(raw);
+  return JSON.parse(fs.readFileSync(metaPath, "utf8")) as BrickMeta;
 }
 
-/**
- * Escape Markdown table cell characters.
- * @param {string} value
- * @returns {string}
- */
-export function escapeTableCell(value) {
+export function escapeTableCell(value: unknown): string {
   return String(value ?? "")
     .replace(/\r?\n/g, " ")
     .replace(/\|/g, "\\|")
     .trim();
 }
 
-/**
- * Normalize string list (trimmed, non-empty, deduplicated preserving order).
- * @param {unknown} items
- * @returns {string[]}
- */
-export function normalizeStringArray(items) {
+export function normalizeStringArray(items: unknown): string[] {
   if (!Array.isArray(items)) return [];
-  const seen = new Set();
-  const out = [];
+  const seen = new Set<string>();
+  const out: string[] = [];
   for (const item of items) {
     const val = String(item ?? "").trim();
     if (!val || seen.has(val)) continue;
@@ -124,12 +88,7 @@ export function normalizeStringArray(items) {
   return out;
 }
 
-/**
- * Bump semver patch segment, or return fallback if version is non-semver.
- * @param {string | undefined} prevVersion
- * @returns {string}
- */
-function bumpPatchVersion(prevVersion) {
+function bumpPatchVersion(prevVersion?: string): string {
   if (!prevVersion) return "1.0.0";
   const match = /^(\d+)\.(\d+)\.(\d+)(.*)$/.exec(String(prevVersion).trim());
   if (!match) return "1.0.1";
@@ -139,20 +98,13 @@ function bumpPatchVersion(prevVersion) {
   return `${major}.${minor}.${patch}`;
 }
 
-/**
- * Run git add & commit if `.git` exists and auto-commit is enabled.
- * Never throws on git failure; returns status metadata.
- * @param {string} root
- * @param {string} message
- * @returns {{ gitCommitted: boolean, gitNote: string }}
- */
-export function tryAutoCommit(root, message) {
+export function tryAutoCommit(root: string, message: string): { gitCommitted: boolean; gitNote: string } {
   const gitDir = path.join(root, ".git");
   if (!fs.existsSync(gitDir)) {
-    return { gitCommitted: false, gitNote: "git not initialized in bricks repo" };
+    return { gitCommitted: false, gitNote: "git not initialized in data repo" };
   }
-  if (process.env.BRICKS_AUTO_COMMIT === "false") {
-    return { gitCommitted: false, gitNote: "auto-commit disabled by BRICKS_AUTO_COMMIT=false" };
+  if (process.env.MYVIBE_AUTO_COMMIT === "false" || process.env.BRICKS_AUTO_COMMIT === "false") {
+    return { gitCommitted: false, gitNote: "auto-commit disabled" };
   }
   try {
     execFileSync("git", ["add", "-A"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
@@ -171,27 +123,20 @@ export function tryAutoCommit(root, message) {
     });
     return { gitCommitted: true, gitNote: `committed: ${message}` };
   } catch (err) {
-    const detail = err?.stderr ? String(err.stderr).trim() : err?.message || "unknown git error";
+    const detail = err instanceof Error ? err.message : "unknown git error";
     return { gitCommitted: false, gitNote: `git commit skipped: ${detail}` };
   }
 }
 
-/**
- * Collect all brick metadata entries from disk.
- * @param {string} root
- * @returns {Array<Record<string, any>>}
- */
-export function readAllBricks(root) {
+export function readAllBricks(root: string): BrickMeta[] {
   const bricksRoot = getBricksRoot(root);
   if (!fs.existsSync(bricksRoot)) return [];
 
-  const results = [];
-  const categoryEntries = fs.readdirSync(bricksRoot, { withFileTypes: true });
-  for (const catEntry of categoryEntries) {
+  const results: BrickMeta[] = [];
+  for (const catEntry of fs.readdirSync(bricksRoot, { withFileTypes: true })) {
     if (!catEntry.isDirectory() || catEntry.name.startsWith(".")) continue;
     const catDir = path.join(bricksRoot, catEntry.name);
-    const brickEntries = fs.readdirSync(catDir, { withFileTypes: true });
-    for (const brickEntry of brickEntries) {
+    for (const brickEntry of fs.readdirSync(catDir, { withFileTypes: true })) {
       if (!brickEntry.isDirectory() || brickEntry.name.startsWith(".")) continue;
       const metaPath = path.join(catDir, brickEntry.name, "brick.meta.json");
       const meta = readMetaIfExists(metaPath);
@@ -202,18 +147,9 @@ export function readAllBricks(root) {
   return results;
 }
 
-/**
- * Score a brick (metadata + optional BRICK.md body) against a single lowercase search token.
- * @param {Record<string, any>} meta
- * @param {string} bodyLower
- * @param {string} token
- * @returns {number}
- */
-export function scoreBrickToken(meta, bodyLower, token) {
+export function scoreBrickToken(meta: BrickMeta, bodyLower: string, token: string): number {
   const titleLower = String(meta.title || "").toLowerCase();
-  const aliasesLower = (Array.isArray(meta.aliases) ? meta.aliases : []).map((a) =>
-    String(a).toLowerCase()
-  );
+  const aliasesLower = (Array.isArray(meta.aliases) ? meta.aliases : []).map((a) => String(a).toLowerCase());
   const tagsLower = (Array.isArray(meta.tags) ? meta.tags : []).map((t) => String(t).toLowerCase());
   const stackLower = (Array.isArray(meta.stack) ? meta.stack : []).map((s) => String(s).toLowerCase());
   const categoryLabelLower = String(meta.categoryLabel || "").toLowerCase();
@@ -223,13 +159,11 @@ export function scoreBrickToken(meta, bodyLower, token) {
   const idLower = String(meta.id || "").toLowerCase();
 
   let score = 0;
-
   if (titleLower === token || aliasesLower.some((a) => a === token)) {
     score += 100;
   } else if (titleLower.includes(token) || aliasesLower.some((a) => a.includes(token))) {
     score += 30;
   }
-
   if (
     tagsLower.some((t) => t.includes(token)) ||
     stackLower.some((s) => s.includes(token)) ||
@@ -237,7 +171,6 @@ export function scoreBrickToken(meta, bodyLower, token) {
   ) {
     score += 15;
   }
-
   if (
     summaryLower.includes(token) ||
     idLower.includes(token) ||
@@ -246,21 +179,13 @@ export function scoreBrickToken(meta, bodyLower, token) {
   ) {
     score += 10;
   }
-
   if (bodyLower && bodyLower.includes(token)) {
     score += 6;
   }
-
   return score;
 }
 
-/**
- * List bricks in the repository, optionally filtered by category and tokenized/bigram Chinese+English query.
- * @param {string} root
- * @param {{ query?: string, category?: string }} [options]
- * @returns {Array<Record<string, any>>}
- */
-export function listBricks(root, { query, category } = {}) {
+export function listBricks(root: string, { query, category }: { query?: string; category?: string } = {}): BrickMeta[] {
   const all = readAllBricks(root);
   const categoryFilter = category ? category.trim().toLowerCase() : "";
 
@@ -285,9 +210,7 @@ export function listBricks(root, { query, category } = {}) {
   const bricksRoot = getBricksRoot(root);
   const candidates = categoryFiltered.map((meta) => {
     const brickMdPath = path.join(bricksRoot, meta.category, meta.name, "BRICK.md");
-    const bodyLower = fs.existsSync(brickMdPath)
-      ? fs.readFileSync(brickMdPath, "utf8").toLowerCase()
-      : "";
+    const bodyLower = fs.existsSync(brickMdPath) ? fs.readFileSync(brickMdPath, "utf8").toLowerCase() : "";
     return { id: meta.id, meta, bodyLower };
   });
 
@@ -296,13 +219,7 @@ export function listBricks(root, { query, category } = {}) {
   ).map((item) => item.meta);
 }
 
-/**
- * Resolve either an ASCII brick ID (`<category>/<name>`) or a Chinese title/alias to the canonical brick ID.
- * @param {string} root
- * @param {string} idOrName
- * @returns {string}
- */
-export function resolveBrickId(root, idOrName) {
+export function resolveBrickId(root: string, idOrName: string): string {
   if (typeof idOrName !== "string") {
     throw new Error("积木标识必须是非空字符串。");
   }
@@ -317,9 +234,7 @@ export function resolveBrickId(root, idOrName) {
     trimmed.startsWith("/") ||
     trimmed.includes("\0")
   ) {
-    throw new Error(
-      `Invalid brick id "${trimmed}": path traversal or disallowed path characters are not allowed.`
-    );
+    throw new Error(`Invalid brick id "${trimmed}": path traversal or disallowed characters.`);
   }
 
   if (BRICK_ID_RE.test(trimmed)) {
@@ -336,9 +251,7 @@ export function resolveBrickId(root, idOrName) {
     return title === targetLower || name === targetLower || aliases.includes(targetLower);
   });
 
-  if (exactMatches.length === 1) {
-    return exactMatches[0].id;
-  }
+  if (exactMatches.length === 1) return exactMatches[0].id;
   if (exactMatches.length > 1) {
     const list = exactMatches.map((b) => `${b.title || b.name} (${b.id})`).join("、");
     throw new Error(`找到多个匹配的积木，请指定更准确的名称或 ID: ${list}`);
@@ -350,9 +263,7 @@ export function resolveBrickId(root, idOrName) {
     return title.includes(targetLower) || aliases.some((a) => a.includes(targetLower));
   });
 
-  if (fuzzyMatches.length === 1) {
-    return fuzzyMatches[0].id;
-  }
+  if (fuzzyMatches.length === 1) return fuzzyMatches[0].id;
   if (fuzzyMatches.length > 1) {
     const list = fuzzyMatches.map((b) => `${b.title || b.name} (${b.id})`).join("、");
     throw new Error(`找到多个匹配的积木，请指定更准确的名称或 ID: ${list}`);
@@ -361,11 +272,7 @@ export function resolveBrickId(root, idOrName) {
   throw new Error(`未找到名为 "${trimmed}" 的积木`);
 }
 
-/**
- * Regenerate `<root>/CATALOG.md` from all `brick.meta.json` entries.
- * @param {string} root
- */
-export function regenerateCatalog(root) {
+export function regenerateCatalog(root: string): void {
   fs.mkdirSync(root, { recursive: true });
   const bricks = readAllBricks(root);
   const now = new Date().toISOString();
@@ -397,37 +304,24 @@ export function regenerateCatalog(root) {
   fs.writeFileSync(path.join(root, BRICKS_CATALOG_NAME), lines.join("\n"), "utf8");
 }
 
-/**
- * Recursively collect files inside `dir`.
- * @param {string} baseDir
- * @param {string} currentDir
- * @param {Array<{ path: string, content: string }>} out
- */
-function collectFilesRecursive(baseDir, currentDir, out) {
+function collectFilesRecursive(baseDir: string, currentDir: string, out: BrickFileEntry[]): void {
   if (!fs.existsSync(currentDir)) return;
-  const entries = fs.readdirSync(currentDir, { withFileTypes: true });
-  for (const entry of entries) {
+  for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
     const fullPath = path.join(currentDir, entry.name);
     if (entry.isDirectory()) {
       collectFilesRecursive(baseDir, fullPath, out);
     } else if (entry.isFile()) {
       const rel = path.relative(baseDir, fullPath).replace(/\\/g, "/");
-      out.push({
-        path: rel,
-        content: fs.readFileSync(fullPath, "utf8")
-      });
+      out.push({ path: rel, content: fs.readFileSync(fullPath, "utf8") });
     }
   }
 }
 
-/**
- * Get a brick's metadata, BRICK.md, and optional source files.
- * Supports ASCII `<category>/<name>` ID or Chinese title/alias.
- * @param {string} root
- * @param {string} idOrName
- * @param {{ includeFiles?: boolean }} [options]
- */
-export function getBrick(root, idOrName, { includeFiles = true } = {}) {
+export function getBrick(
+  root: string,
+  idOrName: string,
+  { includeFiles = true }: { includeFiles?: boolean } = {}
+): { meta: BrickMeta; brickMd: string; files?: BrickFileEntry[] } {
   const id = resolveBrickId(root, idOrName);
   const { brickDir } = resolveBrickDir(root, id);
   const metaPath = path.join(brickDir, "brick.meta.json");
@@ -435,46 +329,91 @@ export function getBrick(root, idOrName, { includeFiles = true } = {}) {
     throw new Error(`未找到积木 "${id}"（仓库路径: "${root}"）。`);
   }
 
-  const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as BrickMeta;
   const brickMdPath = path.join(brickDir, "BRICK.md");
   const brickMd = fs.existsSync(brickMdPath) ? fs.readFileSync(brickMdPath, "utf8") : "";
 
-  const result = {
-    meta,
-    brickMd
-  };
-
-  if (includeFiles) {
-    const filesDir = path.join(brickDir, "files");
-    const files = [];
-    collectFilesRecursive(filesDir, filesDir, files);
-    files.sort((a, b) => a.path.localeCompare(b.path));
-    result.files = files;
+  if (!includeFiles) {
+    return { meta, brickMd };
   }
 
-  return result;
+  const filesDir = path.join(brickDir, "files");
+  const files: BrickFileEntry[] = [];
+  collectFilesRecursive(filesDir, filesDir, files);
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  return { meta, brickMd, files };
 }
 
-/**
- * Publish or update a brick in the repository.
- * @param {string} root
- * @param {{
- *   id: string,
- *   title?: string,
- *   aliases?: string[],
- *   categoryLabel?: string,
- *   summary: string,
- *   stack?: string[],
- *   tags?: string[],
- *   brickMd: string,
- *   files?: Array<{ path: string, content: string }>,
- *   version?: string,
- *   commitMessage?: string
- * }} payload
- */
-export function publishBrick(
-  root,
-  {
+export function syncBrickToDb(root: string, meta: BrickMeta, bodyText: string): void {
+  const db = getDatabase(root);
+  const assetId = `brick:${meta.id}`;
+  const relPath = `bricks/${meta.category}/${meta.name}`;
+  const tags = normalizeStringArray([...(meta.tags || []), ...(meta.aliases || []), ...(meta.stack || [])]);
+  const existing = db.prepare("SELECT created_at FROM assets WHERE id = ?").get(assetId) as
+    | { created_at: string }
+    | undefined;
+  const now = meta.updatedAt || new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO assets (
+      id, kind, sub_kind, title, summary, source_mode, open_mode, file_path, ext,
+      companion_note_path, has_sensitive_hint, file_size, file_mtime_ms, content_hash,
+      index_status, created_at, updated_at
+    ) VALUES (?, 'brick', ?, ?, ?, 'managed', 'inline_edit', ?, '.md', NULL, ?, 0, 0, '', 'ready', ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      sub_kind = excluded.sub_kind,
+      title = excluded.title,
+      summary = excluded.summary,
+      file_path = excluded.file_path,
+      has_sensitive_hint = excluded.has_sensitive_hint,
+      updated_at = excluded.updated_at`
+  ).run(
+    assetId,
+    meta.category,
+    meta.title || meta.name,
+    meta.summary || "",
+    relPath,
+    meta.hasSensitiveHint ? 1 : 0,
+    existing?.created_at || now,
+    now
+  );
+
+  replaceAssetTags(db, assetId, tags);
+  upsertFtsEntry(db, assetId, {
+    title: meta.title || meta.name,
+    tags,
+    companion: meta.summary || "",
+    body: bodyText
+  });
+}
+
+export interface PublishBrickPayload {
+  id: string;
+  title?: string;
+  aliases?: string[];
+  categoryLabel?: string;
+  summary: string;
+  stack?: string[];
+  tags?: string[];
+  triggers?: string[];
+  brickMd: string;
+  files?: BrickFileEntry[];
+  version?: string;
+  commitMessage?: string;
+  allowSensitive?: boolean;
+}
+
+export interface PublishBrickResult extends Partial<BrickMeta> {
+  saved: boolean;
+  requiresConfirmation: boolean;
+  securityWarnings: SensitiveWarning[];
+  warnings: string[];
+  gitCommitted?: boolean;
+  gitNote?: string;
+}
+
+export function publishBrick(root: string, payload: PublishBrickPayload): PublishBrickResult {
+  const {
     id,
     title,
     aliases = [],
@@ -482,12 +421,14 @@ export function publishBrick(
     summary,
     stack = [],
     tags = [],
+    triggers = [],
     brickMd,
     files = [],
     version,
-    commitMessage
-  }
-) {
+    commitMessage,
+    allowSensitive = true
+  } = payload;
+
   if (typeof summary !== "string" || !summary.trim()) {
     throw new Error("summary must be a non-empty string.");
   }
@@ -498,8 +439,8 @@ export function publishBrick(
     throw new Error("files must be a non-empty array of { path, content }.");
   }
 
-  const normalizedFiles = [];
-  const seenPaths = new Set();
+  const normalizedFiles: BrickFileEntry[] = [];
+  const seenPaths = new Set<string>();
   for (const file of files) {
     const relPath = validateRelativeFilePath(file?.path);
     if (seenPaths.has(relPath)) {
@@ -514,14 +455,26 @@ export function publishBrick(
 
   const { brickDir, category, name } = resolveBrickDir(root, id);
 
-  scanSecrets([
+  const scanTargets = [
     { label: "BRICK.md", content: brickMd },
     ...normalizedFiles.map((f) => ({ label: f.path, content: f.content }))
-  ]);
+  ];
+  const securityWarnings = scanSensitivePatterns(scanTargets);
   const warnings = scanCouplingWarnings(
     normalizedFiles.map((f) => ({ label: f.path, content: f.content })),
     { checkProjectImports: true }
   );
+
+  // Soft-warning confirmation gate for Desktop UI pre-check (MCP defaults allowSensitive=true)
+  if (!allowSensitive && securityWarnings.length > 0) {
+    return {
+      id,
+      saved: false,
+      requiresConfirmation: true,
+      securityWarnings,
+      warnings
+    };
+  }
 
   ensureRepoInitialized(root);
   const metaPath = path.join(brickDir, "brick.meta.json");
@@ -534,8 +487,9 @@ export function publishBrick(
     Array.isArray(aliases) && aliases.length > 0
       ? normalizeStringArray(aliases)
       : normalizeStringArray(prevMeta?.aliases || []);
+  const resolvedTriggers = normalizeStringArray(triggers.length > 0 ? triggers : prevMeta?.triggers || []);
 
-  const meta = {
+  const meta: BrickMeta = {
     id,
     title: resolvedTitle,
     aliases: resolvedAliases,
@@ -545,8 +499,10 @@ export function publishBrick(
     summary: summary.trim(),
     stack: normalizeStringArray(stack),
     tags: normalizeStringArray(tags),
+    ...(resolvedTriggers.length > 0 ? { triggers: resolvedTriggers } : {}),
     version: finalVersion,
     fileCount: normalizedFiles.length,
+    hasSensitiveHint: securityWarnings.length > 0,
     updatedAt: new Date().toISOString()
   };
 
@@ -567,22 +523,25 @@ export function publishBrick(
     fs.writeFileSync(dest, file.content, "utf8");
   }
 
+  const fullBody = [brickMd, ...normalizedFiles.map((f) => f.content)].join("\n\n");
+  syncBrickToDb(root, meta, fullBody);
   regenerateCatalog(root);
   const gitResult = tryAutoCommit(root, commitMessage?.trim() || `brick: publish ${id}@${finalVersion}`);
 
   return {
+    saved: true,
+    requiresConfirmation: false,
     ...meta,
+    securityWarnings,
     warnings,
     ...gitResult
   };
 }
 
-/**
- * Delete a brick by ID or Chinese title/alias and refresh CATALOG.md.
- * @param {string} root
- * @param {string} idOrName
- */
-export function deleteBrick(root, idOrName) {
+export function deleteBrick(
+  root: string,
+  idOrName: string
+): { deleted: string; gitCommitted: boolean; gitNote: string } {
   const id = resolveBrickId(root, idOrName);
   const { brickDir, category } = resolveBrickDir(root, id);
   if (!fs.existsSync(brickDir)) {
@@ -590,26 +549,28 @@ export function deleteBrick(root, idOrName) {
   }
 
   fs.rmSync(brickDir, { recursive: true, force: true });
-
   const categoryDir = path.join(getBricksRoot(root), category);
   if (fs.existsSync(categoryDir) && fs.readdirSync(categoryDir).length === 0) {
     fs.rmdirSync(categoryDir);
   }
 
+  const db = getDatabase(root);
+  db.prepare("DELETE FROM assets WHERE id = ?").run(`brick:${id}`);
+  db.prepare("DELETE FROM fts_assets WHERE asset_id = ?").run(`brick:${id}`);
+
   regenerateCatalog(root);
   const gitResult = tryAutoCommit(root, `brick: delete ${id}`);
-
-  return {
-    deleted: id,
-    ...gitResult
-  };
+  return { deleted: id, ...gitResult };
 }
 
-/**
- * Return server & repository health status.
- * @param {string} root
- */
-export function getStatus(root) {
+export function getStatus(root: string): {
+  root: string;
+  exists: boolean;
+  gitEnabled: boolean;
+  totalBricks: number;
+  categories: string[];
+  serverVersion: string;
+} {
   const exists = fs.existsSync(root);
   const gitEnabled = exists && fs.existsSync(path.join(root, ".git"));
   const bricks = exists ? readAllBricks(root) : [];
@@ -620,6 +581,6 @@ export function getStatus(root) {
     gitEnabled,
     totalBricks: bricks.length,
     categories,
-    serverVersion: SERVER_VERSION
+    serverVersion: CORE_VERSION
   };
 }

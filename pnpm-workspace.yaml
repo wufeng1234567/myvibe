@@ -1,0 +1,7 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+minimumReleaseAgeExclude:
+  - '@vitejs/plugin-vue@6.1.1'
+  - electron@45.6.0
+  - vite@8.4.1

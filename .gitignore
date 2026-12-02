@@ -1,8 +1,14 @@
 node_modules/
+dist/
+dist-test/
+out/
 .env
 .env.*
 !.env.example
 *.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 .DS_Store
 Thumbs.db
 desktop.ini

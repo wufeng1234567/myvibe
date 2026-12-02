@@ -1,51 +1,40 @@
 import fs from "node:fs";
 import path from "node:path";
-import { rankByQuery, scanCouplingWarnings, scanSecrets } from "./search-guard.mjs";
+import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
+import type { NoteMeta, SensitiveWarning } from "../schemas/index.js";
+import { scanCouplingWarnings, scanSensitivePatterns } from "../security/scanner.js";
 import {
   BRICK_ID_RE,
   escapeTableCell,
   normalizeStringArray,
   tryAutoCommit
-} from "./store.mjs";
+} from "./bricksStore.js";
+import { rankByQuery } from "./queryUtils.js";
 
 const NOTES_DIR_NAME = "notes";
 const NOTES_CATALOG_NAME = "NOTES_CATALOG.md";
-const DEFAULT_TOPIC_LABELS = {
+const DEFAULT_TOPIC_LABELS: Record<string, string> = {
   prefs: "用户偏好与原则",
   pitfalls: "开发常见坑",
   patterns: "通用业务方案",
   refs: "个人素材与参考资料"
 };
 
-/**
- * Validate note ID in `<topic>/<slug>` lowercase kebab-case format.
- * @param {string} id
- * @returns {{ id: string, topic: string, slug: string }}
- */
-export function validateNoteId(id) {
+export function validateNoteId(id: string): { id: string; topic: string; slug: string } {
   if (typeof id !== "string" || !BRICK_ID_RE.test(id)) {
     throw new Error(
-      `Invalid note id "${String(id)}". Expected lowercase "<topic>/<slug>" using [a-z0-9-] (e.g. "uniapp/wx-markdown-pitfalls").`
+      `Invalid note id "${String(id)}". Expected lowercase "<topic>/<slug>" using [a-z0-9-] (e.g. "pitfalls/wx-markdown").`
     );
   }
   const [topic, slug] = id.split("/");
   return { id, topic, slug };
 }
 
-/**
- * Resolve `<root>/_notes` path.
- * @param {string} root
- */
-export function getNotesRoot(root) {
+export function getNotesRoot(root: string): string {
   return path.join(root, NOTES_DIR_NAME);
 }
 
-/**
- * Resolve note directory safely inside `<root>/_notes`.
- * @param {string} root
- * @param {string} id
- */
-function resolveNoteDir(root, id) {
+function resolveNoteDir(root: string, id: string): { noteDir: string; topic: string; slug: string } {
   const { topic, slug } = validateNoteId(id);
   const notesRoot = path.resolve(getNotesRoot(root));
   const noteDir = path.resolve(notesRoot, topic, slug);
@@ -55,32 +44,20 @@ function resolveNoteDir(root, id) {
   return { noteDir, topic, slug };
 }
 
-/**
- * Safely read and parse JSON file if present.
- * @param {string} filePath
- * @returns {Record<string, any> | null}
- */
-function readJsonIfExists(filePath) {
+function readJsonIfExists(filePath: string): NoteMeta | null {
   if (!fs.existsSync(filePath)) return null;
-  return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  return JSON.parse(fs.readFileSync(filePath, "utf8")) as NoteMeta;
 }
 
-/**
- * Collect all note metadata entries from `<root>/_notes/<topic>/<slug>/note.meta.json`.
- * @param {string} root
- * @returns {Array<Record<string, any>>}
- */
-export function readAllNotes(root) {
+export function readAllNotes(root: string): NoteMeta[] {
   const notesRoot = getNotesRoot(root);
   if (!fs.existsSync(notesRoot)) return [];
 
-  const results = [];
-  const topicEntries = fs.readdirSync(notesRoot, { withFileTypes: true });
-  for (const topicEntry of topicEntries) {
+  const results: NoteMeta[] = [];
+  for (const topicEntry of fs.readdirSync(notesRoot, { withFileTypes: true })) {
     if (!topicEntry.isDirectory() || topicEntry.name.startsWith(".")) continue;
     const topicDir = path.join(notesRoot, topicEntry.name);
-    const noteEntries = fs.readdirSync(topicDir, { withFileTypes: true });
-    for (const noteEntry of noteEntries) {
+    for (const noteEntry of fs.readdirSync(topicDir, { withFileTypes: true })) {
       if (!noteEntry.isDirectory() || noteEntry.name.startsWith(".")) continue;
       const metaPath = path.join(topicDir, noteEntry.name, "note.meta.json");
       const meta = readJsonIfExists(metaPath);
@@ -91,11 +68,7 @@ export function readAllNotes(root) {
   return results;
 }
 
-/**
- * Ensure `<root>/_notes` and `<root>/NOTES_CATALOG.md` exist.
- * @param {string} root
- */
-export function ensureNotesInitialized(root) {
+export function ensureNotesInitialized(root: string): void {
   fs.mkdirSync(getNotesRoot(root), { recursive: true });
   const catalogPath = path.join(root, NOTES_CATALOG_NAME);
   if (!fs.existsSync(catalogPath)) {
@@ -103,18 +76,9 @@ export function ensureNotesInitialized(root) {
   }
 }
 
-/**
- * Score a note (metadata + NOTE.md body) against a single lowercase search token.
- * @param {Record<string, any>} meta
- * @param {string} bodyLower
- * @param {string} token
- * @returns {number}
- */
-export function scoreNoteToken(meta, bodyLower, token) {
+export function scoreNoteToken(meta: NoteMeta, bodyLower: string, token: string): number {
   const titleLower = String(meta.title || "").toLowerCase();
-  const aliasesLower = (Array.isArray(meta.aliases) ? meta.aliases : []).map((a) =>
-    String(a).toLowerCase()
-  );
+  const aliasesLower = (Array.isArray(meta.aliases) ? meta.aliases : []).map((a) => String(a).toLowerCase());
   const symptomsLower = (Array.isArray(meta.symptoms) ? meta.symptoms : []).map((s) =>
     String(s).toLowerCase()
   );
@@ -130,7 +94,6 @@ export function scoreNoteToken(meta, bodyLower, token) {
   const idLower = String(meta.id || "").toLowerCase();
 
   let score = 0;
-
   if (
     titleLower === token ||
     aliasesLower.some((a) => a === token) ||
@@ -170,13 +133,7 @@ export function scoreNoteToken(meta, bodyLower, token) {
   return score;
 }
 
-/**
- * List pitfall/experience notes, optionally filtered by topic and tokenized/bigram Chinese+symptom query.
- * @param {string} root
- * @param {{ query?: string, topic?: string }} [options]
- * @returns {Array<Record<string, any>>}
- */
-export function listNotes(root, { query, topic } = {}) {
+export function listNotes(root: string, { query, topic }: { query?: string; topic?: string } = {}): NoteMeta[] {
   const all = readAllNotes(root);
   const topicFilter = topic ? topic.trim().toLowerCase() : "";
 
@@ -184,12 +141,7 @@ export function listNotes(root, { query, topic } = {}) {
     ? all.filter((meta) => {
         const t = String(meta.topic || "").toLowerCase();
         const tLabel = String(meta.topicLabel || "").toLowerCase();
-        return (
-          t === topicFilter ||
-          tLabel === topicFilter ||
-          t.includes(topicFilter) ||
-          tLabel.includes(topicFilter)
-        );
+        return t === topicFilter || tLabel === topicFilter || t.includes(topicFilter) || tLabel.includes(topicFilter);
       })
     : all;
 
@@ -201,9 +153,7 @@ export function listNotes(root, { query, topic } = {}) {
   const notesRoot = getNotesRoot(root);
   const candidates = topicFiltered.map((meta) => {
     const noteMdPath = path.join(notesRoot, meta.topic, meta.slug, "NOTE.md");
-    const bodyLower = fs.existsSync(noteMdPath)
-      ? fs.readFileSync(noteMdPath, "utf8").toLowerCase()
-      : "";
+    const bodyLower = fs.existsSync(noteMdPath) ? fs.readFileSync(noteMdPath, "utf8").toLowerCase() : "";
     return { id: meta.id, meta, bodyLower };
   });
 
@@ -212,13 +162,7 @@ export function listNotes(root, { query, topic } = {}) {
   ).map((item) => item.meta);
 }
 
-/**
- * Resolve either an ASCII note ID (`<topic>/<slug>`) or a Chinese title/alias/symptom to the canonical note ID.
- * @param {string} root
- * @param {string} idOrName
- * @returns {string}
- */
-export function resolveNoteId(root, idOrName) {
+export function resolveNoteId(root: string, idOrName: string): string {
   if (typeof idOrName !== "string") {
     throw new Error("经验文档标识必须是非空字符串。");
   }
@@ -233,9 +177,7 @@ export function resolveNoteId(root, idOrName) {
     trimmed.startsWith("/") ||
     trimmed.includes("\0")
   ) {
-    throw new Error(
-      `Invalid note id "${trimmed}": path traversal or disallowed path characters are not allowed.`
-    );
+    throw new Error(`Invalid note id "${trimmed}": path traversal or disallowed characters.`);
   }
 
   if (BRICK_ID_RE.test(trimmed)) {
@@ -252,9 +194,7 @@ export function resolveNoteId(root, idOrName) {
     return title === targetLower || slug === targetLower || aliases.includes(targetLower);
   });
 
-  if (exactMatches.length === 1) {
-    return exactMatches[0].id;
-  }
+  if (exactMatches.length === 1) return exactMatches[0].id;
   if (exactMatches.length > 1) {
     const list = exactMatches.map((n) => `${n.title || n.slug} (${n.id})`).join("、");
     throw new Error(`找到多篇匹配的经验文档，请指定更准确的名称或 ID: ${list}`);
@@ -263,9 +203,7 @@ export function resolveNoteId(root, idOrName) {
   const fuzzyMatches = notes.filter((n) => {
     const title = String(n.title || "").toLowerCase();
     const aliases = (Array.isArray(n.aliases) ? n.aliases : []).map((a) => String(a).toLowerCase());
-    const symptoms = (Array.isArray(n.symptoms) ? n.symptoms : []).map((s) =>
-      String(s).toLowerCase()
-    );
+    const symptoms = (Array.isArray(n.symptoms) ? n.symptoms : []).map((s) => String(s).toLowerCase());
     return (
       title.includes(targetLower) ||
       aliases.some((a) => a.includes(targetLower)) ||
@@ -273,9 +211,7 @@ export function resolveNoteId(root, idOrName) {
     );
   });
 
-  if (fuzzyMatches.length === 1) {
-    return fuzzyMatches[0].id;
-  }
+  if (fuzzyMatches.length === 1) return fuzzyMatches[0].id;
   if (fuzzyMatches.length > 1) {
     const list = fuzzyMatches.map((n) => `${n.title || n.slug} (${n.id})`).join("、");
     throw new Error(`找到多篇匹配的经验文档，请指定更准确的名称或 ID: ${list}`);
@@ -284,11 +220,7 @@ export function resolveNoteId(root, idOrName) {
   throw new Error(`未找到名为 "${trimmed}" 的经验文档`);
 }
 
-/**
- * Regenerate `<root>/NOTES_CATALOG.md` from all `note.meta.json` entries.
- * @param {string} root
- */
-export function regenerateNotesCatalog(root) {
+export function regenerateNotesCatalog(root: string): void {
   fs.mkdirSync(root, { recursive: true });
   const notes = readAllNotes(root);
   const now = new Date().toISOString();
@@ -327,12 +259,7 @@ export function regenerateNotesCatalog(root) {
   fs.writeFileSync(path.join(root, NOTES_CATALOG_NAME), lines.join("\n"), "utf8");
 }
 
-/**
- * Read a note's metadata and Markdown content.
- * @param {string} root
- * @param {string} idOrName
- */
-export function getNote(root, idOrName) {
+export function getNote(root: string, idOrName: string): { meta: NoteMeta; content: string; filePath: string } {
   const id = resolveNoteId(root, idOrName);
   const { noteDir } = resolveNoteDir(root, id);
   const metaPath = path.join(noteDir, "note.meta.json");
@@ -342,37 +269,89 @@ export function getNote(root, idOrName) {
     throw new Error(`未找到经验文档 "${id}"（仓库路径: "${root}"）。`);
   }
 
-  const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as NoteMeta;
   const content = fs.existsSync(noteMdPath) ? fs.readFileSync(noteMdPath, "utf8") : "";
-
-  return {
-    meta,
-    content,
-    filePath: noteMdPath
-  };
+  return { meta, content, filePath: noteMdPath };
 }
 
-/**
- * Save, update, or append a pitfall/experience Markdown note.
- * @param {string} root
- * @param {{
- *   id: string,
- *   title?: string,
- *   aliases?: string[],
- *   topicLabel?: string,
- *   summary?: string,
- *   stack?: string[],
- *   tags?: string[],
- *   symptoms?: string[],
- *   relatedBricks?: string[],
- *   content: string,
- *   append?: boolean,
- *   commitMessage?: string
- * }} payload
- */
-export function saveNote(
-  root,
-  {
+export function syncNoteToDb(root: string, meta: NoteMeta, bodyText: string): void {
+  const db = getDatabase(root);
+  const assetId = `note:${meta.id}`;
+  const relPath = `notes/${meta.topic}/${meta.slug}/NOTE.md`;
+  const tags = normalizeStringArray([
+    ...(meta.tags || []),
+    ...(meta.aliases || []),
+    ...(meta.stack || []),
+    ...(meta.symptoms || [])
+  ]);
+  const existing = db.prepare("SELECT created_at FROM assets WHERE id = ?").get(assetId) as
+    | { created_at: string }
+    | undefined;
+  const now = meta.updatedAt || new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO assets (
+      id, kind, sub_kind, title, summary, source_mode, open_mode, file_path, ext,
+      companion_note_path, has_sensitive_hint, file_size, file_mtime_ms, content_hash,
+      index_status, created_at, updated_at
+    ) VALUES (?, 'note', ?, ?, ?, 'managed', 'inline_edit', ?, '.md', NULL, ?, 0, 0, '', 'ready', ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      sub_kind = excluded.sub_kind,
+      title = excluded.title,
+      summary = excluded.summary,
+      file_path = excluded.file_path,
+      has_sensitive_hint = excluded.has_sensitive_hint,
+      updated_at = excluded.updated_at`
+  ).run(
+    assetId,
+    meta.topic,
+    meta.title || meta.slug,
+    meta.summary || "",
+    relPath,
+    meta.hasSensitiveHint ? 1 : 0,
+    existing?.created_at || now,
+    now
+  );
+
+  replaceAssetTags(db, assetId, tags);
+  upsertFtsEntry(db, assetId, {
+    title: meta.title || meta.slug,
+    tags,
+    companion: meta.summary || "",
+    body: bodyText
+  });
+}
+
+export interface SaveNotePayload {
+  id: string;
+  title?: string;
+  aliases?: string[];
+  topicLabel?: string;
+  summary?: string;
+  stack?: string[];
+  tags?: string[];
+  symptoms?: string[];
+  triggers?: string[];
+  relatedBricks?: string[];
+  content: string;
+  append?: boolean;
+  commitMessage?: string;
+  allowSensitive?: boolean;
+}
+
+export interface SaveNoteResult extends Partial<NoteMeta> {
+  saved: boolean;
+  requiresConfirmation: boolean;
+  appended?: boolean;
+  filePath?: string;
+  securityWarnings: SensitiveWarning[];
+  warnings: string[];
+  gitCommitted?: boolean;
+  gitNote?: string;
+}
+
+export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult {
+  const {
     id,
     title,
     aliases = [],
@@ -381,12 +360,14 @@ export function saveNote(
     stack = [],
     tags = [],
     symptoms = [],
+    triggers = [],
     relatedBricks = [],
     content,
     append = false,
-    commitMessage
-  }
-) {
+    commitMessage,
+    allowSensitive = true
+  } = payload;
+
   if (typeof content !== "string" || !content.trim()) {
     throw new Error("content must be a non-empty Markdown string.");
   }
@@ -402,10 +383,20 @@ export function saveNote(
     throw new Error("summary must be a non-empty string when creating a new note.");
   }
 
-  scanSecrets([{ label: "NOTE.md", content }]);
+  const securityWarnings = scanSensitivePatterns([{ label: "NOTE.md", content }]);
   const warnings = scanCouplingWarnings([{ label: "NOTE.md", content }], {
     checkProjectImports: false
   });
+
+  if (!allowSensitive && securityWarnings.length > 0) {
+    return {
+      id,
+      saved: false,
+      requiresConfirmation: true,
+      securityWarnings,
+      warnings
+    };
+  }
 
   ensureNotesInitialized(root);
 
@@ -413,7 +404,7 @@ export function saveNote(
   const resolvedTopicLabel =
     topicLabel?.trim() || prevMeta?.topicLabel || DEFAULT_TOPIC_LABELS[topic] || topic;
 
-  const mergeOrReplace = (nextArr, prevArr) => {
+  const mergeOrReplace = (nextArr: string[], prevArr?: string[]) => {
     const cleanNext = normalizeStringArray(nextArr);
     if (isAppend) {
       return normalizeStringArray([...(Array.isArray(prevArr) ? prevArr : []), ...cleanNext]);
@@ -421,7 +412,7 @@ export function saveNote(
     return cleanNext.length > 0 ? cleanNext : normalizeStringArray(prevArr || []);
   };
 
-  let finalContent;
+  let finalContent: string;
   if (isAppend) {
     const existingBody = fs.readFileSync(noteMdPath, "utf8").trimEnd();
     finalContent = `${existingBody}\n\n---\n\n${content.trim()}\n`;
@@ -429,7 +420,8 @@ export function saveNote(
     finalContent = `${content.trimEnd()}\n`;
   }
 
-  const meta = {
+  const mergedTriggers = mergeOrReplace(triggers, prevMeta?.triggers);
+  const meta: NoteMeta = {
     id,
     title: resolvedTitle,
     aliases: mergeOrReplace(aliases, prevMeta?.aliases),
@@ -440,7 +432,9 @@ export function saveNote(
     stack: mergeOrReplace(stack, prevMeta?.stack),
     tags: mergeOrReplace(tags, prevMeta?.tags),
     symptoms: mergeOrReplace(symptoms, prevMeta?.symptoms),
+    ...(mergedTriggers.length > 0 ? { triggers: mergedTriggers } : {}),
     relatedBricks: mergeOrReplace(relatedBricks, prevMeta?.relatedBricks),
+    hasSensitiveHint: securityWarnings.length > 0 || (isAppend && Boolean(prevMeta?.hasSensitiveHint)),
     updatedAt: new Date().toISOString()
   };
 
@@ -448,25 +442,27 @@ export function saveNote(
   fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2) + "\n", "utf8");
   fs.writeFileSync(noteMdPath, finalContent, "utf8");
 
+  syncNoteToDb(root, meta, finalContent);
   regenerateNotesCatalog(root);
   const actionWord = isAppend ? "append" : "save";
   const gitResult = tryAutoCommit(root, commitMessage?.trim() || `note: ${actionWord} ${id}`);
 
   return {
+    saved: true,
+    requiresConfirmation: false,
     ...meta,
     appended: isAppend,
     filePath: noteMdPath,
+    securityWarnings,
     warnings,
     ...gitResult
   };
 }
 
-/**
- * Delete a note by ASCII ID or Chinese title/alias and refresh NOTES_CATALOG.md.
- * @param {string} root
- * @param {string} idOrName
- */
-export function deleteNote(root, idOrName) {
+export function deleteNote(
+  root: string,
+  idOrName: string
+): { deleted: string; gitCommitted: boolean; gitNote: string } {
   const id = resolveNoteId(root, idOrName);
   const { noteDir, topic } = resolveNoteDir(root, id);
   if (!fs.existsSync(noteDir)) {
@@ -474,30 +470,22 @@ export function deleteNote(root, idOrName) {
   }
 
   fs.rmSync(noteDir, { recursive: true, force: true });
-
   const topicDir = path.join(getNotesRoot(root), topic);
   if (fs.existsSync(topicDir) && fs.readdirSync(topicDir).length === 0) {
     fs.rmdirSync(topicDir);
   }
 
+  const db = getDatabase(root);
+  db.prepare("DELETE FROM assets WHERE id = ?").run(`note:${id}`);
+  db.prepare("DELETE FROM fts_assets WHERE asset_id = ?").run(`note:${id}`);
+
   regenerateNotesCatalog(root);
   const gitResult = tryAutoCommit(root, `note: delete ${id}`);
-
-  return {
-    deleted: id,
-    ...gitResult
-  };
+  return { deleted: id, ...gitResult };
 }
 
-/**
- * Return notes statistics for bricks_status.
- * @param {string} root
- */
-export function getNotesStats(root) {
+export function getNotesStats(root: string): { totalNotes: number; noteTopics: string[] } {
   const notes = readAllNotes(root);
   const noteTopics = [...new Set(notes.map((n) => n.topic))].sort();
-  return {
-    totalNotes: notes.length,
-    noteTopics
-  };
+  return { totalNotes: notes.length, noteTopics };
 }

@@ -1,10 +1,13 @@
 {
   "mcpServers": {
-    "bricks": {
+    "myvibe": {
       "command": "node",
-      "args": ["/path/to/ai-bricks/src/index.mjs"],
+      "args": [
+        "--no-warnings=ExperimentalWarning",
+        "/path/to/myvibe/apps/mcp/dist/index.js"
+      ],
       "env": {
-        "BRICKS_ROOT": "/path/to/your-bricks-repo"
+        "MYVIBE_HOME": "/path/to/myvibe-data"
       }
     }
   }
