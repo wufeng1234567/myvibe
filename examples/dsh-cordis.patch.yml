@@ -1,0 +1,11 @@
+- insert:
+    - id: mcp-bricks
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: bricks
+        transport: stdio
+        command: node
+        args:
+          - '/path/to/ai-bricks/src/index.mjs'
+        env:
+          BRICKS_ROOT: '/path/to/your-bricks-repo'

@@ -1,0 +1,15 @@
+{
+  "name": "bricks-mcp",
+  "version": "0.1.7",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node test/smoke-test.mjs",
+    "test:bench": "node test/recall-benchmark.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}
