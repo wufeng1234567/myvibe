@@ -1,6 +1,6 @@
 <template>
   <div class="window-frame">
-    <!-- 自定义 38px 顶部标题栏：全中文菜单触发器 + 面包屑 + 防右侧原生窗口按钮裁切的状态胶囊 -->
+    <!-- 自定义 38px 顶部标题栏：全中文菜单触发器 + 面包屑（避开右侧原生窗口控制按钮） -->
     <header class="titlebar">
       <div class="titlebar-menus">
         <button type="button" class="titlebar-menu-btn" @click="openMenu('app', $event)">应用</button>
@@ -12,10 +12,6 @@
         <span class="breadcrumb-muted">拾叶 · MyVibe</span>
         <span class="breadcrumb-muted">/</span>
         <span>{{ currentTabLabel }}</span>
-      </div>
-      <div class="status-pill" :title="status?.root ? `数据目录：${status.root}` : ''">
-        轮子 {{ status?.totalBricks ?? 0 }} · 笔记 {{ status?.totalNotes ?? 0 }} · 文件
-        {{ status?.totalVaultFiles ?? 0 }}
       </div>
     </header>
 
