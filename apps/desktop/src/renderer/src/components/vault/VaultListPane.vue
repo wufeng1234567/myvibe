@@ -136,7 +136,8 @@
           :max-body-height="isSearchActive ? 360 : 288"
           :creatable="true"
           :depth="grp.depth"
-          @toggle="toggleGroupCollapse(grp.key)"
+          :selected="selectedFolderKey === grp.key"
+          @toggle="onFolderHeaderToggle(grp)"
           @create="onCreateTextInFolder(grp)"
           @create-folder="onCreateFolderInFolder(grp)"
         >
@@ -353,6 +354,7 @@ const emit = defineEmits<{
 
 const dragging = ref(false);
 const createdFolders = ref<CreatedFolder[]>([]);
+const selectedFolderKey = ref<string | null>(null);
 const newMenuOpen = ref(false);
 const newEntryRef = ref<HTMLElement | null>(null);
 const groupedView = ref(true);
@@ -712,6 +714,11 @@ function onCreateFolderInFolder(grp: FolderGroupBucket) {
   emit("new-folder", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
 }
 
+function onFolderHeaderToggle(grp: FolderGroupBucket) {
+  selectedFolderKey.value = grp.key;
+  toggleGroupCollapse(grp.key);
+}
+
 async function loadCreatedFolders() {
   try {
     createdFolders.value = await window.myvibe.listFolders();
@@ -807,6 +814,13 @@ watch(
   () => props.foldersVersion,
   () => {
     void loadCreatedFolders();
+  }
+);
+
+watch(
+  () => props.selectedId,
+  (id) => {
+    if (id) selectedFolderKey.value = null;
   }
 );
 

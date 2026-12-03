@@ -3,6 +3,7 @@
     <!-- 悬浮吸顶公共折叠头（向下滚动时始终吸附于视口顶部，一眼可见「收起 / 展开」控件） -->
     <div
       class="cfs-header"
+      :class="{ 'is-selected': selected }"
       role="button"
       tabindex="0"
       :title="hint || title"
@@ -91,6 +92,7 @@ withDefaults(
     maxBodyHeight?: number;
     creatable?: boolean;
     depth?: number;
+    selected?: boolean;
   }>(),
   {
     hint: "",
@@ -100,7 +102,8 @@ withDefaults(
     constrainHeight: false,
     maxBodyHeight: 288,
     creatable: false,
-    depth: 0
+    depth: 0,
+    selected: false
   }
 );
 
@@ -144,6 +147,14 @@ defineEmits<{
 
 .cfs-header:hover {
   background: var(--bg-hover, #eceef1);
+}
+
+/* 文件夹选中态（与文件选中一致的强调底色） */
+.cfs-header.is-selected {
+  background: var(--bg-active, #e6e8ed);
+}
+.cfs-header.is-selected .cfs-title {
+  color: var(--text-1, #121721);
 }
 
 .cfs-chevron,
