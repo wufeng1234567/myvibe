@@ -1,11 +1,23 @@
 <template>
   <div class="vault-content-section">
-    <!-- 顶部轻量模式切换栏（仅展示当前格式与切换按钮，不堆砌说教提示） -->
+    <!-- 顶部轻量模式切换栏 -->
     <div class="section-bar">
       <div class="preview-meta-group">
         <span class="badge">{{ detail.asset.formatLabel }}</span>
-        <span v-if="detail.asset.fileSize > 0" class="meta-line" style="margin-top: 0">
+        <span class="meta-line" style="margin-top: 0">
           {{ formatFileSize(detail.asset.fileSize) }}
+        </span>
+        <span
+          v-if="detail.asset.indexStatus === 'scanned_no_text' && previewKind === 'pdf'"
+          class="badge"
+        >
+          扫描件
+        </span>
+        <span
+          v-else-if="detail.asset.indexStatus === 'error'"
+          class="badge danger"
+        >
+          解析异常
         </span>
         <span
           v-if="previewKind === 'spreadsheet' && currentSheet"
@@ -21,10 +33,16 @@
         >
           · 共 {{ detail.preview.totalArchiveEntries }} 项
         </span>
+        <span
+          v-else-if="(previewKind === 'code' || viewMode === 'source') && totalLineCount > 0"
+          class="meta-line"
+          style="margin-top: 0"
+        >
+          · 共 {{ totalLineCount }} 行
+        </span>
       </div>
 
       <div class="preview-mode-group">
-        <!-- 富格式与提取分段切换 -->
         <template v-if="hasRichAndChunksToggle">
           <div class="seg-group">
             <button
@@ -56,7 +74,6 @@
           </div>
         </template>
 
-        <!-- 轻文本 / Markdown / 代码 / CSV 可内联编辑切换 -->
         <template v-if="canInlineEdit">
           <button type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
             <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
@@ -74,9 +91,14 @@
       </div>
     </div>
 
+    <!-- 0. 文件损坏或解析异常提示 -->
+    <div v-if="detail.asset.indexStatus === 'error'" class="alert-box danger">
+      文件结构损坏或格式异常，无法解析内容预览。
+    </div>
+
     <!-- 1. 内联源码编辑态 -->
     <textarea
-      v-if="canInlineEdit && editingInline"
+      v-else-if="canInlineEdit && editingInline"
       :value="inlineDraft"
       class="textarea code-editor-area"
       @input="$emit('update:inlineDraft', ($event.target as HTMLTextAreaElement).value)"
@@ -102,9 +124,13 @@
 
     <!-- 3. HTML 源码查看态 -->
     <div v-else-if="viewMode === 'source' && detail.preview?.text" class="code-viewer-box">
-      <div v-for="(line, idx) in sourceLines" :key="idx" class="code-line">
+      <div v-for="(line, idx) in visibleSourceLines" :key="idx" class="code-line">
         <span class="code-gutter">{{ idx + 1 }}</span>
         <span class="code-content">{{ line || ' ' }}</span>
+      </div>
+      <div v-if="hasMoreLines" class="code-more-bar">
+        <span>已显示前 {{ visibleLineLimit }} / {{ totalLineCount }} 行</span>
+        <button type="button" class="btn btn-sm" @click="visibleLineLimit += 1000">加载后续 1000 行</button>
       </div>
     </div>
 
@@ -165,17 +191,29 @@
     </div>
 
     <!-- 8. Markdown 渲染 -->
-    <div v-else-if="previewKind === 'markdown'" class="inline-preview-box md-body" v-html="markdownHtml" />
-
-    <!-- 9. 代码 / 纯文本 / XML 带行号视图 -->
-    <div v-else-if="previewKind === 'code'" class="code-viewer-box">
-      <div v-for="(line, idx) in sourceLines" :key="idx" class="code-line">
-        <span class="code-gutter">{{ idx + 1 }}</span>
-        <span class="code-content">{{ line || ' ' }}</span>
-      </div>
+    <div v-else-if="previewKind === 'markdown'" class="inline-preview-box md-body">
+      <div v-if="markdownHtml.trim()" v-html="markdownHtml" />
+      <div v-else class="empty-inline-hint">空文档</div>
     </div>
 
-    <!-- 10. 压缩包归档目录列表 (.zip / .rar / .tar) -->
+    <!-- 9. 代码 / 纯文本 / XML 带行号分段视图（支持超大文件防卡顿按需展开） -->
+    <div v-else-if="previewKind === 'code'" class="code-viewer-box">
+      <div v-if="detail.asset.fileSize === 0 && !rawCodeSource" class="empty-inline-hint">
+        空文件（0 B）
+      </div>
+      <template v-else>
+        <div v-for="(line, idx) in visibleSourceLines" :key="idx" class="code-line">
+          <span class="code-gutter">{{ idx + 1 }}</span>
+          <span class="code-content">{{ line || ' ' }}</span>
+        </div>
+        <div v-if="hasMoreLines" class="code-more-bar">
+          <span>已显示前 {{ visibleLineLimit }} / {{ totalLineCount }} 行</span>
+          <button type="button" class="btn btn-sm" @click="visibleLineLimit += 1000">加载后续 1000 行</button>
+        </div>
+      </template>
+    </div>
+
+    <!-- 10. 压缩包归档目录列表 (.zip / .rar / .tar / .tgz / .gz) -->
     <div v-else-if="previewKind === 'archive'" class="sheet-table-wrap">
       <table v-if="archiveEntries.length > 0" class="sheet-table">
         <thead>
@@ -232,13 +270,16 @@
 <script setup lang="ts">
 /**
  * 文件台多格式富预览核心舞台：
- * 支持 PDF 原版流、Word 净化 HTML、Excel 多表网格、HTML 零脚本沙箱、Markdown、带行号源码及 ZIP/RAR 目录清单。
+ * 支持 PDF 原版流、Word 净化 HTML（含 OMML 公式）、Excel 多表网格、HTML 零脚本沙箱、Markdown、
+ * 超大文件分窗行号代码、ZIP/RAR/TAR/GZ 目录清单、图片及损坏/空文件清晰状态展示。
  */
 import type { VaultFileDetail } from "@myvibe/core";
 import { computed, ref, watch } from "vue";
 import { formatFileSize } from "../../utils/i18nLabels.js";
 import { renderMarkdown } from "../../utils/markdown.js";
 import LineIcon from "../icons/LineIcon.vue";
+
+const INITIAL_LINE_LIMIT = 800;
 
 const props = defineProps<{
   detail: VaultFileDetail;
@@ -257,12 +298,14 @@ defineEmits<{
 
 const viewMode = ref<"rich" | "source" | "chunks">("rich");
 const activeSheetIdx = ref(0);
+const visibleLineLimit = ref(INITIAL_LINE_LIMIT);
 
 watch(
   () => props.detail.asset.id,
   () => {
     viewMode.value = "rich";
     activeSheetIdx.value = 0;
+    visibleLineLimit.value = INITIAL_LINE_LIMIT;
   }
 );
 
@@ -272,8 +315,11 @@ const canInlineEdit = computed(
   () => props.detail.asset.openMode === "inline_edit" && props.detail.asset.indexStatus !== "missing_source"
 );
 
-const hasRichAndChunksToggle = computed(() =>
-  ["pdf", "word_html", "html"].includes(previewKind.value)
+const hasRichAndChunksToggle = computed(
+  () =>
+    props.detail.asset.indexStatus !== "error" &&
+    (previewKind.value === "html" ||
+      (["pdf", "word_html"].includes(previewKind.value) && props.detail.chunks.length > 0))
 );
 
 const richTabLabel = computed(() => {
@@ -292,10 +338,14 @@ const archiveEntries = computed(() => props.detail.preview?.archiveEntries || []
 
 const markdownHtml = computed(() => renderMarkdown(props.inlineDraft || props.detail.preview?.text || ""));
 
-const sourceLines = computed(() => {
-  const raw = canInlineEdit.value ? props.inlineDraft : props.detail.preview?.text || "";
-  return raw.replace(/\r\n/g, "\n").split("\n");
-});
+const rawCodeSource = computed(() =>
+  canInlineEdit.value ? props.inlineDraft : props.detail.preview?.text || ""
+);
+
+const sourceLines = computed(() => rawCodeSource.value.replace(/\r\n/g, "\n").split("\n"));
+const totalLineCount = computed(() => (rawCodeSource.value ? sourceLines.value.length : 0));
+const visibleSourceLines = computed(() => sourceLines.value.slice(0, visibleLineLimit.value));
+const hasMoreLines = computed(() => totalLineCount.value > visibleLineLimit.value);
 
 function toColumnLetters(index: number): string {
   let n = index + 1;

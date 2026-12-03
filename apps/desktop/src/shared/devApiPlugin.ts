@@ -87,6 +87,10 @@ export function myvibeDevApiPlugin(): Plugin {
           res.setHeader("Content-Type", info.mimeType);
           res.setHeader("Content-Length", String(stat.size));
           res.setHeader("Content-Disposition", "inline");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          if (info.ext === ".svg") {
+            res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+          }
           if (req.method === "HEAD") {
             res.end();
             return;

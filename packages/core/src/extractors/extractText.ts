@@ -16,6 +16,7 @@ import type { FileCategory, IndexStatus, OpenMode, VaultSubKind } from "../schem
 import { listArchiveEntries } from "./archiveParser.js";
 import { describeFileType } from "./fileTypes.js";
 import { extractLegacyWordDoc, parseSpreadsheetFile } from "./officeHelpers.js";
+import { preprocessDocxOmmlBuffer } from "./ommlParser.js";
 
 const MAX_LIGHT_TEXT_BYTES = 5 * 1024 * 1024;
 const SKIP_HTML_TAGS = new Set(["script", "style", "svg", "noscript", "template"]);
@@ -205,7 +206,8 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
     }
 
     if (ext === ".docx") {
-      const res = await mammoth.extractRawText({ buffer: fs.readFileSync(filePath) });
+      const buf = preprocessDocxOmmlBuffer(fs.readFileSync(filePath));
+      const res = await mammoth.extractRawText({ buffer: buf });
       const text = String(res.value || "").trim();
       if (!text) {
         return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };

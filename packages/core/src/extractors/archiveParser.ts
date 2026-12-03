@@ -341,6 +341,31 @@ export function listArchiveEntries(
     }
   }
 
+  // 单文件 GZIP（RFC 1952 头 `1F 8B 08`）：读取原始文件名（FLG.FNAME）与末尾 4 字节未压缩大小 ISIZE
+  if (ext === ".gz" && buf.length >= 18 && buf[0] === 0x1f && buf[1] === 0x8b) {
+    const flg = buf[3];
+    let pos = 10;
+    if ((flg & 0x04) !== 0 && pos + 2 <= buf.length) {
+      const xlen = buf.readUInt16LE(pos);
+      pos += 2 + xlen;
+    }
+    let innerName = "";
+    if ((flg & 0x08) !== 0 && pos < buf.length) {
+      const zeroIdx = buf.indexOf(0, pos);
+      if (zeroIdx > pos) {
+        innerName = decodeArchiveEntryName(buf.subarray(pos, zeroIdx), false);
+      }
+    }
+    if (!innerName) {
+      innerName = path.basename(filePath, ".gz") || "content";
+    }
+    const isize = buf.readUInt32LE(buf.length - 4);
+    return {
+      entries: [{ path: innerName.replace(/\\/g, "/"), size: isize, isDirectory: false }],
+      total: 1
+    };
+  }
+
   return { entries: [], total: 0 };
 }
 
