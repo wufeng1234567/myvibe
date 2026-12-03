@@ -1,0 +1,565 @@
+<template>
+  <div class="persona-page">
+    <!-- 顶部双核开关、反刍模型与动作控制条 -->
+    <header class="persona-toolbar">
+      <div class="persona-toolbar-left">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="overview?.config.enabled ? 'btn-primary' : ''"
+          @click="toggleCaptureEnabled"
+        >
+          <LineIcon :name="overview?.config.enabled ? 'check' : 'x'" :size="13" />
+          <span>{{ overview?.config.enabled ? '潜移默化学习：已开启' : '潜移默化学习：已关闭' }}</span>
+        </button>
+
+        <select
+          v-if="overview?.config.enabled"
+          :value="overview.config.mode"
+          class="vision-model-select"
+          title="画像晋升策略"
+          @change="changeCaptureMode(($event.target as HTMLSelectElement).value as 'auto' | 'review')"
+        >
+          <option value="auto">自动观察 → 跨会话晋升</option>
+          <option value="review">半自动（仅入候选池待确认）</option>
+        </select>
+
+        <select
+          :value="overview?.config.reflectionModel || ''"
+          class="vision-model-select"
+          title="后台睡眠反刍专用网关模型"
+          @change="changeReflectionModel(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">提炼模型：跟随默认文本模型</option>
+          <option v-for="m in textModels" :key="m.id" :value="m.id">
+            {{ m.displayName }} ({{ m.id }})
+          </option>
+        </select>
+      </div>
+
+      <div class="persona-toolbar-right">
+        <button type="button" class="btn btn-sm" :disabled="scanningGit" @click="importFromGitRepo">
+          <LineIcon name="folder-open" :size="13" />
+          <span>{{ scanningGit ? '扫描仓库中…' : '从 Git 仓库导入习惯' }}</span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          :disabled="reflecting || (overview?.inboxItems.length || 0) === 0"
+          @click="triggerReflectNow"
+        >
+          <LineIcon name="sparkles" :size="13" />
+          <span>
+            {{
+              reflecting
+                ? '正在调用网关反刍…'
+                : `立即反刍提炼${overview?.inboxItems.length ? ` (${overview.inboxItems.length})` : ''}`
+            }}
+          </span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 浏览器模式辅助路径输入框（Electron 使用系统原生态目录选择对话框） -->
+    <div v-if="webGitInputOpen" class="persona-inline-bar">
+      <input
+        v-model="webGitPathDraft"
+        class="input"
+        placeholder="输入本地 Git 项目绝对路径（如 D:\my-project）..."
+        @keydown.enter="submitWebGitScan"
+      />
+      <button type="button" class="btn btn-primary btn-sm" @click="submitWebGitScan">开始扫描</button>
+      <button type="button" class="btn btn-sm" @click="webGitInputOpen = false">取消</button>
+    </div>
+
+    <!-- 本地网关报错 / 额度告警横幅（保留队列零丢失并引导快速恢复） -->
+    <div
+      v-if="overview?.runtime.lastErrorCode && overview.runtime.lastErrorCode !== 'NONE'"
+      class="alert-box danger persona-error-banner"
+    >
+      <div class="persona-error-main">
+        <LineIcon name="alert" :size="16" />
+        <div>
+          <div class="persona-error-title">
+            画像后台反刍异常 [{{ formatGatewayErrorCode(overview.runtime.lastErrorCode) }}]
+            <span v-if="overview.runtime.circuitOpen" class="tag-pill">已自动熔断保护</span>
+          </div>
+          <div class="meta-line" style="margin-top: 2px; color: inherit">
+            {{ overview.runtime.lastErrorMessage }}（待反刍队列已安全保留 {{ overview.inboxItems.length }} 条记录）
+          </div>
+        </div>
+      </div>
+      <div class="persona-error-actions">
+        <button type="button" class="btn btn-sm" @click="emit('jump-ai')">前往模型网关检查</button>
+        <button type="button" class="btn btn-primary btn-sm" :disabled="reflecting" @click="triggerReflectNow">
+          立即重试反刍
+        </button>
+      </div>
+    </div>
+
+    <!-- 双栏白盒画像主工作区 -->
+    <div class="persona-split">
+      <!-- 左栏：观察候选池 / 待反刍队列 / 忽略项目 -->
+      <section class="persona-pane">
+        <div class="persona-pane-head">
+          <div class="chips" style="margin-top: 0">
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: leftTab === 'candidates' }"
+              @click="leftTab = 'candidates'"
+            >
+              观察候选 ({{ overview?.candidates.length || 0 }})
+            </button>
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: leftTab === 'inbox' }"
+              @click="leftTab = 'inbox'"
+            >
+              待反刍队列 ({{ overview?.inboxItems.length || 0 }})
+            </button>
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: leftTab === 'excluded' }"
+              @click="leftTab = 'excluded'"
+            >
+              忽略目录 ({{ overview?.config.excludedWorkspaces.length || 0 }})
+            </button>
+          </div>
+          <div v-if="leftTab === 'candidates'" class="persona-head-actions">
+            <button type="button" class="btn btn-sm" @click="obsRawEdit = !obsRawEdit">
+              <LineIcon name="edit" :size="12" />
+              <span>{{ obsRawEdit ? '卡片视图' : '编辑 OBSERVATIONS.md' }}</span>
+            </button>
+          </div>
+          <div v-else-if="leftTab === 'inbox' && (overview?.inboxItems.length || 0) > 0" class="persona-head-actions">
+            <button type="button" class="btn btn-sm" @click="clearInboxAll">清空队列</button>
+          </div>
+        </div>
+
+        <div class="persona-pane-body">
+          <!-- Tab 1: 观察候选池 -->
+          <template v-if="leftTab === 'candidates'">
+            <div v-if="obsRawEdit" class="persona-raw-wrap">
+              <textarea v-model="obsMarkdownDraft" class="textarea persona-raw-textarea" />
+              <div class="persona-raw-footer">
+                <span class="meta-line" style="margin-top: 0">直接修改 OBSERVATIONS.md 并保存</span>
+                <button type="button" class="btn btn-primary btn-sm" :disabled="savingMd" @click="saveObsMd">
+                  保存 OBSERVATIONS.md
+                </button>
+              </div>
+            </div>
+            <div v-else-if="overview?.candidates.length" class="persona-card-list">
+              <div v-for="c in overview.candidates" :key="c.id" class="persona-item-card">
+                <div class="persona-item-top">
+                  <span class="tag-pill">{{ formatDimension(c.dimension) }}</span>
+                  <span class="badge">{{ c.scope || 'global' }}</span>
+                  <span class="meta-line" style="margin-top: 0; margin-left: auto">命中 {{ c.hits }} 次</span>
+                </div>
+                <div class="persona-item-rule">{{ c.rule }}</div>
+                <div v-if="c.evidence" class="meta-line" style="margin-top: 4px">依据：{{ c.evidence }}</div>
+                <div class="persona-item-actions">
+                  <button type="button" class="btn btn-primary btn-sm" @click="promoteCandidate(c.id)">
+                    固化到核心画像
+                  </button>
+                  <button type="button" class="btn btn-sm" @click="removeCandidate(c.id)">移除</button>
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty-state" style="min-height: 240px">
+              <div class="meta-line">
+                观察候选池暂无待验证习惯；开启开关后日常对话纠偏、改稿差异或 Git 导入线索会在此沉淀验证。
+              </div>
+            </div>
+          </template>
+
+          <!-- Tab 2: 待反刍微切片队列 -->
+          <template v-else-if="leftTab === 'inbox'">
+            <div v-if="overview?.inboxItems.length" class="persona-card-list">
+              <div v-for="item in overview.inboxItems" :key="item.id" class="persona-item-card">
+                <div class="persona-item-top">
+                  <span class="tag-pill">{{ formatSignalType(item.signalType) }}</span>
+                  <span class="badge">{{ formatDimension(item.dimension) }}</span>
+                  <span v-if="item.workspaceLabel" class="meta-line" style="margin-top: 0">{{ item.workspaceLabel }}</span>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-icon-only"
+                    style="margin-left: auto"
+                    title="移除该切片"
+                    @click="removeInboxItem(item.id)"
+                  >
+                    <LineIcon name="trash" :size="12" />
+                  </button>
+                </div>
+                <div class="persona-item-rule">{{ item.scene }}</div>
+                <div v-if="item.userQuote" class="meta-line" style="margin-top: 4px">摘录：{{ item.userQuote }}</div>
+                <div v-if="item.contextSummary" class="meta-line" style="margin-top: 2px">
+                  背景：{{ item.contextSummary }}
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty-state" style="min-height: 240px">
+              <div class="meta-line">待反刍队列为空（当攒够 {{ overview?.config.autoReflectThreshold || 5 }} 条切片时会自动后台反刍）。</div>
+            </div>
+          </template>
+
+          <!-- Tab 3: 忽略项目列表 -->
+          <template v-else>
+            <div class="persona-exclude-add">
+              <input
+                v-model="excludePathDraft"
+                class="input"
+                placeholder="输入不参与画像学习的项目根目录..."
+                @keydown.enter="addExcludedPath"
+              />
+              <button v-if="isElectron" type="button" class="btn btn-sm" @click="pickExcludedDir">选择目录</button>
+              <button type="button" class="btn btn-primary btn-sm" @click="addExcludedPath">添加</button>
+            </div>
+            <div v-if="overview?.config.excludedWorkspaces.length" class="persona-card-list">
+              <div v-for="dir in overview.config.excludedWorkspaces" :key="dir" class="persona-exclude-row">
+                <span class="persona-exclude-path" :title="dir">{{ dir }}</span>
+                <button type="button" class="btn btn-sm" @click="removeExcludedPath(dir)">取消忽略</button>
+              </div>
+            </div>
+            <div v-else class="empty-state" style="min-height: 180px">
+              <div class="meta-line">暂未设置忽略目录；把临时/外包项目加入此处可避免污染个人核心习惯。</div>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <!-- 右栏：核心开发者画像 (白盒 PROFILE.md) -->
+      <section class="persona-pane">
+        <div class="persona-pane-head">
+          <div style="display: flex; align-items: center; gap: 8px; min-width: 0">
+            <strong style="font-size: 13.5px">核心画像 (PROFILE.md)</strong>
+            <span class="badge">
+              {{ overview?.coreBulletCount || 0 }} / 15 条 · 约 {{ overview?.estimatedTokens || 0 }} / 350 tokens
+            </span>
+          </div>
+          <div class="persona-head-actions">
+            <button type="button" class="btn btn-sm" @click="openDataFolder">
+              <LineIcon name="folder-open" :size="12" />
+              <span>打开数据目录</span>
+            </button>
+            <button type="button" class="btn btn-sm" @click="profileRawEdit = !profileRawEdit">
+              <LineIcon :name="profileRawEdit ? 'eye' : 'edit'" :size="12" />
+              <span>{{ profileRawEdit ? '渲染预览' : '直接编辑 Markdown' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="persona-pane-body">
+          <div v-if="profileRawEdit" class="persona-raw-wrap">
+            <textarea v-model="profileMarkdownDraft" class="textarea persona-raw-textarea" />
+            <div class="persona-raw-footer">
+              <span class="meta-line" style="margin-top: 0">
+                删改任意一行后保存即可立即更新 MCP 常驻上下文
+              </span>
+              <button type="button" class="btn btn-primary btn-sm" :disabled="savingMd" @click="saveProfileMd">
+                保存 PROFILE.md
+              </button>
+            </div>
+          </div>
+          <div v-else class="persona-preview-wrap">
+            <div
+              v-if="(overview?.coreBulletCount || 0) === 0"
+              class="meta-line"
+              style="margin-bottom: 10px"
+            >
+              当前核心画像尚无条目；可点击右上角「从 Git 仓库导入习惯」→「立即反刍提炼」，或切换为「直接编辑 Markdown」手写初始习惯。
+            </div>
+            <div class="md-body" v-html="renderMarkdown(overview?.profileMarkdown || '')" />
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 双核白盒开发者画像控制中心：
+ * - 管理学习总开关、自动/半自动模式、专属网关提炼模型与忽略项目名单
+ * - 展示待反刍队列、网关报错排障告警与白盒 Markdown（PROFILE.md / OBSERVATIONS.md）直编
+ */
+import type {
+  GatewayModelInfo,
+  PersonaDimension,
+  PersonaGatewayErrorCode,
+  PersonaOverview,
+  PersonaSignalKind
+} from "@myvibe/core";
+import { onMounted, ref } from "vue";
+import { runWithErrorToast } from "../utils/errorToast.js";
+import { toIpcPlain } from "../utils/ipcPlain.js";
+import { renderMarkdown } from "../utils/markdown.js";
+import LineIcon from "./icons/LineIcon.vue";
+
+const isElectron = window.myvibe.isElectron !== false;
+
+const emit = defineEmits<{
+  (e: "notify", msg: string, isError?: boolean): void;
+  (e: "refresh-status"): void;
+  (e: "jump-ai"): void;
+}>();
+
+const notify = (msg: string, isError = false) => emit("notify", msg, isError);
+
+const overview = ref<PersonaOverview | null>(null);
+const textModels = ref<GatewayModelInfo[]>([]);
+const leftTab = ref<"candidates" | "inbox" | "excluded">("candidates");
+const profileRawEdit = ref(false);
+const obsRawEdit = ref(false);
+const profileMarkdownDraft = ref("");
+const obsMarkdownDraft = ref("");
+const savingMd = ref(false);
+const reflecting = ref(false);
+const scanningGit = ref(false);
+const excludePathDraft = ref("");
+const webGitInputOpen = ref(false);
+const webGitPathDraft = ref("");
+
+function syncDrafts(ov: PersonaOverview) {
+  overview.value = ov;
+  profileMarkdownDraft.value = ov.profileMarkdown;
+  obsMarkdownDraft.value = ov.observationsMarkdown;
+}
+
+function formatDimension(dim: PersonaDimension): string {
+  const map: Record<PersonaDimension, string> = {
+    communication: "沟通输出",
+    stack: "技术工具栈",
+    workflow: "工程工作流",
+    anti_patterns: "避坑雷区"
+  };
+  return map[dim] || dim;
+}
+
+function formatSignalType(kind: PersonaSignalKind): string {
+  const map: Record<PersonaSignalKind, string> = {
+    correction: "显式纠偏",
+    choice: "方案选型",
+    workflow: "流程偏好",
+    ui_taste: "审美偏好",
+    edit_diff: "改稿差异",
+    git_scan: "Git 导入"
+  };
+  return map[kind] || kind;
+}
+
+function formatGatewayErrorCode(code: PersonaGatewayErrorCode): string {
+  const map: Record<PersonaGatewayErrorCode, string> = {
+    NONE: "正常",
+    CONNECTION_FAILED: "网关未连接/超时",
+    AUTH_INVALID: "API Key 鉴权失败",
+    QUOTA_EXCEEDED: "模型额度不足/限流",
+    MODEL_UNAVAILABLE: "模型离线/不可用",
+    PARSE_ERROR: "反刍格式解析失败",
+    UNKNOWN_ERROR: "未知错误"
+  };
+  return map[code] || code;
+}
+
+async function reload() {
+  const ov = await runWithErrorToast(notify, () => window.myvibe.getPersonaOverview());
+  if (ov) syncDrafts(ov);
+  void window.myvibe
+    .listGatewayModels({ forceRefresh: false, timeoutMs: 2000 })
+    .then((cat) => {
+      if (cat?.ok) textModels.value = cat.models;
+    })
+    .catch(() => {});
+}
+
+async function patchConfig(patch: Record<string, unknown>, okMsg?: string) {
+  const ov = await runWithErrorToast(notify, () =>
+    window.myvibe.savePersonaConfig(toIpcPlain(patch))
+  );
+  if (!ov) return;
+  syncDrafts(ov);
+  emit("refresh-status");
+  if (okMsg) notify(okMsg);
+}
+
+async function toggleCaptureEnabled() {
+  const current = overview.value?.config.enabled ?? true;
+  await patchConfig(
+    { enabled: !current },
+    !current ? "已开启潜移默化开发画像记录" : "已关闭开发画像记录与注入"
+  );
+}
+
+async function changeCaptureMode(mode: "auto" | "review") {
+  await patchConfig({ enabled: true, mode }, mode === "auto" ? "已切换为自动跨会话晋升" : "已切换为半自动待确认模式");
+}
+
+async function changeReflectionModel(modelId: string) {
+  await patchConfig(
+    { reflectionModel: modelId },
+    modelId ? `已绑定画像反刍模型：${modelId}` : "已切换为跟随默认文本模型"
+  );
+}
+
+async function triggerReflectNow() {
+  if (reflecting.value) return;
+  reflecting.value = true;
+  try {
+    const res = await runWithErrorToast(notify, () =>
+      window.myvibe.reflectPersonaNow(toIpcPlain({ force: true }))
+    );
+    await reload();
+    emit("refresh-status");
+    if (!res) return;
+    if (!res.ok) {
+      notify(res.errorMessage || "画像反刍失败", true);
+      return;
+    }
+    if (res.reflectedCount === 0) {
+      notify("待反刍队列为空，暂无需要提炼的切片");
+    } else {
+      notify(
+        `反刍完成（${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s）：固化 ${res.promotedCount} 条 · 观察 ${res.observedCount} 条 · 滤噪 ${res.ignoredCount} 条`
+      );
+    }
+  } finally {
+    reflecting.value = false;
+  }
+}
+
+async function runGitScan(dirPath: string) {
+  scanningGit.value = true;
+  try {
+    const res = await runWithErrorToast(notify, () => window.myvibe.scanGitRepoHabits(dirPath));
+    await reload();
+    emit("refresh-status");
+    if (res) {
+      notify(
+        `已扫描 ${res.scannedCommits} 条提交并写入 ${res.queuedSignals} 条习惯切片，可点击「立即反刍提炼」`
+      );
+      if (res.queuedSignals > 0) leftTab.value = "inbox";
+    }
+  } finally {
+    scanningGit.value = false;
+  }
+}
+
+async function importFromGitRepo() {
+  if (!isElectron) {
+    webGitInputOpen.value = !webGitInputOpen.value;
+    return;
+  }
+  const dir = await runWithErrorToast(notify, () =>
+    window.myvibe.pickDirectory("选择本地 Git 项目提取开发习惯")
+  );
+  if (dir) await runGitScan(dir);
+}
+
+async function submitWebGitScan() {
+  const dir = webGitPathDraft.value.trim();
+  if (!dir) return;
+  webGitInputOpen.value = false;
+  await runGitScan(dir);
+}
+
+async function saveProfileMd() {
+  savingMd.value = true;
+  try {
+    const ov = await runWithErrorToast(notify, () =>
+      window.myvibe.savePersonaMarkdown("profile", profileMarkdownDraft.value)
+    );
+    if (ov) {
+      syncDrafts(ov);
+      profileRawEdit.value = false;
+      emit("refresh-status");
+      notify("核心画像 PROFILE.md 已保存并生效");
+    }
+  } finally {
+    savingMd.value = false;
+  }
+}
+
+async function saveObsMd() {
+  savingMd.value = true;
+  try {
+    const ov = await runWithErrorToast(notify, () =>
+      window.myvibe.savePersonaMarkdown("observations", obsMarkdownDraft.value)
+    );
+    if (ov) {
+      syncDrafts(ov);
+      obsRawEdit.value = false;
+      notify("观察候选池 OBSERVATIONS.md 已保存");
+    }
+  } finally {
+    savingMd.value = false;
+  }
+}
+
+async function promoteCandidate(id: string) {
+  const ov = await runWithErrorToast(notify, () => window.myvibe.promotePersonaCandidate(id));
+  if (ov) {
+    syncDrafts(ov);
+    emit("refresh-status");
+    notify("已固化为核心开发者画像并同步常驻注入");
+  }
+}
+
+async function removeCandidate(id: string) {
+  const ov = await runWithErrorToast(notify, () => window.myvibe.deletePersonaCandidate(id));
+  if (ov) {
+    syncDrafts(ov);
+    notify("已移除该观察候选");
+  }
+}
+
+async function removeInboxItem(id: string) {
+  const ov = await runWithErrorToast(notify, () => window.myvibe.deletePersonaInboxItem(id));
+  if (ov) {
+    syncDrafts(ov);
+    emit("refresh-status");
+  }
+}
+
+async function clearInboxAll() {
+  const ov = await runWithErrorToast(notify, () => window.myvibe.clearPersonaInbox());
+  if (ov) {
+    syncDrafts(ov);
+    emit("refresh-status");
+    notify("已清空待反刍队列");
+  }
+}
+
+async function pickExcludedDir() {
+  const dir = await runWithErrorToast(notify, () =>
+    window.myvibe.pickDirectory("选择要排除画像学习的目录")
+  );
+  if (dir) {
+    excludePathDraft.value = dir;
+    await addExcludedPath();
+  }
+}
+
+async function addExcludedPath() {
+  const p = excludePathDraft.value.trim();
+  if (!p || !overview.value) return;
+  const next = [...new Set([...overview.value.config.excludedWorkspaces, p])];
+  excludePathDraft.value = "";
+  await patchConfig({ excludedWorkspaces: next }, "已添加忽略目录");
+}
+
+async function removeExcludedPath(dir: string) {
+  if (!overview.value) return;
+  const next = overview.value.config.excludedWorkspaces.filter((d) => d !== dir);
+  await patchConfig({ excludedWorkspaces: next }, "已取消忽略目录");
+}
+
+async function openDataFolder() {
+  await runWithErrorToast(notify, () => window.myvibe.openDataDir());
+}
+
+onMounted(() => {
+  void reload();
+});
+</script>

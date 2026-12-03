@@ -215,6 +215,7 @@ const relocatePathDraft = ref("");
 const foldersVersion = ref(0);
 let reloadSeq = 0;
 let stopAutoSyncListener: (() => void) | undefined;
+let aiSummaryBaseline = "";
 
 function flushPendingInlineSave() {
   if (inlineAutoSaveTimer) {
@@ -271,6 +272,7 @@ async function selectItem(id: string, matchedLocator?: string) {
   savingInlineState.value = "idle";
   activeChunkIndex.value = null;
   activeChunkText.value = "";
+  aiSummaryBaseline = "";
   const res = await runWithErrorToast(notify, () => window.myvibe.getVaultDetail(id));
   if (!res) return;
   detail.value = res;
@@ -546,6 +548,16 @@ async function saveCompanion() {
     window.myvibe.saveCompanionNote(id, companionDraft.value, tags)
   );
   if (!saved) return;
+  if (aiSummaryBaseline && companionDraft.value.trim() !== aiSummaryBaseline.trim()) {
+    void window.myvibe
+      .logPersonaEditDiff({
+        scene: "文件伴生摘要修订",
+        beforeText: aiSummaryBaseline,
+        afterText: companionDraft.value
+      })
+      .catch(() => {});
+  }
+  aiSummaryBaseline = "";
   await selectItem(id);
   await reloadList();
   notify("便签已保存");
@@ -597,6 +609,7 @@ async function runAiSummarize() {
     const mergedTags = [...new Set([...existingTags, ...res.tags])];
     companionTagsText.value = mergedTags.join(", ");
     companionDraft.value = res.companionMarkdown;
+    aiSummaryBaseline = res.companionMarkdown;
     notify(`已由 ${res.model} 提炼标签与摘要，确认后点击「保存」生效`);
   } finally {
     aiSummarizing.value = false;

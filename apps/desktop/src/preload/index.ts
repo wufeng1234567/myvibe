@@ -97,6 +97,26 @@ const api = {
     payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.VAULT_AI_DISTILL_NOTE>>[1]
   ) => invokeIpc(IPC_CHANNELS.VAULT_AI_DISTILL_NOTE, payload),
 
+  // Developer Persona
+  getPersonaOverview: () => invokeIpc(IPC_CHANNELS.PERSONA_GET_OVERVIEW),
+  savePersonaConfig: (patch: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_SAVE_CONFIG>>[1]) =>
+    invokeIpc(IPC_CHANNELS.PERSONA_SAVE_CONFIG, patch),
+  savePersonaMarkdown: (target: "profile" | "observations", markdown: string) =>
+    invokeIpc(IPC_CHANNELS.PERSONA_SAVE_MARKDOWN, target, markdown),
+  reflectPersonaNow: (opts?: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_REFLECT_NOW>>[1]) =>
+    invokeIpc(IPC_CHANNELS.PERSONA_REFLECT_NOW, opts),
+  promotePersonaCandidate: (candidateId: string) =>
+    invokeIpc(IPC_CHANNELS.PERSONA_PROMOTE_CANDIDATE, candidateId),
+  deletePersonaCandidate: (candidateId: string) =>
+    invokeIpc(IPC_CHANNELS.PERSONA_DELETE_CANDIDATE, candidateId),
+  deletePersonaInboxItem: (itemId: string) =>
+    invokeIpc(IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM, itemId),
+  clearPersonaInbox: () => invokeIpc(IPC_CHANNELS.PERSONA_CLEAR_INBOX),
+  logPersonaEditDiff: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF, payload),
+  scanGitRepoHabits: (repoDir: string) => invokeIpc(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, repoDir),
+
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
   listOpeners: () => invokeIpc(IPC_CHANNELS.OPENERS_LIST),

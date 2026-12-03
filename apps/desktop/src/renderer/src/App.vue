@@ -16,6 +16,16 @@
         <span>{{ currentTabLabel }}</span>
       </div>
       <button
+        v-if="personaErrorActive"
+        type="button"
+        class="titlebar-persona-warn"
+        title="点击查看开发画像反刍异常详情"
+        @click="activeTab = 'persona'"
+      >
+        <LineIcon name="alert" :size="12" />
+        <span>画像反刍异常</span>
+      </button>
+      <button
         type="button"
         class="titlebar-search-btn"
         :class="{ 'is-electron-end': isElectron }"
@@ -129,6 +139,12 @@
             @notify="showToast"
             @jump-brick="onJumpBrick"
           />
+          <PersonaView
+            v-else-if="activeTab === 'persona'"
+            @refresh-status="refreshStatus"
+            @notify="showToast"
+            @jump-ai="activeTab = 'ai'"
+          />
           <AiGatewayView
             v-else-if="activeTab === 'ai'"
             :focus-model-id="aiTargetModelId"
@@ -143,6 +159,7 @@
             @jump-vault="onJumpVault"
             @jump-brick="onJumpBrick"
             @jump-note="onJumpNote"
+            @jump-persona="activeTab = 'persona'"
             @jump-ai="activeTab = 'ai'"
           />
         </section>
@@ -177,12 +194,13 @@ import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ExportView from "./components/ExportView.vue";
 import LineIcon from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
+import PersonaView from "./components/PersonaView.vue";
 import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
 import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
 
-type TabId = "vault" | "bricks" | "notes" | "ai" | "export";
+type TabId = "vault" | "bricks" | "notes" | "persona" | "ai" | "export";
 
 const isElectron = window.myvibe.isElectron !== false;
 const activeTab = ref<TabId>("vault");
@@ -208,6 +226,8 @@ const brickJumpSeq = ref(0);
 const aiTargetModelId = ref<string | null>(null);
 const aiJumpSeq = ref(0);
 const gatewayModelCount = ref<number | null>(null);
+const personaBadgeCount = ref<number | null>(null);
+const personaErrorActive = ref(false);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
 
@@ -215,6 +235,7 @@ const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; c
   { id: "vault", icon: "folder", label: "文件台", count: status.value?.totalVaultFiles ?? 0 },
   { id: "bricks", icon: "blocks", label: "代码轮子", count: status.value?.totalBricks ?? 0 },
   { id: "notes", icon: "book", label: "经验笔记", count: status.value?.totalNotes ?? 0 },
+  { id: "persona", icon: "user", label: "开发画像", count: personaBadgeCount.value },
   { id: "ai", icon: "sparkles", label: "模型网关", count: gatewayModelCount.value },
   { id: "export", icon: "shield", label: "备份与安检", count: null }
 ]);
@@ -254,6 +275,18 @@ async function refreshStatus() {
     .listGatewayModels({ forceRefresh: false })
     .then((cat) => {
       if (cat?.ok) gatewayModelCount.value = cat.totalCount;
+    })
+    .catch(() => {});
+  void window.myvibe
+    .getPersonaOverview()
+    .then((ov) => {
+      personaErrorActive.value = Boolean(ov.runtime.lastErrorCode && ov.runtime.lastErrorCode !== "NONE");
+      personaBadgeCount.value =
+        ov.runtime.pendingCount > 0
+          ? ov.runtime.pendingCount
+          : ov.coreBulletCount > 0
+            ? ov.coreBulletCount
+            : null;
     })
     .catch(() => {});
 }

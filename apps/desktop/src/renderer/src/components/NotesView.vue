@@ -329,6 +329,7 @@ function setTopic(next: string) {
 
 async function selectNote(id: string) {
   editing.value = false;
+  aiSeedBaseline = "";
   selectedId.value = id;
   const res = await runWithErrorToast(notify, () => window.myvibe.getNote(id));
   if (res) detail.value = res;
@@ -336,6 +337,7 @@ async function selectNote(id: string) {
 
 function startNew() {
   editing.value = true;
+  aiSeedBaseline = "";
   Object.assign(form, {
     id: topic.value ? `${topic.value}/` : "pitfalls/",
     title: "",
@@ -390,6 +392,16 @@ async function submitNote(allowSensitive: boolean) {
   }
 
   editing.value = false;
+  if (aiSeedBaseline && form.content.trim() !== aiSeedBaseline.trim()) {
+    void window.myvibe
+      .logPersonaEditDiff({
+        scene: "AI 提炼笔记修订",
+        beforeText: aiSeedBaseline,
+        afterText: form.content
+      })
+      .catch(() => {});
+  }
+  aiSeedBaseline = "";
   await reload();
   emit("refresh-status");
   if (res.id) await selectNote(res.id);
@@ -417,6 +429,8 @@ watch(
   { immediate: true }
 );
 
+let aiSeedBaseline = "";
+
 watch(
   () => props.draftSeed?.seq,
   () => {
@@ -424,6 +438,7 @@ watch(
     if (!seed) return;
     selectedId.value = null;
     editing.value = true;
+    aiSeedBaseline = seed.content;
     Object.assign(form, {
       id: seed.id,
       title: seed.title,

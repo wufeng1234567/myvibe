@@ -17,6 +17,9 @@ import type {
   NoteMeta,
   NoteTopic,
   OutboundSecurityReport,
+  PersonaConfig,
+  PersonaOverview,
+  PersonaReflectionResult,
   PublishBrickPayload,
   PublishBrickResult,
   SaveNotePayload,
@@ -69,6 +72,16 @@ export const IPC_CHANNELS = {
   VAULT_ANALYZE_MULTIMODAL: "vault:analyzeMultimodal",
   VAULT_AI_SUMMARIZE: "vault:aiSummarize",
   VAULT_AI_DISTILL_NOTE: "vault:aiDistillNote",
+  PERSONA_GET_OVERVIEW: "persona:getOverview",
+  PERSONA_SAVE_CONFIG: "persona:saveConfig",
+  PERSONA_SAVE_MARKDOWN: "persona:saveMarkdown",
+  PERSONA_REFLECT_NOW: "persona:reflectNow",
+  PERSONA_PROMOTE_CANDIDATE: "persona:promoteCandidate",
+  PERSONA_DELETE_CANDIDATE: "persona:deleteCandidate",
+  PERSONA_DELETE_INBOX_ITEM: "persona:deleteInboxItem",
+  PERSONA_CLEAR_INBOX: "persona:clearInbox",
+  PERSONA_LOG_EDIT_DIFF: "persona:logEditDiff",
+  PERSONA_SCAN_GIT_REPO: "persona:scanGitRepo",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -295,6 +308,46 @@ export interface IpcContract {
   [IPC_CHANNELS.VAULT_AI_DISTILL_NOTE]: {
     args: [payload: { id: string; model?: string; preferredTopic?: NoteTopic }];
     result: VaultAiNoteDraft;
+  };
+  [IPC_CHANNELS.PERSONA_GET_OVERVIEW]: {
+    args: [];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_SAVE_CONFIG]: {
+    args: [patch: Partial<PersonaConfig>];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_SAVE_MARKDOWN]: {
+    args: [target: "profile" | "observations", markdown: string];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_REFLECT_NOW]: {
+    args: [opts?: { force?: boolean; modelOverride?: string }];
+    result: PersonaReflectionResult;
+  };
+  [IPC_CHANNELS.PERSONA_PROMOTE_CANDIDATE]: {
+    args: [candidateId: string];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_DELETE_CANDIDATE]: {
+    args: [candidateId: string];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM]: {
+    args: [itemId: string];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_CLEAR_INBOX]: {
+    args: [];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF]: {
+    args: [payload: { scene: string; beforeText: string; afterText: string; cwd?: string }];
+    result: { recorded: boolean; pendingCount: number };
+  };
+  [IPC_CHANNELS.PERSONA_SCAN_GIT_REPO]: {
+    args: [repoDir: string];
+    result: { scannedCommits: number; queuedSignals: number; summary: string[] };
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];

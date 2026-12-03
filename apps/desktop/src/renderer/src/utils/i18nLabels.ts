@@ -42,7 +42,8 @@ export type LineIconName =
   | "maximize"
   | "minimize"
   | "tag"
-  | "sparkles";
+  | "sparkles"
+  | "user";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
   ready: "已索引",
@@ -64,7 +65,8 @@ const ASSET_KIND_LABELS: Record<string, string> = {
   brick: "代码轮子",
   note: "经验笔记",
   file: "文件伴生便签",
-  config: "网关配置"
+  config: "网关配置",
+  persona: "开发画像"
 };
 
 const SOURCE_MODE_LABELS: Record<SourceMode, string> = {

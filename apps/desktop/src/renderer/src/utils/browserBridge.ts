@@ -72,6 +72,20 @@ export function ensureBrowserBridge(): void {
     summarizeVaultWithAi: (payload) => postBridge(IPC_CHANNELS.VAULT_AI_SUMMARIZE, payload),
     distillVaultToNoteWithAi: (payload) => postBridge(IPC_CHANNELS.VAULT_AI_DISTILL_NOTE, payload),
 
+    getPersonaOverview: () => postBridge(IPC_CHANNELS.PERSONA_GET_OVERVIEW),
+    savePersonaConfig: (patch) => postBridge(IPC_CHANNELS.PERSONA_SAVE_CONFIG, patch),
+    savePersonaMarkdown: (target, markdown) =>
+      postBridge(IPC_CHANNELS.PERSONA_SAVE_MARKDOWN, target, markdown),
+    reflectPersonaNow: (opts) => postBridge(IPC_CHANNELS.PERSONA_REFLECT_NOW, opts),
+    promotePersonaCandidate: (candidateId) =>
+      postBridge(IPC_CHANNELS.PERSONA_PROMOTE_CANDIDATE, candidateId),
+    deletePersonaCandidate: (candidateId) =>
+      postBridge(IPC_CHANNELS.PERSONA_DELETE_CANDIDATE, candidateId),
+    deletePersonaInboxItem: (itemId) => postBridge(IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM, itemId),
+    clearPersonaInbox: () => postBridge(IPC_CHANNELS.PERSONA_CLEAR_INBOX),
+    logPersonaEditDiff: (payload) => postBridge(IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF, payload),
+    scanGitRepoHabits: (repoDir) => postBridge(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, repoDir),
+
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),
     pickOpenerApp: (ext, setDefault = false) =>

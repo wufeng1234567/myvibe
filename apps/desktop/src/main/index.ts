@@ -25,11 +25,14 @@ import {
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
   clearGatewayCatalogCache,
+  clearPersonaInbox,
   closeAllDatabases,
   createVaultCustomFolder,
   createVaultTextFile,
   deleteBrick,
   deleteNote,
+  deletePersonaCandidate,
+  deletePersonaInboxItem,
   deleteVaultCustomFolder,
   deleteVaultFile,
   distillVaultFileToNoteWithAi,
@@ -43,6 +46,7 @@ import {
   getCompanionNote,
   getNote,
   getNotesStats,
+  getPersonaOverview,
   getPreferredOpenerForExt,
   getStatus,
   getVaultAssetPath,
@@ -59,6 +63,8 @@ import {
   listVaultCustomFolders,
   listVaultFiles,
   listWatchedFolders,
+  logPersonaEditDiff,
+  promoteCandidateToProfile,
   publishBrick,
   readFileChunk,
   reconcileDiskAssetsToDb,
@@ -66,11 +72,15 @@ import {
   relocateVaultFile,
   relocateVaultFileSmart,
   removeWatchedFolder,
+  runPersonaReflection,
   saveAiGatewayConfig,
   saveCompanionNote,
   saveCustomOpener,
   saveLightTextContent,
   saveNote,
+  savePersonaConfig,
+  savePersonaMarkdown,
+  scanGitRepoHabits,
   searchVault,
   startVaultFolderWatcher,
   summarizeVaultFileWithAi,
@@ -447,6 +457,40 @@ function registerIpcHandlers(): void {
   );
   handleIpc(IPC_CHANNELS.VAULT_AI_DISTILL_NOTE, (payload) =>
     distillVaultFileToNoteWithAi(MYVIBE_HOME, payload)
+  );
+
+  // --- 双核白盒开发者画像 ---
+  handleIpc(IPC_CHANNELS.PERSONA_GET_OVERVIEW, () => getPersonaOverview(MYVIBE_HOME));
+  handleIpc(IPC_CHANNELS.PERSONA_SAVE_CONFIG, (patch) => {
+    savePersonaConfig(MYVIBE_HOME, patch);
+    return getPersonaOverview(MYVIBE_HOME);
+  });
+  handleIpc(IPC_CHANNELS.PERSONA_SAVE_MARKDOWN, (target, markdown) =>
+    savePersonaMarkdown(MYVIBE_HOME, target, markdown)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_REFLECT_NOW, (opts) =>
+    runPersonaReflection(MYVIBE_HOME, opts || { force: true })
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_PROMOTE_CANDIDATE, (id) =>
+    promoteCandidateToProfile(MYVIBE_HOME, id)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_DELETE_CANDIDATE, (id) =>
+    deletePersonaCandidate(MYVIBE_HOME, id)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM, (itemId) => {
+    deletePersonaInboxItem(MYVIBE_HOME, itemId);
+    return getPersonaOverview(MYVIBE_HOME);
+  });
+  handleIpc(IPC_CHANNELS.PERSONA_CLEAR_INBOX, () => {
+    clearPersonaInbox(MYVIBE_HOME);
+    return getPersonaOverview(MYVIBE_HOME);
+  });
+  handleIpc(IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF, (payload) => {
+    const r = logPersonaEditDiff(MYVIBE_HOME, payload);
+    return { recorded: r.recorded, pendingCount: r.pendingCount };
+  });
+  handleIpc(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, (repoDir) =>
+    scanGitRepoHabits(MYVIBE_HOME, repoDir)
   );
 
   // --- 剪贴板与自定义打开程序 ---

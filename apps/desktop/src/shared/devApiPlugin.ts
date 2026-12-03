@@ -249,6 +249,33 @@ export function myvibeDevApiPlugin(): Plugin {
               core.summarizeVaultFileWithAi(root, payload),
             [IPC_CHANNELS.VAULT_AI_DISTILL_NOTE]: (payload) =>
               core.distillVaultFileToNoteWithAi(root, payload),
+            [IPC_CHANNELS.PERSONA_GET_OVERVIEW]: () => core.getPersonaOverview(root),
+            [IPC_CHANNELS.PERSONA_SAVE_CONFIG]: (patch) => {
+              core.savePersonaConfig(root, patch);
+              return core.getPersonaOverview(root);
+            },
+            [IPC_CHANNELS.PERSONA_SAVE_MARKDOWN]: (target, markdown) =>
+              core.savePersonaMarkdown(root, target, markdown),
+            [IPC_CHANNELS.PERSONA_REFLECT_NOW]: (opts) =>
+              core.runPersonaReflection(root, opts || { force: true }),
+            [IPC_CHANNELS.PERSONA_PROMOTE_CANDIDATE]: (id) =>
+              core.promoteCandidateToProfile(root, id),
+            [IPC_CHANNELS.PERSONA_DELETE_CANDIDATE]: (id) =>
+              core.deletePersonaCandidate(root, id),
+            [IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM]: (itemId) => {
+              core.deletePersonaInboxItem(root, itemId);
+              return core.getPersonaOverview(root);
+            },
+            [IPC_CHANNELS.PERSONA_CLEAR_INBOX]: () => {
+              core.clearPersonaInbox(root);
+              return core.getPersonaOverview(root);
+            },
+            [IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF]: (payload) => {
+              const r = core.logPersonaEditDiff(root, payload);
+              return { recorded: r.recorded, pendingCount: r.pendingCount };
+            },
+            [IPC_CHANNELS.PERSONA_SCAN_GIT_REPO]: (repoDir) =>
+              core.scanGitRepoHabits(root, repoDir),
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,
