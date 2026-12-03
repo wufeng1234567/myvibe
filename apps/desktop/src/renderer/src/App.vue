@@ -199,6 +199,7 @@ import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
 import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
+import { mountGlobalMicroTip } from "./utils/microTip.js";
 
 type TabId = "vault" | "bricks" | "notes" | "persona" | "ai" | "export";
 
@@ -231,6 +232,7 @@ const personaErrorActive = ref(false);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
 let stopPersonaListener: (() => void) | undefined;
+let stopMicroTip: (() => void) | undefined;
 
 const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; count: number | null }>>(() => [
   { id: "vault", icon: "folder", label: "文件台", count: status.value?.totalVaultFiles ?? 0 },
@@ -328,6 +330,7 @@ function onGlobalKeyDown(e: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeyDown);
+  stopMicroTip = mountGlobalMicroTip();
   stopPersonaListener = window.myvibe.onPersonaUpdated(() => {
     void refreshStatus();
   });
@@ -336,6 +339,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onGlobalKeyDown);
+  stopMicroTip?.();
   stopPersonaListener?.();
   if (toastTimer) window.clearTimeout(toastTimer);
 });

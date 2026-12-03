@@ -412,12 +412,14 @@ function resolveClosestReasoningLevel(
     effectiveReasoningEffort = cfg.modelReasoningEfforts?.[modelId]?.trim() || undefined;
   }
 
+  const useStream = typeof req.onStream === "function";
   const payload: Record<string, unknown> = {
     model: modelId,
     messages: req.messages.map((m) => ({
       role: m.role,
       content: serializeChatContent(m.content)
     })),
+    ...(useStream ? { stream: true } : {}),
     ...(typeof req.temperature === "number" ? { temperature: req.temperature } : {}),
     ...(typeof req.maxTokens === "number" ? { max_tokens: req.maxTokens } : {}),
     ...(effectiveReasoningEffort ? { reasoning_effort: effectiveReasoningEffort } : {})
@@ -433,13 +435,115 @@ function resolveClosestReasoningLevel(
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(cfg.timeoutMs)
   });
-  const latencyMs = Math.max(1, Math.round(performance.now() - start));
 
   if (!resp.ok) {
     const errText = (await resp.text().catch(() => "")).slice(0, 400);
     throw new Error(`模型网关调用失败 (HTTP ${resp.status})${errText ? `：${errText}` : ""}`);
   }
 
+  const contentType = (resp.headers.get("content-type") || "").toLowerCase();
+  if (contentType.includes("text/event-stream") && resp.body) {
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuf = "";
+    let reasoningAcc = "";
+    let contentAcc = "";
+    let resolvedModel = modelId;
+    let streamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
+    let lastEmitAt = 0;
+    let lastPhase: "thinking" | "generating" | "" = "";
+
+    const emitStream = (force = false) => {
+      if (!req.onStream) return;
+      const phase: "thinking" | "generating" = contentAcc.length > 0 ? "generating" : "thinking";
+      const now = performance.now();
+      if (!force && phase === lastPhase && now - lastEmitAt < 80) return;
+      lastPhase = phase;
+      lastEmitAt = now;
+      req.onStream({
+        phase,
+        reasoningContent: reasoningAcc,
+        content: contentAcc,
+        elapsedMs: Math.max(1, Math.round(now - start)),
+        model: resolvedModel
+      });
+    };
+
+    const consumeLine = (rawLine: string) => {
+      const trimmed = rawLine.trim();
+      if (!trimmed.startsWith("data:")) return;
+      const dataStr = trimmed.slice(5).trim();
+      if (!dataStr || dataStr === "[DONE]") return;
+      try {
+        const parsed = JSON.parse(dataStr) as {
+          model?: string;
+          choices?: Array<{ delta?: Record<string, unknown>; message?: Record<string, unknown> }>;
+          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+        };
+        if (parsed.model) resolvedModel = String(parsed.model);
+        if (parsed.usage) streamUsage = parsed.usage;
+        const delta = parsed.choices?.[0]?.delta;
+        if (delta && typeof delta === "object") {
+          const prevHadContent = contentAcc.length > 0;
+          if (typeof delta.reasoning_content === "string") reasoningAcc += delta.reasoning_content;
+          if (typeof delta.reasoning === "string") reasoningAcc += delta.reasoning;
+          if (typeof delta.content === "string") contentAcc += delta.content;
+          emitStream(!prevHadContent && contentAcc.length > 0);
+        } else if (parsed.choices?.[0]?.message) {
+          const msgExtracted = extractMessageTextAndReasoning(parsed.choices[0].message);
+          if (msgExtracted.reasoningContent) reasoningAcc += msgExtracted.reasoningContent;
+          if (msgExtracted.content) contentAcc += msgExtracted.content;
+          emitStream(true);
+        }
+      } catch {
+        // 忽略偶发非 JSON 心跳行
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      const lines = sseBuf.split(/\r?\n/);
+      sseBuf = lines.pop() || "";
+      for (const line of lines) consumeLine(line);
+    }
+    sseBuf += decoder.decode();
+    if (sseBuf.trim()) {
+      for (const line of sseBuf.split(/\r?\n/)) consumeLine(line);
+    }
+
+    // 兼容将 <think>...</think> 内联在正文首部的网关模型
+    let finalContent = contentAcc.trim();
+    let finalReasoning = reasoningAcc.trim();
+    const thinkMatch = finalContent.match(/^<think>([\s\S]*?)<\/think>\s*/i);
+    if (thinkMatch) {
+      if (!finalReasoning) finalReasoning = thinkMatch[1].trim();
+      finalContent = finalContent.slice(thinkMatch[0].length).trim();
+    }
+
+    emitStream(true);
+    const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    if (!finalContent && !finalReasoning) {
+      throw new Error("模型返回结果为空，请检查网关渠道或更换模型重试");
+    }
+
+    return {
+      model: resolvedModel,
+      content: finalContent || finalReasoning,
+      ...(finalReasoning ? { reasoningContent: finalReasoning } : {}),
+      usage: streamUsage
+        ? {
+            promptTokens: Number(streamUsage.prompt_tokens || 0),
+            completionTokens: Number(streamUsage.completion_tokens || 0),
+            totalTokens: Number(streamUsage.total_tokens || 0)
+          }
+        : undefined,
+      latencyMs
+    };
+  }
+
+  const latencyMs = Math.max(1, Math.round(performance.now() - start));
   const data = (await resp.json()) as {
     model?: string;
     choices?: Array<{ message?: Record<string, unknown> }>;

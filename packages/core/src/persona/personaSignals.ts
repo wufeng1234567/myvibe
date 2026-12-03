@@ -8,10 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { detectWorkspaceStack } from "../bricks/recall.js";
 import type {
+  DiscoveredGitRepo,
   PersonaDimension,
   PersonaObservationItem,
   PersonaSignalKind
 } from "../schemas/index.js";
+import { listWatchedFolders } from "../vault/vaultFolders.js";
 import {
   getPersonaConfig,
   getPersonaRuntimeState,
@@ -336,4 +338,66 @@ export function scanGitRepoHabits(
   }
 
   return { scannedCommits, queuedSignals, summary };
+}
+
+/** 自动发现当前工作区旁路及已监听目录中的本地 Git 代码仓库（免手动挑空文件夹） */
+export function discoverLocalGitRepos(root: string): DiscoveredGitRepo[] {
+  const absRoot = path.resolve(root);
+  const candidates: string[] = [];
+
+  try {
+    let cwdCursor = process.cwd();
+    for (let i = 0; i < 4; i += 1) {
+      candidates.push(cwdCursor);
+      const up = path.dirname(cwdCursor);
+      if (!up || up === cwdCursor) break;
+      cwdCursor = up;
+    }
+  } catch {
+    // 忽略读取当前工作目录失败
+  }
+
+  try {
+    const parent = path.dirname(absRoot);
+    if (parent && fs.existsSync(parent)) {
+      let checked = 0;
+      for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+        candidates.push(path.join(parent, entry.name));
+        checked += 1;
+        if (checked >= 300) break;
+      }
+    }
+  } catch {
+    // 忽略父目录无权限异常
+  }
+
+  try {
+    for (const wf of listWatchedFolders(absRoot)) {
+      if (wf.dirPath) candidates.push(wf.dirPath);
+    }
+  } catch {
+    // 忽略读取受监听文件夹失败
+  }
+
+  const seen = new Set<string>();
+  const repos: DiscoveredGitRepo[] = [];
+  const rootLower = absRoot.toLowerCase();
+
+  for (const dir of candidates) {
+    const absDir = path.resolve(dir);
+    const key = absDir.toLowerCase();
+    if (key === rootLower || seen.has(key)) continue;
+    seen.add(key);
+    try {
+      if (fs.existsSync(path.join(absDir, ".git")) && fs.statSync(absDir).isDirectory()) {
+        repos.push({ name: path.basename(absDir), path: absDir });
+        if (repos.length >= 24) break;
+      }
+    } catch {
+      // 忽略单目录权限异常
+    }
+  }
+
+  return repos.sort((a, b) => a.name.localeCompare(b.name));
 }

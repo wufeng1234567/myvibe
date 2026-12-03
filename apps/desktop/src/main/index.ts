@@ -36,6 +36,7 @@ import {
   deletePendingDialogueTurn,
   deleteVaultCustomFolder,
   deleteVaultFile,
+  discoverLocalGitRepos,
   distillVaultFileToNoteWithAi,
   ensureNotesInitialized,
   ensurePersonaInitialized,
@@ -99,6 +100,7 @@ import {
   type OpenWithResolveResult,
   type QuickDefaultOpener,
   type CachedOpenWithResult,
+  PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
   VAULT_AUTO_SYNCED_EVENT
 } from "../shared/ipcContract.js";
@@ -550,7 +552,16 @@ function registerIpcHandlers(): void {
     savePersonaMarkdown(MYVIBE_HOME, target, markdown)
   );
   handleIpc(IPC_CHANNELS.PERSONA_REFLECT_NOW, (opts) =>
-    runPersonaReflection(MYVIBE_HOME, opts || { force: true })
+    runPersonaReflection(MYVIBE_HOME, {
+      ...(opts || { force: true }),
+      onProgress: (trace) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(PERSONA_REFLECT_PROGRESS_EVENT, trace);
+          }
+        }
+      }
+    })
   );
   handleIpc(IPC_CHANNELS.PERSONA_PROMOTE_CANDIDATE, (id) =>
     promoteCandidateToProfile(MYVIBE_HOME, id)
@@ -576,6 +587,9 @@ function registerIpcHandlers(): void {
   });
   handleIpc(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, (repoDir) =>
     scanGitRepoHabits(MYVIBE_HOME, repoDir)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_LIST_GIT_REPOS, () =>
+    discoverLocalGitRepos(MYVIBE_HOME)
   );
 
   // --- 剪贴板与自定义打开程序 ---

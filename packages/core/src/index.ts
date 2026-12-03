@@ -205,6 +205,7 @@ export {
   estimatePersonaTokens,
   getPersonaDir,
   getPersonaInboxPath,
+  getPersonaLastTracePath,
   getPersonaObservationsPath,
   getPersonaOverview,
   getPersonaProfilePath,
@@ -212,9 +213,12 @@ export {
   parseProfileEntries,
   promoteCandidateToProfile,
   readPersonaInbox,
-  savePersonaMarkdown
+  readPersonaLastTrace,
+  savePersonaMarkdown,
+  writePersonaLastTrace
 } from "./persona/personaFiles.js";
 export {
+  discoverLocalGitRepos,
   logPersonaEditDiff,
   logPersonaObservation,
   scanGitRepoHabits,

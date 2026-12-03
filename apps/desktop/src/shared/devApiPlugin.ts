@@ -303,6 +303,8 @@ export function myvibeDevApiPlugin(): Plugin {
             },
             [IPC_CHANNELS.PERSONA_SCAN_GIT_REPO]: (repoDir) =>
               core.scanGitRepoHabits(root, repoDir),
+            [IPC_CHANNELS.PERSONA_LIST_GIT_REPOS]: () =>
+              core.discoverLocalGitRepos(root),
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,

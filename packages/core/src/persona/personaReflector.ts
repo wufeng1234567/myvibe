@@ -7,12 +7,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { getAiGatewayConfig } from "../ai/gatewayStore.js";
 import { invokeGatewayChat } from "../ai/magpieGateway.js";
 import { tryAutoCommit } from "../bricks/repoCommon.js";
 import type {
   PersonaCandidateItem,
   PersonaDimension,
-  PersonaReflectionResult
+  PersonaReflectionResult,
+  PersonaReflectionTrace
 } from "../schemas/index.js";
 import {
   countAllPendingDialogueTurns,
@@ -37,6 +39,7 @@ import {
   readPersonaInbox,
   removePersonaInboxItems,
   writeObservationCandidates,
+  writePersonaLastTrace,
   writeProfileEntries
 } from "./personaFiles.js";
 import { registerBackgroundReflectionTrigger } from "./personaSignals.js";
@@ -56,18 +59,24 @@ const ReflectionResponseSchema = z.object({
 
 const REFLECTION_SYSTEM_PROMPT = `你是「拾叶 · 开发者习惯反刍引擎」。你的唯一职责是从持续对话问答流与研发观察切片中去噪、归纳可长期复用的开发者偏好，并严格输出纯 JSON。
 
-硬性过滤规则：
-1. 必须将一次性临时任务指令（如"ok开始吧"、"修一下这个空指针"）、具体业务字段/数值/接口名、特定 Bug 细节判定为 "IGNORE"，绝不写入画像。
-2. 在「持续对话流」中，[AI 回复背景] 仅用于帮你理解用户“指代什么”（如用户只说“太啰嗦”、“用方案 2”、“别显示这几个字”），**严禁把 AI 自己的措辞当作用户习惯**！
-3. 对 [上文锚点] 仅作语境衔接参照，它已在上一轮反刍过，请勿重复输出。
-4. 仅从用户的纠偏、删繁就简审美、技术选型拍板、工程纪律、以及 edit_diff / git_scan 中提炼可跨任务迁移的规则；每条 rule 必须是一句简练中文祈使句或禁止句（≤ 36 字）。
-5. 已存在于「当前已有核心画像 (PROFILE.md)」的同类规则无需重复添加，除非是明确推翻替换旧规则（"SUPERSEDE"）。
-6. scope 使用 "global"（全局通用）或 "stack:<tech>"（如 "stack:vue" / "stack:electron" / "stack:python"）。
+四维严格边界（严禁串类）：
+- communication：沟通输出与极简交互审美（如按钮命名直白去黑话、用极简悬停微提示替代大段常驻说明、多图灯箱带左右切换等跨项目 UI/文案原则）。
+- stack：**仅限**编程语言、框架、包管理器、构建与测试工具选型；严禁把 UI 样式调整放进 stack。
+- workflow：Git 提交/分支规范、构建单测门禁、模块拆分、项目自动发现等工程纪律。
+- anti_patterns：用户明确排斥或禁止的高频雷区（如禁止冗余说明文字、禁止配置回弹默认值、禁止混杂大提交、禁止直接弹空文件夹上传窗）。
+
+硬性过滤与去重规则：
+1. 必须将一次性指令（如"ok开始吧"）、特定页面局部微调（如"把这两个按钮 icon 放大居中"）、特定 Bug 修复（如"第 2 轮提问报错"）或业务接口细节判为 "IGNORE"，绝不牵强泛化写入画像。
+2. 仅当用户表达出可跨项目复用的审美品味、架构红线或长期交互原则时才提炼为 rule（简练中文祈使句或禁止句，≤ 36 字）。
+3. [AI 回复背景] 仅作理解用户“指代什么”的上下文，**严禁把 AI 自己的措辞或方案细节当成用户习惯**；[上文锚点] 已处理过，请勿重复提取。
+4. **防同义重复（关键）**：若新发现的习惯与「当前已有核心画像」或「观察候选池」中某条核心意思一致，**必须原样照抄那条已有规则的 rule 原文**（切勿换同义词改写），以便准确累加命中计数或触发晋升。
+5. 已存在于「当前已有核心画像 (PROFILE.md)」的规则无需重复添加，除非新习惯明确推翻替换旧规则（"SUPERSEDE"）。
+6. scope 使用 "global"（通用）或 "stack:<tech>"（如 "stack:vue" / "stack:electron" / "stack:pnpm"）。
 7. 动作定义：
-   - "IGNORE"：纯推进命令、普通问答或无跨会话复用价值的业务细节。
-   - "OBSERVE"：有价值的新习惯线索，先记入观察候选池验证复现。
-   - "PROMOTE_CORE"：已与现有观察重复印证、或具备明确“以后/统一/不要/必须”等强长期约束，可直接固化。
-   - "SUPERSEDE"：用户明确用新习惯替代了旧习惯，需在 supersedesRule 写出被替代旧规则关键词。
+   - "IGNORE"：临时指令、局部修补、普通功能需求或具体 Bug 排查。
+   - "OBSERVE"：新出现的可复用习惯线索，写入待确认候选（如已有同义候选则照抄其 rule 原文）。
+   - "PROMOTE_CORE"：已与观察候选重复印证，或用户明确表态“以后/统一/不要/必须/最讨厌”的强长期原则。
+   - "SUPERSEDE"：用新规则替代旧规则，在 supersedesRule 写出被替代旧规则关键词。
 
 严禁输出 Markdown 说明文字或代码块以外的多余废话，只返回严格匹配以下结构的 JSON：
 {
@@ -104,12 +113,39 @@ function extractJsonObject(rawText: string): unknown {
   }
 }
 
+function buildCharBigrams(s: string): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < s.length - 1; i += 1) {
+    out.add(s.slice(i, i + 2));
+  }
+  return out;
+}
+
+function buildCharSet(s: string): Set<string> {
+  return new Set([...s]);
+}
+
+function diceScore(a: Set<string>, b: Set<string>): number {
+  let overlap = 0;
+  for (const item of a) {
+    if (b.has(item)) overlap += 1;
+  }
+  return (2 * overlap) / Math.max(1, a.size + b.size);
+}
+
 function isSameRule(a: string, b: string): boolean {
-  const norm = (s: string) => s.toLowerCase().replace(/[\s`'".,，。；;：:！!？?]/g, "");
+  const norm = (s: string) =>
+    s.toLowerCase().replace(/[\s`'".,，。；;：:！!？?、()（）【】[\]｜|]/g, "");
   const na = norm(a);
   const nb = norm(b);
   if (!na || !nb) return false;
-  return na === nb || na.includes(nb) || nb.includes(na);
+  if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+
+  if (na.length < 6 || nb.length < 6) return false;
+  const bigramDice = diceScore(buildCharBigrams(na), buildCharBigrams(nb));
+  if (bigramDice >= 0.55) return true;
+  const unigramDice = diceScore(buildCharSet(na), buildCharSet(nb));
+  return unigramDice >= 0.65 && bigramDice >= 0.32;
 }
 
 function makeCandidateId(dimension: PersonaDimension, rule: string): string {
@@ -121,7 +157,7 @@ function makeCandidateId(dimension: PersonaDimension, rule: string): string {
  */
 export async function runPersonaReflection(
   root: string,
-  opts: { force?: boolean; modelOverride?: string } = {}
+  opts: { force?: boolean; modelOverride?: string; onProgress?: (trace: PersonaReflectionTrace) => void } = {}
 ): Promise<PersonaReflectionResult> {
   const absRoot = path.resolve(root);
   if (reflectingRoots.has(absRoot)) {
@@ -188,6 +224,33 @@ export async function runPersonaReflection(
   const processedTurnsFlat = selectedDialogueBatches.flatMap((b) => b.pendingTurns);
   const reflectedTotalCount = batch.length + processedTurnsFlat.length;
 
+  const aiCfg = getAiGatewayConfig(absRoot);
+  const resolvedModelTarget = (opts.modelOverride || cfg.reflectionModel || "").trim() || aiCfg.defaultTextModel || "";
+  const liveTrace: PersonaReflectionTrace = {
+    startedAt: new Date().toISOString(),
+    completedAt: "",
+    status: "running",
+    phase: "preparing",
+    model: resolvedModelTarget,
+    reasoningEffort:
+      aiCfg.modelReasoningEfforts?.[resolvedModelTarget] || aiCfg.defaultReasoningEffort || undefined,
+    latencyMs: 0,
+    inputItemCount: reflectedTotalCount,
+    systemPrompt: REFLECTION_SYSTEM_PROMPT,
+    userPrompt: "",
+    reasoningContent: "",
+    rawOutput: "",
+    decisions: []
+  };
+
+  const emitProgress = () => {
+    try {
+      opts.onProgress?.({ ...liveTrace, decisions: [...liveTrace.decisions] });
+    } catch {
+      // 忽略界面监听器卸载后的回调异常
+    }
+  };
+
   try {
     ensurePersonaInitialized(absRoot);
     const profilePath = getPersonaProfilePath(absRoot);
@@ -224,7 +287,13 @@ export async function runPersonaReflection(
         promptSections.push("[新增待提炼轮次]");
         for (let i = 0; i < sb.pendingTurns.length; i += 1) {
           const pt = sb.pendingTurns[i];
-          const attachTag = pt.hasAttachment ? " (附带截图)" : "";
+          const attachCount = pt.attachments?.length || 0;
+          const attachTag =
+            attachCount > 0
+              ? ` (附带 ${attachCount} 张界面截图)`
+              : pt.hasAttachment
+                ? " (附带截图)"
+                : "";
           promptSections.push(`${i + 1}. 用户提问 Q${attachTag}: ${pt.userQuery}`);
           if (pt.assistantSummary) {
             promptSections.push(`   [AI 回复背景 · 勿当成用户习惯]: ${pt.assistantSummary}`);
@@ -250,6 +319,8 @@ export async function runPersonaReflection(
     }
 
     const userPrompt = promptSections.join("\n");
+    liveTrace.userPrompt = userPrompt;
+    emitProgress();
 
     const modelTarget = (opts.modelOverride || cfg.reflectionModel || "").trim() || undefined;
     const chatRes = await invokeGatewayChat(absRoot, {
@@ -258,11 +329,27 @@ export async function runPersonaReflection(
       messages: [
         { role: "system", content: REFLECTION_SYSTEM_PROMPT },
         { role: "user", content: userPrompt }
-      ]
+      ],
+      onStream: (prog) => {
+        liveTrace.phase = prog.phase;
+        liveTrace.model = prog.model || liveTrace.model;
+        liveTrace.latencyMs = prog.elapsedMs;
+        liveTrace.reasoningContent = prog.reasoningContent;
+        liveTrace.rawOutput = prog.content;
+        emitProgress();
+      }
     });
+
+    liveTrace.model = chatRes.model || liveTrace.model;
+    liveTrace.latencyMs = chatRes.latencyMs;
+    liveTrace.reasoningContent = chatRes.reasoningContent || liveTrace.reasoningContent;
+    liveTrace.rawOutput = chatRes.content;
+    liveTrace.phase = "applying";
+    emitProgress();
 
     const parsedJson = extractJsonObject(chatRes.content);
     const validated = ReflectionResponseSchema.parse(parsedJson);
+    liveTrace.decisions = validated.decisions;
 
     let promotedCount = 0;
     let observedCount = 0;
@@ -400,6 +487,23 @@ export async function runPersonaReflection(
     const finalPendingCount =
       readPersonaInbox(absRoot).length + countAllPendingDialogueTurns(absRoot);
 
+    const finalIgnoredCount = Math.max(
+      ignoredCount,
+      Math.max(0, reflectedTotalCount - (promotedCount + observedCount + supersededCount))
+    );
+
+    liveTrace.status = "succeeded";
+    liveTrace.phase = "done";
+    liveTrace.completedAt = new Date().toISOString();
+    liveTrace.summary = {
+      promotedCount,
+      observedCount,
+      ignoredCount: finalIgnoredCount,
+      supersededCount
+    };
+    writePersonaLastTrace(absRoot, liveTrace);
+    emitProgress();
+
     savePersonaRuntimeState(absRoot, {
       pendingCount: finalPendingCount,
       lastReflectedAt: new Date().toISOString(),
@@ -417,10 +521,11 @@ export async function runPersonaReflection(
       reflectedCount: reflectedTotalCount,
       promotedCount,
       observedCount,
-      ignoredCount,
+      ignoredCount: finalIgnoredCount,
       supersededCount,
       model: chatRes.model,
-      latencyMs: chatRes.latencyMs
+      latencyMs: chatRes.latencyMs,
+      trace: liveTrace
     };
   } catch (err) {
     const classified = classifyGatewayError(err);
@@ -435,6 +540,17 @@ export async function runPersonaReflection(
       lastErrorAt: new Date().toISOString()
     });
 
+    liveTrace.status = "failed";
+    liveTrace.phase = "error";
+    liveTrace.completedAt = new Date().toISOString();
+    liveTrace.errorMessage = classified.zhMessage;
+    try {
+      writePersonaLastTrace(absRoot, liveTrace);
+    } catch {
+      // 忽略写入最后轨迹异常
+    }
+    emitProgress();
+
     return {
       ok: false,
       reflectedCount: 0,
@@ -443,9 +559,10 @@ export async function runPersonaReflection(
       ignoredCount: 0,
       supersededCount: 0,
       model: opts.modelOverride || cfg.reflectionModel || "",
-      latencyMs: 0,
+      latencyMs: liveTrace.latencyMs,
       errorCode: classified.code,
-      errorMessage: classified.zhMessage
+      errorMessage: classified.zhMessage,
+      trace: liveTrace
     };
   } finally {
     reflectingRoots.delete(absRoot);

@@ -2,13 +2,14 @@
  * Electron Preload 上下文隔离桥：
  * 向渲染进程暴露受控、端到端强类型的 `window.myvibe` API、拖拽物理路径解析与只读原件流地址构造。
  */
-import type { VaultHealthReport } from "@myvibe/core";
+import type { PersonaReflectionTrace, VaultHealthReport } from "@myvibe/core";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   type AppMenuKey,
   IPC_CHANNELS,
   type IpcChannel,
   type IpcContract,
+  PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
   VAULT_AUTO_SYNCED_EVENT
 } from "../shared/ipcContract.js";
@@ -124,11 +125,21 @@ const api = {
       ipcRenderer.removeListener(PERSONA_UPDATED_EVENT, listener);
     };
   },
+  onPersonaReflectProgress: (callback: (trace: PersonaReflectionTrace) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, trace: PersonaReflectionTrace) => {
+      callback(trace);
+    };
+    ipcRenderer.on(PERSONA_REFLECT_PROGRESS_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(PERSONA_REFLECT_PROGRESS_EVENT, listener);
+    };
+  },
   clearPersonaInbox: () => invokeIpc(IPC_CHANNELS.PERSONA_CLEAR_INBOX),
   logPersonaEditDiff: (
     payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF>>[1]
   ) => invokeIpc(IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF, payload),
   scanGitRepoHabits: (repoDir: string) => invokeIpc(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, repoDir),
+  listLocalGitRepos: () => invokeIpc(IPC_CHANNELS.PERSONA_LIST_GIT_REPOS),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),

@@ -1,80 +1,136 @@
 <template>
   <div class="persona-page">
-    <!-- 顶部双核开关、反刍模型与动作控制条 -->
+    <!-- 顶部开发画像开关、提炼模型、项目提取与实时思维链控制条 -->
     <header class="persona-toolbar">
       <div class="persona-toolbar-left">
         <button
           type="button"
           class="btn btn-sm"
           :class="overview?.config.enabled ? 'btn-primary' : ''"
+          data-tip="从日常对话自动收集开发偏好"
           @click="toggleCaptureEnabled"
         >
           <LineIcon :name="overview?.config.enabled ? 'check' : 'x'" :size="13" />
-          <span>{{ overview?.config.enabled ? '自动学习：开启' : '自动学习：关闭' }}</span>
+          <span>{{ overview?.config.enabled ? '自动学习' : '已暂停' }}</span>
         </button>
 
-        <select
+        <span
           v-if="overview?.config.enabled"
-          :value="overview.config.mode"
-          class="toolbar-select"
-          title="画像晋升策略"
-          @change="changeCaptureMode(($event.target as HTMLSelectElement).value as 'auto' | 'review')"
+          class="tip-anchor"
+          data-tip="自动：高频习惯直接写入画像｜手动：需先点采纳"
         >
-          <option value="auto">自动晋升</option>
-          <option value="review">仅入候选</option>
-        </select>
+          <select
+            :value="overview.config.mode"
+            class="toolbar-select"
+            @change="changeCaptureMode(($event.target as HTMLSelectElement).value as 'auto' | 'review')"
+          >
+            <option value="auto">自动生效</option>
+            <option value="review">手动确认</option>
+          </select>
+        </span>
 
-        <select
-          v-model="localReflectionModel"
-          class="toolbar-select"
-          title="选择用于分析用户画像的模型"
-          @change="changeReflectionModel(localReflectionModel)"
-        >
-          <option value="">
-            跟随默认 ({{ findModelShortName(aiConfig?.defaultTextModel, textModels) }})
-          </option>
-          <option v-for="m in textModels" :key="m.id" :value="m.id">
-            {{ formatModelShortLabel(m, textModels) }}
-          </option>
-        </select>
+        <span class="tip-anchor" data-tip="负责从对话中归纳开发习惯的模型">
+          <select
+            v-model="localReflectionModel"
+            class="toolbar-select"
+            @change="changeReflectionModel(localReflectionModel)"
+          >
+            <option value="">
+              默认模型 ({{ findModelShortName(aiConfig?.defaultTextModel, textModels) }})
+            </option>
+            <option v-for="m in textModels" :key="m.id" :value="m.id">
+              {{ formatModelShortLabel(m, textModels) }}
+            </option>
+          </select>
+        </span>
 
-        <select
+        <span
           v-if="activePersonaModelObj && activePersonaModelObj.reasoningLevels.length > 0"
-          v-model="localPersonaEffort"
-          class="toolbar-select toolbar-select-compact"
-          title="保留当前画像分析模型的思考强度"
-          @change="changePersonaEffort(localPersonaEffort)"
+          class="tip-anchor"
+          data-tip="提炼模型的推理思考深度"
         >
-          <option v-for="lv in activePersonaModelObj.reasoningLevels" :key="lv" :value="lv">
-            {{ formatReasoningLevel(lv) }}
-          </option>
-        </select>
+          <select
+            v-model="localPersonaEffort"
+            class="toolbar-select toolbar-select-compact"
+            @change="changePersonaEffort(localPersonaEffort)"
+          >
+            <option v-for="lv in activePersonaModelObj.reasoningLevels" :key="lv" :value="lv">
+              {{ formatReasoningLevel(lv) }}
+            </option>
+          </select>
+        </span>
       </div>
 
       <div class="persona-toolbar-right">
-        <button type="button" class="btn btn-sm" :disabled="scanningGit" @click="importFromGitRepo">
-          <LineIcon name="folder-open" :size="13" />
-          <span>{{ scanningGit ? '扫描中…' : '导入 Git 习惯' }}</span>
+        <div ref="repoPopoverWrapRef" class="persona-repo-anchor">
+          <button
+            type="button"
+            class="btn btn-sm"
+            :disabled="scanningGit"
+            data-tip="识别本地项目的技术栈与提交格式"
+            @click="toggleRepoPopover"
+          >
+            <LineIcon name="folder-open" :size="13" />
+            <span>{{ scanningGit ? '扫描中…' : '从项目提取' }}</span>
+            <LineIcon name="chevron-down" :size="11" />
+          </button>
+
+          <div v-if="repoPopoverOpen" class="persona-repo-popover">
+            <div class="persona-repo-head">扫描项目配置与最近提交</div>
+            <div v-if="localGitRepos.length > 0" class="persona-repo-list">
+              <button
+                v-for="repo in localGitRepos"
+                :key="repo.path"
+                type="button"
+                class="persona-repo-item"
+                @click="scanSelectedRepo(repo.path)"
+              >
+                <LineIcon name="folder" :size="13" />
+                <span class="persona-repo-name">{{ repo.name }}</span>
+                <span class="persona-repo-path">{{ repo.path }}</span>
+              </button>
+            </div>
+            <div v-else class="persona-repo-empty">未在旁路目录发现 Git 项目</div>
+            <div class="persona-repo-foot">
+              <button type="button" class="persona-repo-other" @click="pickOtherGitRepo">
+                选择其他项目文件夹…
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button
+          v-if="activeTrace"
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'is-trace-open': traceOpen }"
+          data-tip="查看模型思维链、提示词与原始输出"
+          @click="traceOpen = !traceOpen"
+        >
+          <LineIcon name="eye" :size="13" />
+          <span>思考过程</span>
         </button>
+
         <button
           type="button"
           class="btn btn-primary btn-sm"
           :disabled="reflecting || (overview?.totalPendingCount || 0) === 0"
+          data-tip="立即调用模型从待处理对话归纳习惯"
           @click="triggerReflectNow"
         >
           <LineIcon name="sparkles" :size="13" />
           <span>
             {{
               reflecting
-                ? '反刍中…'
-                : `立即反刍${overview?.totalPendingCount ? ` (${overview.totalPendingCount})` : ''}`
+                ? reflectingButtonLabel
+                : `立即提炼${overview?.totalPendingCount ? ` (${overview.totalPendingCount})` : ''}`
             }}
           </span>
         </button>
       </div>
     </header>
 
-    <!-- 浏览器模式辅助路径输入框（Electron 使用系统原生态目录选择对话框） -->
+    <!-- 浏览器模式辅助路径输入框 -->
     <div v-if="webGitInputOpen" class="persona-inline-bar">
       <input
         v-model="webGitPathDraft"
@@ -95,25 +151,114 @@
         <LineIcon name="alert" :size="16" />
         <div>
           <div class="persona-error-title">
-            画像后台反刍异常 [{{ formatGatewayErrorCode(overview.runtime.lastErrorCode) }}]
+            画像后台提炼异常 [{{ formatGatewayErrorCode(overview.runtime.lastErrorCode) }}]
             <span v-if="overview.runtime.circuitOpen" class="tag-pill">已自动熔断保护</span>
           </div>
           <div class="meta-line" style="margin-top: 2px; color: inherit">
-            {{ overview.runtime.lastErrorMessage }}（待反刍队列已安全保留 {{ overview.totalPendingCount }} 条记录）
+            {{ overview.runtime.lastErrorMessage }}（待提炼队列已安全保留 {{ overview.totalPendingCount }} 条记录）
           </div>
         </div>
       </div>
       <div class="persona-error-actions">
         <button type="button" class="btn btn-sm" @click="emit('jump-ai')">前往模型网关检查</button>
         <button type="button" class="btn btn-primary btn-sm" :disabled="reflecting" @click="triggerReflectNow">
-          立即重试反刍
+          立即重试提炼
         </button>
       </div>
     </div>
 
+    <!-- 可收起实时思维链 / 原始输出 / 提示词透视区 -->
+    <section v-if="traceOpen && activeTrace" class="persona-trace-panel">
+      <div class="persona-trace-head">
+        <div class="persona-trace-status">
+          <span
+            class="tag-pill"
+            :class="{
+              'is-running': activeTrace.status === 'running',
+              'is-error': activeTrace.status === 'failed'
+            }"
+          >
+            {{ tracePhaseLabel }}
+          </span>
+          <span class="meta-line" style="margin-top: 0">
+            {{ activeTrace.model || '默认模型' }}
+            <template v-if="activeTrace.reasoningEffort">· {{ formatReasoningLevel(activeTrace.reasoningEffort) }}</template>
+            · {{ traceElapsedText }}
+          </span>
+        </div>
+
+        <div class="persona-trace-actions">
+          <button
+            type="button"
+            class="view-switch-inline"
+            :class="{ 'is-active': traceTab === 'output' }"
+            @click="traceTab = 'output'"
+          >
+            思维链与输出
+          </button>
+          <button
+            type="button"
+            class="view-switch-inline"
+            :class="{ 'is-active': traceTab === 'prompt' }"
+            @click="traceTab = 'prompt'"
+          >
+            发送的提示词
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm"
+            data-tip="复制完整思维链、提示词与输出用于优化调教"
+            @click="copyTraceForAi"
+          >
+            <LineIcon name="clipboard" :size="12" />
+            <span>复制给 AI 优化</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-icon-only"
+            title="收起面板"
+            @click="traceOpen = false"
+          >
+            <LineIcon name="x" :size="12" />
+          </button>
+        </div>
+      </div>
+
+      <div class="persona-trace-body">
+        <template v-if="traceTab === 'output'">
+          <div class="persona-trace-block">
+            <div class="persona-trace-label">模型思考过程（思维链）</div>
+            <pre class="persona-trace-pre">{{
+              activeTrace.reasoningContent ||
+              (activeTrace.status === 'running' ? '正在等待模型返回思维链…' : '（当前模型或档位未返回独立思维链）')
+            }}</pre>
+          </div>
+          <div class="persona-trace-block">
+            <div class="persona-trace-label">模型正式输出（JSON）</div>
+            <pre class="persona-trace-pre">{{
+              activeTrace.rawOutput || (activeTrace.status === 'running' ? '思考完成后开始生成 JSON…' : '（无正式输出）')
+            }}</pre>
+          </div>
+          <div v-if="activeTrace.errorMessage" class="meta-line" style="color: var(--danger-text)">
+            异常信息：{{ activeTrace.errorMessage }}
+          </div>
+        </template>
+        <template v-else>
+          <div class="persona-trace-block">
+            <div class="persona-trace-label">System Prompt</div>
+            <pre class="persona-trace-pre">{{ activeTrace.systemPrompt }}</pre>
+          </div>
+          <div class="persona-trace-block">
+            <div class="persona-trace-label">本次输入对话与现有画像（User Prompt）</div>
+            <pre class="persona-trace-pre">{{ activeTrace.userPrompt || '（尚未生成上下文）' }}</pre>
+          </div>
+        </template>
+      </div>
+    </section>
+
     <!-- 双栏白盒画像主工作区 -->
     <div class="persona-split">
-      <!-- 左栏：观察候选池 / 待反刍队列 / 忽略项目 -->
+      <!-- 左栏：待确认习惯 / 待提炼对话 / 不学习的目录 -->
       <section class="persona-pane">
         <div class="persona-pane-head">
           <div class="chips" style="margin-top: 0">
@@ -121,25 +266,28 @@
               type="button"
               class="chip"
               :class="{ active: leftTab === 'candidates' }"
+              data-tip="出现 1 次的新习惯，点采纳即长期生效"
               @click="leftTab = 'candidates'"
             >
-              观察候选 ({{ overview?.candidates.length || 0 }})
+              待确认习惯 ({{ overview?.candidates.length || 0 }})
             </button>
             <button
               type="button"
               class="chip"
               :class="{ active: leftTab === 'inbox' }"
+              data-tip="攒满 4 条自动提炼，也可点右上角立即提炼"
               @click="leftTab = 'inbox'"
             >
-              待反刍队列 ({{ overview?.totalPendingCount || 0 }})
+              待提炼对话 ({{ overview?.totalPendingCount || 0 }})
             </button>
             <button
               type="button"
               class="chip"
               :class="{ active: leftTab === 'excluded' }"
+              data-tip="这些项目下的对话不会记录习惯"
               @click="leftTab = 'excluded'"
             >
-              忽略目录 ({{ overview?.config.excludedWorkspaces.length || 0 }})
+              不学习的目录 ({{ overview?.config.excludedWorkspaces.length || 0 }})
             </button>
           </div>
           <div v-if="leftTab === 'candidates'" class="persona-head-actions">
@@ -154,7 +302,7 @@
         </div>
 
         <div class="persona-pane-body">
-          <!-- Tab 1: 观察候选池 -->
+          <!-- Tab 1: 待确认习惯 -->
           <template v-if="leftTab === 'candidates'">
             <div v-if="obsRawEdit" class="persona-raw-wrap">
               <textarea v-model="obsMarkdownDraft" class="textarea persona-raw-textarea" />
@@ -175,15 +323,27 @@
                 <div class="persona-item-rule">{{ c.rule }}</div>
                 <div v-if="c.evidence" class="meta-line" style="margin-top: 4px">依据：{{ c.evidence }}</div>
                 <div class="persona-item-actions">
-                  <button type="button" class="btn btn-primary btn-sm" @click="promoteCandidate(c.id)">
-                    固化到核心画像
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    data-tip="正式写入右侧长期画像"
+                    @click="promoteCandidate(c.id)"
+                  >
+                    采纳
                   </button>
-                  <button type="button" class="btn btn-sm" @click="removeCandidate(c.id)">移除</button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-tip="丢弃这条候选习惯"
+                    @click="removeCandidate(c.id)"
+                  >
+                    忽略
+                  </button>
                 </div>
               </div>
             </div>
             <div v-else class="empty-state" style="min-height: 240px">
-              <div class="meta-line">暂无待验证习惯候选。</div>
+              <div class="meta-line">暂无待确认习惯。</div>
             </div>
           </template>
 
@@ -265,7 +425,7 @@
               </div>
             </div>
             <div v-else class="empty-state" style="min-height: 240px">
-              <div class="meta-line">待反刍队列为空（攒满 {{ overview?.config.autoReflectThreshold || 4 }} 条后自动提炼）。</div>
+              <div class="meta-line">待提炼对话为空（攒满 {{ overview?.config.autoReflectThreshold || 4 }} 条后自动提炼）。</div>
             </div>
           </template>
 
@@ -294,12 +454,15 @@
         </div>
       </section>
 
-      <!-- 右栏：核心开发者画像 (白盒 PROFILE.md) -->
+      <!-- 右栏：长期画像 (白盒 PROFILE.md) -->
       <section class="persona-pane">
         <div class="persona-pane-head">
           <div style="display: flex; align-items: center; gap: 8px; min-width: 0">
-            <strong style="font-size: 13.5px">核心画像 (PROFILE.md)</strong>
-            <span class="badge">
+            <strong style="font-size: 13.5px">长期画像 (PROFILE.md)</strong>
+            <span
+              class="badge"
+              data-tip="最多保留 15 条核心习惯，对话时自动携带生效"
+            >
               {{ overview?.coreBulletCount || 0 }} / 15 条 · 约 {{ overview?.estimatedTokens || 0 }} / 350 tokens
             </span>
           </div>
@@ -419,10 +582,12 @@
  */
 import type {
   AiGatewayConfig,
+  DiscoveredGitRepo,
   GatewayModelInfo,
   PersonaDimension,
   PersonaGatewayErrorCode,
   PersonaOverview,
+  PersonaReflectionTrace,
   PersonaSignalKind
 } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -482,6 +647,46 @@ const excludePathDraft = ref("");
 const webGitInputOpen = ref(false);
 const webGitPathDraft = ref("");
 const previewModal = ref<{ urls: string[]; index: number } | null>(null);
+const localGitRepos = ref<DiscoveredGitRepo[]>([]);
+const repoPopoverOpen = ref(false);
+const repoPopoverWrapRef = ref<HTMLElement | null>(null);
+const liveTrace = ref<PersonaReflectionTrace | null>(null);
+const traceOpen = ref(false);
+const traceTab = ref<"output" | "prompt">("output");
+const reflectElapsedMs = ref(0);
+let reflectClockTimer: number | undefined;
+
+const activeTrace = computed<PersonaReflectionTrace | null>(
+  () => liveTrace.value || overview.value?.lastTrace || null
+);
+
+const traceElapsedText = computed(() => {
+  const ms = reflecting.value ? Math.max(reflectElapsedMs.value, activeTrace.value?.latencyMs || 0) : activeTrace.value?.latencyMs || 0;
+  return `${(ms / 1000).toFixed(1)}s`;
+});
+
+const tracePhaseLabel = computed(() => {
+  const t = activeTrace.value;
+  if (!t) return "";
+  if (t.status === "failed" || t.phase === "error") return "提炼异常";
+  if (t.status === "succeeded" || t.phase === "done") return "提炼完成";
+  const map: Record<string, string> = {
+    preparing: "准备上下文中…",
+    thinking: "正在思考思维链…",
+    generating: "正在生成 JSON…",
+    applying: "正在写入画像…"
+  };
+  return map[t.phase] || "提炼中…";
+});
+
+const reflectingButtonLabel = computed(() => {
+  const sec = `${(reflectElapsedMs.value / 1000).toFixed(1)}s`;
+  const ph = activeTrace.value?.phase;
+  if (ph === "thinking") return `思考中 ${sec}…`;
+  if (ph === "generating") return `生成中 ${sec}…`;
+  if (ph === "applying") return `写入中 ${sec}…`;
+  return `提炼中 ${sec}…`;
+});
 
 function getAttachmentUrl(fileName: string): string {
   return window.myvibe.getPersonaAttachmentUrl(fileName);
@@ -566,12 +771,14 @@ function formatGatewayErrorCode(code: PersonaGatewayErrorCode): string {
 }
 
 async function reload() {
-  const [ov, cfg] = await Promise.all([
+  const [ov, cfg, repos] = await Promise.all([
     runWithErrorToast(notify, () => window.myvibe.getPersonaOverview()),
-    window.myvibe.getAiConfig().catch(() => null)
+    window.myvibe.getAiConfig().catch(() => null),
+    window.myvibe.listLocalGitRepos().catch(() => [])
   ]);
   if (ov) syncDrafts(ov);
   if (cfg) aiConfig.value = cfg;
+  if (Array.isArray(repos)) localGitRepos.value = repos;
   void window.myvibe
     .listGatewayModels({ forceRefresh: false, timeoutMs: 8000 })
     .then((cat) => {
@@ -630,9 +837,26 @@ async function changePersonaEffort(level: string) {
   }
 }
 
+function stopReflectTimer() {
+  if (reflectClockTimer) {
+    window.clearInterval(reflectClockTimer);
+    reflectClockTimer = undefined;
+  }
+}
+
 async function triggerReflectNow() {
   if (reflecting.value) return;
   reflecting.value = true;
+  liveTrace.value = null;
+  traceTab.value = "output";
+  traceOpen.value = true;
+  reflectElapsedMs.value = 0;
+  const startedAt = Date.now();
+  stopReflectTimer();
+  reflectClockTimer = window.setInterval(() => {
+    reflectElapsedMs.value = Date.now() - startedAt;
+  }, 100);
+
   try {
     const res = await runWithErrorToast(notify, () =>
       window.myvibe.reflectPersonaNow(toIpcPlain({ force: true }))
@@ -640,20 +864,77 @@ async function triggerReflectNow() {
     await reload();
     emit("refresh-status");
     if (!res) return;
+    if (res.trace) liveTrace.value = res.trace;
     if (!res.ok) {
-      notify(res.errorMessage || "画像反刍失败", true);
+      notify(res.errorMessage || "画像提炼失败", true);
       return;
     }
     if (res.reflectedCount === 0) {
-      notify("待反刍队列为空，暂无需要提炼的切片");
+      notify("待提炼队列为空，暂无需要归纳的记录");
     } else {
       notify(
-        `反刍完成（${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s）：固化 ${res.promotedCount} 条 · 观察 ${res.observedCount} 条 · 滤噪 ${res.ignoredCount} 条`
+        `提炼完成（${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s）：采纳 ${res.promotedCount} 条 · 待确认 ${res.observedCount} 条 · 滤噪 ${res.ignoredCount} 条`
       );
     }
   } finally {
+    stopReflectTimer();
     reflecting.value = false;
+    liveTrace.value = null;
   }
+}
+
+async function copyTraceForAi() {
+  const t = activeTrace.value;
+  if (!t) return;
+  const sections = [
+    `# 画像提炼追踪报告`,
+    `- 模型：${t.model || "默认"}${t.reasoningEffort ? ` (${t.reasoningEffort})` : ""}`,
+    `- 耗时：${(t.latencyMs / 1000).toFixed(2)}s · 状态：${t.status}`,
+    "",
+    "## System Prompt",
+    "```text",
+    t.systemPrompt,
+    "```",
+    "",
+    "## User Prompt（输入对话与已有画像）",
+    "```text",
+    t.userPrompt || "(空)",
+    "```",
+    "",
+    "## 模型思考过程（思维链）",
+    "```text",
+    t.reasoningContent || "(未返回独立思维链)",
+    "```",
+    "",
+    "## 模型正式输出",
+    "```json",
+    t.rawOutput || "(无)",
+    "```"
+  ];
+  try {
+    await navigator.clipboard.writeText(sections.join("\n"));
+    notify("已复制完整思考过程与提示词，可直接发给 AI 优化");
+  } catch {
+    notify("写入剪贴板失败，请手动选中复制", true);
+  }
+}
+
+async function toggleRepoPopover() {
+  if (scanningGit.value) return;
+  const next = !repoPopoverOpen.value;
+  repoPopoverOpen.value = next;
+  if (next) {
+    try {
+      localGitRepos.value = await window.myvibe.listLocalGitRepos();
+    } catch {
+      // 忽略自动发现异常
+    }
+  }
+}
+
+async function scanSelectedRepo(dirPath: string) {
+  repoPopoverOpen.value = false;
+  await runGitScan(dirPath);
 }
 
 async function runGitScan(dirPath: string) {
@@ -664,7 +945,7 @@ async function runGitScan(dirPath: string) {
     emit("refresh-status");
     if (res) {
       notify(
-        `已扫描 ${res.scannedCommits} 条提交并写入 ${res.queuedSignals} 条习惯切片，可点击「立即反刍提炼」`
+        `已扫描 ${res.scannedCommits} 条提交并写入 ${res.queuedSignals} 条线索，可点击「立即提炼」`
       );
       if (res.queuedSignals > 0) leftTab.value = "inbox";
     }
@@ -673,13 +954,14 @@ async function runGitScan(dirPath: string) {
   }
 }
 
-async function importFromGitRepo() {
+async function pickOtherGitRepo() {
+  repoPopoverOpen.value = false;
   if (!isElectron) {
     webGitInputOpen.value = !webGitInputOpen.value;
     return;
   }
   const dir = await runWithErrorToast(notify, () =>
-    window.myvibe.pickDirectory("选择本地 Git 项目提取开发习惯")
+    window.myvibe.pickDirectory("选择其他 Git 项目文件夹")
   );
   if (dir) await runGitScan(dir);
 }
@@ -795,19 +1077,35 @@ async function openDataFolder() {
 }
 
 let stopPersonaWatch: (() => void) | undefined;
+let stopReflectProgress: (() => void) | undefined;
+
+function handleOutsideRepoPopover(e: MouseEvent) {
+  if (!repoPopoverOpen.value) return;
+  const wrap = repoPopoverWrapRef.value;
+  if (wrap && !wrap.contains(e.target as Node)) {
+    repoPopoverOpen.value = false;
+  }
+}
 
 onMounted(() => {
   window.addEventListener("keydown", handleLightboxKeydown);
+  document.addEventListener("mousedown", handleOutsideRepoPopover, true);
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
     if (!profileRawEdit.value && !obsRawEdit.value) {
       void reload();
     }
   });
+  stopReflectProgress = window.myvibe.onPersonaReflectProgress((trace) => {
+    liveTrace.value = trace;
+  });
   void reload();
 });
 
 onBeforeUnmount(() => {
+  stopReflectTimer();
   window.removeEventListener("keydown", handleLightboxKeydown);
+  document.removeEventListener("mousedown", handleOutsideRepoPopover, true);
   stopPersonaWatch?.();
+  stopReflectProgress?.();
 });
 </script>

@@ -47,6 +47,7 @@ import {
   relocateVaultFileSmart,
   buildCompactPersonaPromptBlock,
   deletePendingDialogueTurn,
+  discoverLocalGitRepos,
   extractLatestTurnFromHookPayload,
   extractTurnsFromTranscriptTail,
   getPersonaAttachmentsDir,
@@ -1534,5 +1535,134 @@ describe("@myvibe/core v0.1.0", () => {
 
     deletePendingDialogueTurn(root, ovMany.dialogueTurns[0].turnId);
     assert.equal(fs.readdirSync(getPersonaAttachmentsDir(root)).length, 0);
+  });
+
+  it("streams SSE CoT & output into persona-last-trace.json, merges near-synonym rules, and discovers sibling Git repos", async () => {
+    const parentWorkspace = makeTempDir("myvibe-discover-parent-");
+    const root = path.join(parentWorkspace, "myvibe-data");
+    const siblingCodeRepo = path.join(parentWorkspace, "demo-app");
+    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(siblingCodeRepo, ".git"), { recursive: true });
+
+    const discovered = discoverLocalGitRepos(root);
+    assert.ok(discovered.some((r) => r.name === "demo-app" && r.path === path.resolve(siblingCodeRepo)));
+    assert.ok(!discovered.some((r) => r.path === path.resolve(root)));
+
+    const sseServer = http.createServer((req, res) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            data: [
+              {
+                id: "workbuddy/deepseek-v4.1-flash",
+                supported_reasoning_levels: ["none", "low", "high", "max"]
+              }
+            ]
+          })
+        );
+        return;
+      }
+      if (req.url === "/v1/chat/completions") {
+        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
+        res.write(
+          `data: ${JSON.stringify({
+            model: "workbuddy/deepseek-v4.1-flash",
+            choices: [{ delta: { reasoning_content: "1. 检查到已有同义候选，继续累计命中。" } }]
+          })}\n\n`
+        );
+        res.write(
+          `data: ${JSON.stringify({
+            model: "workbuddy/deepseek-v4.1-flash",
+            choices: [
+              {
+                delta: {
+                  content: JSON.stringify({
+                    decisions: [
+                      {
+                        action: "OBSERVE",
+                        dimension: "anti_patterns",
+                        scope: "global",
+                        rule: "界面文案保持精简，删除多余说明性文字与默认提示字样",
+                        reason: "近义规则复现"
+                      }
+                    ]
+                  })
+                }
+              }
+            ]
+          })}\n\n`
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => sseServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = sseServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    try {
+      saveAiGatewayConfig(root, {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: ["sk", "test", "sse"].join("-"),
+        defaultTextModel: "workbuddy/deepseek-v4.1-flash",
+        defaultReasoningEffort: "high"
+      });
+      savePersonaConfig(root, { enabled: true, mode: "review", autoReflectThreshold: 5 });
+
+      // 预置一条与模型返回值语义相近但措辞略有不同的观察候选
+      logPersonaObservation(
+        root,
+        {
+          signalType: "correction",
+          dimension: "anti_patterns",
+          scene: "UI 文案精简",
+          userQuote: "废话太多",
+          contextSummary: "初始观察",
+          sessionKey: "s-prev"
+        },
+        { triggerBackgroundReflect: false }
+      );
+      savePersonaMarkdown(
+        root,
+        "observations",
+        [
+          "# 开发者习惯观察候选池（OBSERVATIONS）",
+          "",
+          "## 高频雷区与禁忌",
+          '<!-- persona:{"id":"obs-near01","dimension":"anti_patterns","scope":"global","hits":1,"sessions":["s-prev"],"lastSeenAt":"2026-12-03T16:00:00Z","evidence":"initial"} -->',
+          "- `[global]` 界面文案删繁就简，去掉冗余说明与提示字样 （命中: 1）",
+          ""
+        ].join("\n")
+      );
+
+      const phases: string[] = [];
+      const res = await runPersonaReflection(root, {
+        force: true,
+        onProgress: (trace) => {
+          phases.push(trace.phase);
+        }
+      });
+
+      assert.equal(res.ok, true);
+      assert.ok(phases.includes("thinking"));
+      assert.ok(phases.includes("done"));
+      assert.ok(res.trace?.reasoningContent.includes("继续累计命中"));
+      assert.ok(res.trace?.systemPrompt.includes("防同义重复"));
+
+      const ov = getPersonaOverview(root);
+      assert.equal(ov.lastTrace?.status, "succeeded");
+      // 二元组重叠合并进原有候选（hits: 1 -> 2），不产生重复条目
+      assert.equal(ov.candidates.length, 1);
+      assert.equal(ov.candidates[0].hits, 2);
+    } finally {
+      sseServer.close();
+      clearGatewayCatalogCache();
+    }
   });
 });

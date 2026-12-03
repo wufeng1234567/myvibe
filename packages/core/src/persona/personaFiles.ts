@@ -10,7 +10,8 @@ import type {
   PersonaCandidateItem,
   PersonaDimension,
   PersonaObservationItem,
-  PersonaOverview
+  PersonaOverview,
+  PersonaReflectionTrace
 } from "../schemas/index.js";
 import {
   clearAllPendingDialogueTurns,
@@ -62,6 +63,7 @@ const DEFAULT_OBSERVATIONS_MD = [
 ].join("\n");
 
 const INBOX_FILENAME = "persona-inbox.jsonl";
+const LAST_TRACE_FILENAME = "persona-last-trace.json";
 
 export function getPersonaDir(root: string): string {
   return path.join(path.resolve(root), "persona");
@@ -77,6 +79,29 @@ export function getPersonaObservationsPath(root: string): string {
 
 export function getPersonaInboxPath(root: string): string {
   return path.join(path.resolve(root), INBOX_FILENAME);
+}
+
+export function getPersonaLastTracePath(root: string): string {
+  return path.join(path.resolve(root), LAST_TRACE_FILENAME);
+}
+
+export function readPersonaLastTrace(root: string): PersonaReflectionTrace | null {
+  const fp = getPersonaLastTracePath(root);
+  if (!fs.existsSync(fp)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(fp, "utf8")) as PersonaReflectionTrace;
+    return parsed && typeof parsed === "object" && parsed.startedAt ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePersonaLastTrace(root: string, trace: PersonaReflectionTrace): void {
+  ensureDataRepoGitignore(root);
+  const fp = getPersonaLastTracePath(root);
+  const tmpPath = `${fp}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(trace, null, 2)}\n`, "utf8");
+  fs.renameSync(tmpPath, fp);
 }
 
 export function ensurePersonaInitialized(root: string): void {
@@ -399,7 +424,8 @@ export function getPersonaOverview(root: string): PersonaOverview {
     coreBulletCount: coreEntries.length,
     estimatedTokens: estimatePersonaTokens(compactBlock),
     profilePath,
-    observationsPath
+    observationsPath,
+    lastTrace: readPersonaLastTrace(root)
   };
 }
 

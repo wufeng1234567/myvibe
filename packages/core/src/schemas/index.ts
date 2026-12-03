@@ -348,6 +348,14 @@ export interface GatewayChatRequest {
   temperature?: number;
   maxTokens?: number;
   reasoningEffort?: string;
+  /** 可选实时流式进度回调：用于前端实时透视推理模型的思维链与正式输出 */
+  onStream?: (progress: {
+    phase: "thinking" | "generating";
+    reasoningContent: string;
+    content: string;
+    elapsedMs: number;
+    model: string;
+  }) => void;
 }
 
 export interface GatewayChatResponse {
@@ -556,6 +564,41 @@ export interface PersonaRuntimeState {
   lastWarnedAt: string;
 }
 
+export interface PersonaReflectionTrace {
+  startedAt: string;
+  completedAt: string;
+  status: "running" | "succeeded" | "failed";
+  phase: "preparing" | "thinking" | "generating" | "applying" | "done" | "error";
+  model: string;
+  reasoningEffort?: string;
+  latencyMs: number;
+  inputItemCount: number;
+  systemPrompt: string;
+  userPrompt: string;
+  reasoningContent: string;
+  rawOutput: string;
+  decisions: Array<{
+    action: "IGNORE" | "OBSERVE" | "PROMOTE_CORE" | "SUPERSEDE";
+    dimension: PersonaDimension;
+    scope: string;
+    rule: string;
+    supersedesRule?: string;
+    reason?: string;
+  }>;
+  summary?: {
+    promotedCount: number;
+    observedCount: number;
+    ignoredCount: number;
+    supersededCount: number;
+  };
+  errorMessage?: string;
+}
+
+export interface DiscoveredGitRepo {
+  name: string;
+  path: string;
+}
+
 export interface PersonaOverview {
   config: PersonaConfig;
   runtime: PersonaRuntimeState;
@@ -569,6 +612,7 @@ export interface PersonaOverview {
   estimatedTokens: number;
   profilePath: string;
   observationsPath: string;
+  lastTrace?: PersonaReflectionTrace | null;
 }
 
 export interface PersonaReflectionResult {
@@ -582,4 +626,5 @@ export interface PersonaReflectionResult {
   latencyMs: number;
   errorCode?: PersonaGatewayErrorCode;
   errorMessage?: string;
+  trace?: PersonaReflectionTrace;
 }

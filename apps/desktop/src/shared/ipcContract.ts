@@ -8,6 +8,7 @@ import type {
   BrickFileEntry,
   BrickMeta,
   CustomOpenerApp,
+  DiscoveredGitRepo,
   ExportBundleOptions,
   ExportBundleResult,
   ExtractedChunk,
@@ -20,6 +21,7 @@ import type {
   PersonaConfig,
   PersonaOverview,
   PersonaReflectionResult,
+  PersonaReflectionTrace,
   PublishBrickPayload,
   PublishBrickResult,
   SaveNotePayload,
@@ -83,6 +85,7 @@ export const IPC_CHANNELS = {
   PERSONA_CLEAR_INBOX: "persona:clearInbox",
   PERSONA_LOG_EDIT_DIFF: "persona:logEditDiff",
   PERSONA_SCAN_GIT_REPO: "persona:scanGitRepo",
+  PERSONA_LIST_GIT_REPOS: "persona:listGitRepos",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -114,6 +117,7 @@ export const IPC_CHANNELS = {
 
 export const VAULT_AUTO_SYNCED_EVENT = "vault:autoSynced";
 export const PERSONA_UPDATED_EVENT = "persona:updated";
+export const PERSONA_REFLECT_PROGRESS_EVENT = "persona:reflectProgress";
 
 export type AppMenuKey = "app" | "edit" | "view";
 
@@ -354,6 +358,10 @@ export interface IpcContract {
   [IPC_CHANNELS.PERSONA_SCAN_GIT_REPO]: {
     args: [repoDir: string];
     result: { scannedCommits: number; queuedSignals: number; summary: string[] };
+  };
+  [IPC_CHANNELS.PERSONA_LIST_GIT_REPOS]: {
+    args: [];
+    result: DiscoveredGitRepo[];
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];

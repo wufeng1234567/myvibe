@@ -18,6 +18,7 @@ export const LOCAL_MACHINE_IGNORED_FILES = [
   "persona-config.json",
   "persona-inbox.jsonl",
   "persona-runtime.json",
+  "persona-last-trace.json",
   "persona-streams/",
   "persona.lock"
 ] as const;
