@@ -82,6 +82,26 @@
       @close="newFolderOpen = false"
       @confirm="doCreateNewFolder"
     />
+
+    <!-- Web 调试模式下粘贴新路径完成同目录批量重定位 -->
+    <div v-if="relocateModalOpen" class="modal-mask" @click.self="relocateModalOpen = false">
+      <div class="modal-card">
+        <h3 style="margin: 0 0 8px; font-size: 15px">重新关联原件</h3>
+        <div class="meta-line" style="margin-bottom: 10px">
+          请输入该文件移动后的新绝对路径，将自动扫描并批量修复同目录下其余断链文件：
+        </div>
+        <input
+          v-model="relocatePathDraft"
+          class="input"
+          placeholder="例如：D:\资料\新目录\示例.pdf"
+          @keydown.enter="confirmWebRelocate"
+        />
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px">
+          <button type="button" class="btn" @click="relocateModalOpen = false">取消</button>
+          <button type="button" class="btn btn-primary" @click="confirmWebRelocate">确认重定位</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -132,8 +152,11 @@ const newFileOpen = ref(false);
 const newFileTarget = ref<{ isManaged: boolean; dirPath: string; label: string } | null>(null);
 const newFolderOpen = ref(false);
 const newFolderTarget = ref<{ isManaged: boolean; dirPath: string; label: string } | null>(null);
+const relocateModalOpen = ref(false);
+const relocatePathDraft = ref("");
 const foldersVersion = ref(0);
 let reloadSeq = 0;
+let stopAutoSyncListener: (() => void) | undefined;
 
 function clearSelection() {
   stageFullscreen.value = false;
@@ -363,8 +386,10 @@ async function runHealthCheck() {
   const report = await runWithErrorToast(notify, () => window.myvibe.refreshVaultHealth());
   if (!report) return;
   await reloadList();
-  if (selectedId.value) await selectItem(selectedId.value);
-  notify(`已校验 ${report.checked} 项：更新 ${report.reindexed} 项，断链 ${report.missing} 项`);
+  emit("refresh-status");
+  if (selectedId.value) await selectItem(selectedId.value, activeMatchedLocator.value);
+  const addedPart = report.added ? `新增 ${report.added} 项，` : "";
+  notify(`已校验 ${report.checked} 项：${addedPart}更新 ${report.reindexed} 项，断链 ${report.missing} 项`);
 }
 
 async function saveInline() {
@@ -459,16 +484,38 @@ async function locateInFolder(id: string) {
   await runWithErrorToast(notify, () => window.myvibe.revealAsset(id));
 }
 
+async function executeSmartRelocate(id: string, newPath: string) {
+  const res = await runWithErrorToast(notify, () => window.myvibe.relocateVaultSmart(id, newPath));
+  if (!res) return;
+  await selectItem(id, activeMatchedLocator.value);
+  await reloadList();
+  emit("refresh-status");
+  if (res.batchFixedCount > 0) {
+    notify(`已重新关联原件，并自动修复同目录下 ${res.batchFixedCount} 个断链文件`);
+  } else {
+    notify("已重新关联原件");
+  }
+}
+
 async function relocateCurrent() {
   if (!detail.value) return;
   const id = detail.value.asset.id;
+  if (window.myvibe.isElectron === false) {
+    relocatePathDraft.value = detail.value.asset.resolvedPath || "";
+    relocateModalOpen.value = true;
+    return;
+  }
   const picked = await runWithErrorToast(notify, () => window.myvibe.pickFiles());
   if (!picked || picked.length === 0) return;
-  const relocated = await runWithErrorToast(notify, () => window.myvibe.relocateVaultFile(id, picked[0]));
-  if (!relocated) return;
-  await selectItem(id);
-  await reloadList();
-  notify("已重新关联原件");
+  await executeSmartRelocate(id, picked[0]);
+}
+
+async function confirmWebRelocate() {
+  if (!detail.value) return;
+  const targetPath = relocatePathDraft.value.trim();
+  if (!targetPath) return;
+  relocateModalOpen.value = false;
+  await executeSmartRelocate(detail.value.asset.id, targetPath);
 }
 
 async function removeCurrent() {
@@ -493,11 +540,19 @@ function onWindowKeyDown(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener("paste", onWindowPaste);
   window.addEventListener("keydown", onWindowKeyDown);
+  stopAutoSyncListener = window.myvibe.onVaultAutoSynced((report) => {
+    void reloadList();
+    emit("refresh-status");
+    if ((report.added || 0) > 0) {
+      notify(`监听目录自动同步：新增 ${report.added} 项`);
+    }
+  });
   void reloadList();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("paste", onWindowPaste);
   window.removeEventListener("keydown", onWindowKeyDown);
+  stopAutoSyncListener?.();
 });
 </script>

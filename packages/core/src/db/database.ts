@@ -15,7 +15,7 @@ const MAX_FTS_INPUT_CHARS = 120_000;
 const MAX_FTS_TOKENS = 40_000;
 
 /** 当前 SQLite 数据库 Schema 版本号（配合 PRAGMA user_version 与 schema_migrations 审计表做事务升级） */
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 interface SchemaMigration {
   version: number;
@@ -24,6 +24,14 @@ interface SchemaMigration {
 }
 
 const dbPool = new Map<string, DatabaseSync>();
+const closeCleanupHooks = new Set<() => void>();
+
+export function registerDbCloseCleanup(hook: () => void): () => void {
+  closeCleanupHooks.add(hook);
+  return () => {
+    closeCleanupHooks.delete(hook);
+  };
+}
 
 function formatPreview(markdown: string): string {
   return String(markdown || "").replace(/\s+/g, " ").trim().slice(0, 140);
@@ -92,6 +100,22 @@ const SCHEMA_MIGRATIONS: ReadonlyArray<SchemaMigration> = [
           insStmt.run(r.asset_id, r.title_tokens, r.tags_tokens, r.companion_tokens, trimmedBody);
         }
       }
+    }
+  },
+  {
+    version: 3,
+    name: "create_watched_folders_table",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS watched_folders (
+          dir_path TEXT PRIMARY KEY,
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          recursive INTEGER NOT NULL DEFAULT 1,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          last_synced_at TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
     }
   }
 ];
@@ -167,6 +191,15 @@ function initSchema(db: DatabaseSync, root: string): void {
       companion_tokens,
       body_tokens
     );
+
+    CREATE TABLE IF NOT EXISTS watched_folders (
+      dir_path TEXT PRIMARY KEY,
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      recursive INTEGER NOT NULL DEFAULT 1,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_synced_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   const currentVersion = getSchemaVersion(db);
@@ -230,6 +263,13 @@ export function closeDatabase(root: string): void {
 }
 
 export function closeAllDatabases(): void {
+  for (const hook of [...closeCleanupHooks]) {
+    try {
+      hook();
+    } catch {
+      // Ignore watcher cleanup errors
+    }
+  }
   for (const [key, db] of dbPool.entries()) {
     try {
       db.close();

@@ -23,12 +23,14 @@ import {
   ingestVaultFile,
   ingestVaultMixedPaths,
   listVaultFiles,
+  listWatchedFolders,
   publishBrick,
   readFileChunk,
   recallContext,
   reconcileDiskAssetsToDb,
   refreshVaultHealth,
   relocateVaultFile,
+  relocateVaultFileSmart,
   saveCompanionNote,
   saveCustomOpener,
   saveLightTextContent,
@@ -654,5 +656,53 @@ describe("@myvibe/core v0.1.0", () => {
     const migratedAsset = listVaultFiles(legacyRoot).items.find((i) => i.id === "doc_legacy_1");
     assert.ok(migratedAsset);
     assert.equal(migratedAsset.companionPreview, "旧版伴生备注回填内容");
+  });
+
+  it("auto-registers watched linked folders for incremental sync and smart-relocates sibling broken links", async () => {
+    const root = makeTempDir("myvibe-watch-relocate-");
+    const folderOld = makeTempDir("myvibe-src-old-");
+    const folderNew = makeTempDir("myvibe-src-new-");
+    fs.mkdirSync(path.join(folderOld, "sub"), { recursive: true });
+
+    const f1 = path.join(folderOld, "alpha.md");
+    const f2 = path.join(folderOld, "beta.txt");
+    const f3 = path.join(folderOld, "sub", "gamma.md");
+    fs.writeFileSync(f1, "# Alpha\nWatchAlphaToken\n", "utf8");
+    fs.writeFileSync(f2, "WatchBetaToken\n", "utf8");
+    fs.writeFileSync(f3, "# Gamma\nWatchGammaToken\n", "utf8");
+
+    const ing = await ingestVaultMixedPaths(root, {
+      paths: [folderOld],
+      sourceMode: "linked",
+      tags: ["自动同步"]
+    });
+    assert.equal(ing.imported.length, 3);
+    assert.equal(listWatchedFolders(root).length, 1);
+
+    // 在原受监听外链目录下新增一个文件，巡检应自动增量入库并可检索
+    const f4 = path.join(folderOld, "delta.md");
+    fs.writeFileSync(f4, "# Delta\nFreshWatchedFileToken991\n", "utf8");
+    const syncHealth = await refreshVaultHealth(root);
+    assert.equal(syncHealth.added, 1);
+    assert.equal(searchVault(root, { query: "FreshWatchedFileToken991" }).length, 1);
+
+    // 模拟整个文件夹搬家：先移动到新目录，再刷新健康状态标为 missing_source
+    fs.renameSync(f1, path.join(folderNew, "alpha.md"));
+    fs.renameSync(f2, path.join(folderNew, "beta.txt"));
+    fs.mkdirSync(path.join(folderNew, "sub"), { recursive: true });
+    fs.renameSync(f3, path.join(folderNew, "sub", "gamma.md"));
+    fs.renameSync(f4, path.join(folderNew, "delta.md"));
+
+    const brokenReport = await refreshVaultHealth(root);
+    assert.equal(brokenReport.missing, 4);
+
+    // 仅手动重定位第 1 个文件，其余同目录下 3 个兄弟文件（含子目录 sub/gamma.md）应自动批量修复
+    const alphaItem = listVaultFiles(root).items.find((i) => i.title === "alpha.md")!;
+    const smartRes = await relocateVaultFileSmart(root, alphaItem.id, path.join(folderNew, "alpha.md"));
+    assert.equal(smartRes.asset.indexStatus, "ready");
+    assert.equal(smartRes.batchFixedCount, 3);
+
+    const afterItems = listVaultFiles(root).items;
+    assert.ok(afterItems.every((i) => i.indexStatus === "ready"));
   });
 });

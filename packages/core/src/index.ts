@@ -9,6 +9,7 @@ export {
   closeDatabase,
   getDatabase,
   getSchemaVersion,
+  registerDbCloseCleanup,
   tokenizeForFts,
   buildFtsMatchQueries
 } from "./db/database.js";
@@ -105,14 +106,23 @@ export {
   ingestVaultMixedPaths,
   listVaultCustomFolders,
   listVaultFiles,
+  listWatchedFolders,
   normalizeCandidatePath,
   readFileChunk,
   refreshVaultHealth,
+  registerWatchedFolder,
   relocateVaultFile,
+  relocateVaultFileSmart,
+  removeWatchedFolder,
   saveCompanionNote,
   saveLightTextContent,
-  searchVault
+  searchVault,
+  syncWatchedFolders
 } from "./vault/vaultStore.js";
+export {
+  startVaultFolderWatcher,
+  type VaultFolderWatcherHandle
+} from "./vault/folderWatcher.js";
 export {
   clearDefaultOpenerForExt,
   getPreferredOpenerForExt,

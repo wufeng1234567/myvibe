@@ -54,7 +54,9 @@ export function ensureBrowserBridge(): void {
     saveCompanionNote: (id, markdown, tags) =>
       postBridge(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
     relocateVaultFile: (id, newPath) => postBridge(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
+    relocateVaultSmart: (id, newPath) => postBridge(IPC_CHANNELS.VAULT_RELOCATE_SMART, id, newPath),
     deleteVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_DELETE, id),
+    onVaultAutoSynced: () => () => {},
     createVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
     listFolders: () => postBridge(IPC_CHANNELS.FOLDERS_LIST),
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),

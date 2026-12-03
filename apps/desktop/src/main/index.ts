@@ -4,7 +4,6 @@
  * 启动期对账 SQLite、配置中文原生菜单以及强类型混合全文/子串检索 IPC 通道。
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
@@ -57,12 +56,15 @@ import {
   reconcileDiskAssetsToDb,
   refreshVaultHealth,
   relocateVaultFile,
+  relocateVaultFileSmart,
   saveCompanionNote,
   saveCustomOpener,
   saveLightTextContent,
   saveNote,
   searchVault,
-  type VaultAsset
+  startVaultFolderWatcher,
+  type VaultAsset,
+  type VaultFolderWatcherHandle
 } from "@myvibe/core";
 import {
   type AppMenuKey,
@@ -72,7 +74,8 @@ import {
   type OpenerOption,
   type OpenWithResolveResult,
   type QuickDefaultOpener,
-  type CachedOpenWithResult
+  type CachedOpenWithResult,
+  VAULT_AUTO_SYNCED_EVENT
 } from "../shared/ipcContract.js";
 import {
   launchFileWithApplication,
@@ -114,6 +117,7 @@ function resolveDataRoot(): string {
 }
 
 const MYVIBE_HOME = resolveDataRoot();
+let vaultWatcher: VaultFolderWatcherHandle | null = null;
 
 function handleIpc<K extends IpcChannel>(
   channel: K,
@@ -674,9 +678,17 @@ function registerIpcHandlers(): void {
     }
     return results;
   });
-  handleIpc(IPC_CHANNELS.VAULT_INGEST_MIXED, (payload) => ingestVaultMixedPaths(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_INGEST_MIXED, async (payload) => {
+    const res = await ingestVaultMixedPaths(MYVIBE_HOME, payload);
+    vaultWatcher?.refreshWatchers();
+    return res;
+  });
   handleIpc(IPC_CHANNELS.VAULT_INGEST_BUFFERS, (payload) => ingestVaultBuffers(MYVIBE_HOME, payload));
-  handleIpc(IPC_CHANNELS.VAULT_INGEST_DIR, (payload) => ingestVaultDirectory(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_INGEST_DIR, async (payload) => {
+    const res = await ingestVaultDirectory(MYVIBE_HOME, payload);
+    vaultWatcher?.refreshWatchers();
+    return res;
+  });
   handleIpc(IPC_CHANNELS.VAULT_REFRESH_HEALTH, () => refreshVaultHealth(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.VAULT_SAVE_INLINE, (id, content) => saveLightTextContent(MYVIBE_HOME, id, content));
   handleIpc(IPC_CHANNELS.VAULT_GET_COMPANION, (id) => getCompanionNote(MYVIBE_HOME, id));
@@ -684,6 +696,7 @@ function registerIpcHandlers(): void {
     saveCompanionNote(MYVIBE_HOME, id, markdown, tags)
   );
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE, (id, newPath) => relocateVaultFile(MYVIBE_HOME, id, newPath));
+  handleIpc(IPC_CHANNELS.VAULT_RELOCATE_SMART, (id, newPath) => relocateVaultFileSmart(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createVaultTextFile(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
@@ -950,6 +963,13 @@ void app.whenReady().then(() => {
   registerAssetProtocol();
   installChineseApplicationMenu();
   registerIpcHandlers();
+  vaultWatcher = startVaultFolderWatcher(MYVIBE_HOME, (report) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(VAULT_AUTO_SYNCED_EVENT, report);
+      }
+    }
+  });
   createWindow();
 
   app.on("activate", () => {
@@ -958,6 +978,8 @@ void app.whenReady().then(() => {
 });
 
 app.on("before-quit", () => {
+  vaultWatcher?.stop();
+  vaultWatcher = null;
   closeAllDatabases();
 });
 

@@ -437,7 +437,8 @@ export async function ingestVaultMixedPaths(
     recursive?: boolean;
   }
 ): Promise<{ imported: VaultAsset[]; skipped: string[]; folderCount: number }> {
-  const expanded = expandVaultInputPaths(payload.paths, { recursive: payload.recursive !== false });
+  const recursive = payload.recursive !== false;
+  const expanded = expandVaultInputPaths(payload.paths, { recursive });
   const imported: VaultAsset[] = [];
   const skipped = [...expanded.invalidPaths];
 
@@ -458,6 +459,22 @@ export async function ingestVaultMixedPaths(
       imported.push(asset);
     } catch {
       skipped.push(entry.filePath);
+    }
+  }
+
+  // 外链模式导入文件夹时，自动登记为受监听外部目录以支持后续增量同步
+  if (payload.sourceMode === "linked") {
+    for (const raw of payload.paths) {
+      const candidate = normalizeCandidatePath(raw);
+      if (!candidate) continue;
+      const abs = path.resolve(candidate);
+      try {
+        if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
+          registerWatchedFolder(root, abs, { tags: payload.tags || [], recursive });
+        }
+      } catch {
+        // 忽略权限异常
+      }
     }
   }
 
@@ -599,7 +616,149 @@ export async function getVaultFileDetail(root: string, id: string): Promise<Vaul
   return { asset, companionMarkdown, inlineContent, preview, chunks };
 }
 
-/** 全量巡检文件台原件状态：更新断链标记并对发生修改的外部文件增量重建全文索引 */
+function normalizePathKey(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/** 登记外部受监听目录（存在则刷新标签与递归设置） */
+export function registerWatchedFolder(
+  root: string,
+  dirPath: string,
+  { tags = [], recursive = true }: { tags?: string[]; recursive?: boolean } = {}
+): WatchedVaultFolder {
+  const absDir = path.resolve(normalizeCandidatePath(dirPath));
+  if (!absDir || !fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
+    throw new Error(`Watched directory does not exist: "${absDir}"`);
+  }
+  const db = getDatabase(root);
+  const now = new Date().toISOString();
+  const cleanTags = [...new Set(tags.map((t) => String(t).trim()).filter(Boolean))];
+  const existing = db
+    .prepare("SELECT created_at FROM watched_folders WHERE dir_path = ?")
+    .get(absDir) as { created_at: string } | undefined;
+
+  db.prepare(
+    `INSERT OR REPLACE INTO watched_folders (
+      dir_path, tags_json, recursive, enabled, last_synced_at, created_at
+    ) VALUES (?, ?, ?, 1, ?, ?)`
+  ).run(absDir, JSON.stringify(cleanTags), recursive ? 1 : 0, now, existing?.created_at || now);
+
+  return {
+    dirPath: absDir,
+    tags: cleanTags,
+    recursive,
+    enabled: true,
+    lastSyncedAt: now,
+    createdAt: existing?.created_at || now
+  };
+}
+
+/** 列出当前所有已登记的外部监听目录 */
+export function listWatchedFolders(root: string): WatchedVaultFolder[] {
+  const db = getDatabase(root);
+  const rows = db
+    .prepare("SELECT dir_path, tags_json, recursive, enabled, last_synced_at, created_at FROM watched_folders ORDER BY created_at DESC")
+    .all() as Array<{
+    dir_path: string;
+    tags_json: string;
+    recursive: number;
+    enabled: number;
+    last_synced_at: string;
+    created_at: string;
+  }>;
+
+  return rows.map((r) => {
+    let parsedTags: string[] = [];
+    try {
+      const arr = JSON.parse(r.tags_json || "[]") as unknown;
+      if (Array.isArray(arr)) parsedTags = arr.map((x) => String(x));
+    } catch {
+      parsedTags = [];
+    }
+    return {
+      dirPath: r.dir_path,
+      tags: parsedTags,
+      recursive: Boolean(r.recursive),
+      enabled: Boolean(r.enabled),
+      lastSyncedAt: r.last_synced_at,
+      createdAt: r.created_at
+    };
+  });
+}
+
+/** 取消监听指定外部目录（保留已入库文件索引，仅移除监听登记） */
+export function removeWatchedFolder(root: string, dirPath: string): { removed: boolean } {
+  const db = getDatabase(root);
+  const absDir = path.resolve(normalizeCandidatePath(dirPath));
+  const res = db.prepare("DELETE FROM watched_folders WHERE dir_path = ?").run(absDir);
+  return { removed: Number(res.changes || 0) > 0 };
+}
+
+/** 扫描所有已登记外链监听目录并增量入库磁盘新增文件 */
+export async function syncWatchedFolders(
+  root: string,
+  onlyDirPath?: string
+): Promise<{ added: number; watchedFolders: number }> {
+  const db = getDatabase(root);
+  const allFolders = listWatchedFolders(root).filter((f) => f.enabled);
+  const targetKey = onlyDirPath ? normalizePathKey(onlyDirPath) : null;
+  const targets = targetKey
+    ? allFolders.filter((f) => normalizePathKey(f.dirPath) === targetKey)
+    : allFolders;
+
+  if (targets.length === 0) {
+    return { added: 0, watchedFolders: allFolders.length };
+  }
+
+  const linkedRows = db
+    .prepare("SELECT file_path FROM assets WHERE kind = 'file' AND source_mode = 'linked'")
+    .all() as Array<{ file_path: string }>;
+  const existingKeys = new Set(linkedRows.map((r) => normalizePathKey(r.file_path)));
+
+  let added = 0;
+  const now = new Date().toISOString();
+  const updateSynced = db.prepare("UPDATE watched_folders SET last_synced_at = ? WHERE dir_path = ?");
+
+  for (const wf of targets) {
+    if (!fs.existsSync(wf.dirPath)) continue;
+    try {
+      if (!fs.statSync(wf.dirPath).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+
+    const expanded = expandVaultInputPaths([wf.dirPath], { recursive: wf.recursive });
+    for (const entry of expanded.files) {
+      const k = normalizePathKey(entry.filePath);
+      if (existingKeys.has(k)) continue;
+
+      try {
+        const mergedTags = [...wf.tags];
+        if (entry.folderRoot) {
+          const folderName = path.basename(entry.folderRoot);
+          if (folderName) mergedTags.push(folderName);
+        }
+        const hasNestedDir = Boolean(entry.relSubPath && entry.relSubPath.includes("/"));
+        await ingestVaultFile(root, {
+          sourcePath: entry.filePath,
+          sourceMode: "linked",
+          title: hasNestedDir ? entry.relSubPath : undefined,
+          tags: mergedTags
+        });
+        existingKeys.add(k);
+        added += 1;
+      } catch {
+        // 单文件同步异常不阻塞整组目录
+      }
+    }
+    updateSynced.run(now, wf.dirPath);
+  }
+
+  return { added, watchedFolders: allFolders.length };
+}
+
+/** 全量巡检文件台原件状态：更新断链标记、对修改文件增量重建索引，并同步监听外链目录新增文件 */
 export async function refreshVaultHealth(root: string): Promise<VaultHealthReport> {
   const db = getDatabase(root);
   const rows = db
@@ -638,7 +797,14 @@ export async function refreshVaultHealth(root: string): Promise<VaultHealthRepor
     }
   }
 
-  return { checked, missing, reindexed };
+  const synced = await syncWatchedFolders(root);
+  return {
+    checked,
+    missing,
+    reindexed,
+    added: synced.added,
+    watchedFolders: synced.watchedFolders
+  };
 }
 
 export function getVaultAssetPath(
@@ -883,6 +1049,75 @@ export async function relocateVaultFile(root: string, id: string, newPath: strin
     body: extracted.fullText
   });
   return asset;
+}
+
+/**
+ * 智能同目录批量重定位：
+ * 修复某个断链文件后，自动推导旧目录与新目录的祖先映射关系（最多向上 3 级目录），
+ * 自动修复同一搬家目录下其余仍然存在对应文件的断链兄弟条目。
+ */
+export async function relocateVaultFileSmart(
+  root: string,
+  id: string,
+  newPath: string
+): Promise<SmartRelocateResult> {
+  const db = getDatabase(root);
+  const origRow = querySingleBatchedRow(db, id);
+  if (!origRow) throw new Error(`Vault file "${id}" not found.`);
+  const oldResolved = resolveVaultSourcePath(
+    root,
+    String(origRow.source_mode) as SourceMode,
+    String(origRow.file_path)
+  );
+
+  const primary = await relocateVaultFile(root, id, newPath);
+
+  const prefixPairs: Array<{ oldPrefix: string; newPrefix: string }> = [];
+  let curOld = path.dirname(oldResolved);
+  let curNew = path.dirname(primary.resolvedPath);
+  for (let level = 0; level < 3; level += 1) {
+    if (curOld.length < 4 || path.dirname(curOld) === curOld) break;
+    prefixPairs.push({ oldPrefix: curOld, newPrefix: curNew });
+    curOld = path.dirname(curOld);
+    curNew = path.dirname(curNew);
+  }
+
+  const missingRows = db
+    .prepare(
+      "SELECT id, file_path FROM assets WHERE kind = 'file' AND source_mode = 'linked' AND index_status = 'missing_source' AND id != ?"
+    )
+    .all(id) as Array<{ id: string; file_path: string }>;
+
+  const batchFixedIds: string[] = [];
+  for (const sibling of missingRows) {
+    const siblingOld = path.resolve(sibling.file_path);
+    const siblingOldKey = normalizePathKey(siblingOld);
+
+    for (const pair of prefixPairs) {
+      const oldPrefixKey = normalizePathKey(pair.oldPrefix);
+      const sep = path.sep;
+      const withSep = oldPrefixKey.endsWith(sep) ? oldPrefixKey : `${oldPrefixKey}${sep}`;
+      if (!siblingOldKey.startsWith(withSep)) continue;
+
+      const rel = siblingOld.slice(pair.oldPrefix.length).replace(/^[\\/]+/, "");
+      const candidateNew = path.resolve(pair.newPrefix, rel);
+      try {
+        if (fs.existsSync(candidateNew) && fs.statSync(candidateNew).isFile()) {
+          await relocateVaultFile(root, sibling.id, candidateNew);
+          batchFixedIds.push(sibling.id);
+          break;
+        }
+      } catch {
+        // 单条修复失败不影响其余兄弟文件
+      }
+    }
+  }
+
+  return {
+    asset: primary,
+    batchFixedCount: batchFixedIds.length,
+    batchFixedIds
+  };
 }
 
 export function deleteVaultFile(

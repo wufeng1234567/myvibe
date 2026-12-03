@@ -2,8 +2,15 @@
  * Electron Preload 上下文隔离桥：
  * 向渲染进程暴露受控、端到端强类型的 `window.myvibe` API、拖拽物理路径解析与只读原件流地址构造。
  */
+import type { VaultHealthReport } from "@myvibe/core";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { type AppMenuKey, IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
+import {
+  type AppMenuKey,
+  IPC_CHANNELS,
+  type IpcChannel,
+  type IpcContract,
+  VAULT_AUTO_SYNCED_EVENT
+} from "../shared/ipcContract.js";
 
 function invokeIpc<K extends IpcChannel>(
   channel: K,
@@ -50,7 +57,18 @@ const api = {
   saveCompanionNote: (id: string, markdown: string, tags?: string[]) =>
     invokeIpc(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
   relocateVaultFile: (id: string, newPath: string) => invokeIpc(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
+  relocateVaultSmart: (id: string, newPath: string) =>
+    invokeIpc(IPC_CHANNELS.VAULT_RELOCATE_SMART, id, newPath),
   deleteVaultFile: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DELETE, id),
+  onVaultAutoSynced: (callback: (report: VaultHealthReport) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, report: VaultHealthReport) => {
+      callback(report);
+    };
+    ipcRenderer.on(VAULT_AUTO_SYNCED_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(VAULT_AUTO_SYNCED_EVENT, listener);
+    };
+  },
   createVaultTextFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_CREATE_TEXT]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
   listFolders: () => invokeIpc(IPC_CHANNELS.FOLDERS_LIST),

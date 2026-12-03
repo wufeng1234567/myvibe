@@ -168,6 +168,7 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.VAULT_SAVE_COMPANION]: (id, markdown, tags) =>
               core.saveCompanionNote(root, id, markdown, tags),
             [IPC_CHANNELS.VAULT_RELOCATE]: (id, newPath) => core.relocateVaultFile(root, id, newPath),
+            [IPC_CHANNELS.VAULT_RELOCATE_SMART]: (id, newPath) => core.relocateVaultFileSmart(root, id, newPath),
             [IPC_CHANNELS.VAULT_DELETE]: (id) => core.deleteVaultFile(root, id),
             [IPC_CHANNELS.VAULT_CREATE_TEXT]: (payload) => core.createVaultTextFile(root, payload),
             [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),

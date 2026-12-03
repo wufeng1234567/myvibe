@@ -15,6 +15,7 @@ import type {
   PublishBrickResult,
   SaveNotePayload,
   SaveNoteResult,
+  SmartRelocateResult,
   SourceMode,
   VaultAsset,
   VaultFileDetail,
@@ -42,6 +43,7 @@ export const IPC_CHANNELS = {
   VAULT_GET_COMPANION: "vault:getCompanion",
   VAULT_SAVE_COMPANION: "vault:saveCompanion",
   VAULT_RELOCATE: "vault:relocate",
+  VAULT_RELOCATE_SMART: "vault:relocateSmart",
   VAULT_DELETE: "vault:delete",
   VAULT_CREATE_TEXT: "vault:createText",
   FOLDERS_LIST: "folders:list",
@@ -72,6 +74,8 @@ export const IPC_CHANNELS = {
   DIALOG_PICK_FILES: "dialog:pickFiles",
   DIALOG_PICK_DIRECTORY: "dialog:pickDirectory"
 } as const;
+
+export const VAULT_AUTO_SYNCED_EVENT = "vault:autoSynced";
 
 export type AppMenuKey = "app" | "edit" | "view";
 
@@ -201,6 +205,10 @@ export interface IpcContract {
   [IPC_CHANNELS.VAULT_RELOCATE]: {
     args: [id: string, newPath: string];
     result: VaultAsset;
+  };
+  [IPC_CHANNELS.VAULT_RELOCATE_SMART]: {
+    args: [id: string, newPath: string];
+    result: SmartRelocateResult;
   };
   [IPC_CHANNELS.VAULT_DELETE]: {
     args: [id: string];
