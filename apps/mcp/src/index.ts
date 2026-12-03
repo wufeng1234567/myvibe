@@ -16,6 +16,7 @@ import {
 import { registerAiTools } from "./tools/aiTools.js";
 import { registerBricksTools } from "./tools/bricksTools.js";
 import { registerNotesTools } from "./tools/notesTools.js";
+import { registerPersonaTools } from "./tools/personaTools.js";
 import { registerSecurityTools } from "./tools/securityTools.js";
 import { registerVaultTools } from "./tools/vaultTools.js";
 import { buildServerInstructions } from "./utils/response.js";
@@ -49,6 +50,7 @@ registerNotesTools(server, MYVIBE_HOME);
 registerVaultTools(server, MYVIBE_HOME);
 registerSecurityTools(server, MYVIBE_HOME);
 registerAiTools(server, MYVIBE_HOME);
+registerPersonaTools(server, MYVIBE_HOME);
 
 function cleanup(): void {
   closeAllDatabases();

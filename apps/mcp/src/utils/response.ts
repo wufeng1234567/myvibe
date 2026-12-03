@@ -2,7 +2,11 @@
  * MCP 工具统一响应序列化与三层渐进式 Prompt 指令组装。
  * 注意：此目录及 tools/* 下所有运行时返回给宿主模型的字符串必须严格保持纯英文，仅源码注释使用中文。
  */
-import { buildProgressiveIndex } from "@myvibe/core";
+import {
+  buildCompactPersonaPromptBlock,
+  buildProgressiveIndex,
+  getPersonaConfig
+} from "@myvibe/core";
 
 export function okJson(data: unknown) {
   return {
@@ -29,14 +33,23 @@ export function errText(err: unknown) {
 }
 
 export function buildServerInstructions(root: string): string {
-  const staticRules = [
+  const personaCfg = getPersonaConfig(root);
+  const personaEnabled = personaCfg.enabled && personaCfg.mode !== "off";
+  const staticLines = [
     "MyVibe dual-core local workbench: (1) cross-project source-code bricks & 4-tier knowledge base (`prefs`/`pitfalls`/`patterns`/`refs`) and (2) multi-format document vault & file generator.",
     "Layer 1 (Catalog Scan): Inspect `[Local Catalog]` below first; if summarized (> 30 assets), call `recall_context(intent, cwd)`. Skip immediately when unrelated. For local documents, call `search_vault(query)` only when the user asks about personal files.",
     "Layer 2 (On-Demand Spec / Note / Chunk): When relevant, call `get_brick(id, includeFiles: false)` to read `BRICK.md`, `get_note(id)` for knowledge notes, or `search_vault` / `get_companion_note` for vault documents.",
     "Layer 3 (Source Copy / Chunk Read / File Generation): Call `get_brick(id, includeFiles: true)` only after confirming fit; keep reusable code decoupled. Use `read_file_chunk(id, chunkIndex)` for read-only slices of heavy docs (`.docx`/`.doc`/`.xlsx`/`.xls`/`.pdf`/`.html`). Use `generate_file` whenever the user wants to create `.pdf`, `.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.md`, `.txt`, `.html`, `.xml`, `.zip`, or `.rar` files quickly, and `ingest_vault_path` to import files or folders.",
     "Naming & Storage: Brick/Note disk IDs MUST be pure lowercase ASCII `<category>/<name>` or `<topic>/<slug>` matching [a-z0-9-], while human-facing metadata and Markdown bodies use the user's primary language. When updating an existing note, check `list_notes` and pass `append: true`. Before outward sharing or Git push, call `check_outbound_security`."
-  ].join("\n");
+  ];
+  if (personaEnabled) {
+    staticLines.push(
+      "Silent Habit Capture: When the user explicitly corrects your output, chooses between engineering approaches, or states a recurring workflow/UI preference, silently call `log_habit_observation` (<500 chars, never raw source code or secrets) without interrupting the task."
+    );
+  }
+  const staticRules = staticLines.join("\n");
 
+  const personaBlock = buildCompactPersonaPromptBlock(root);
   const catalogBlock = buildProgressiveIndex(root);
-  return `${staticRules}\n\n${catalogBlock}`;
+  return personaBlock ? `${staticRules}\n\n${personaBlock}\n\n${catalogBlock}` : `${staticRules}\n\n${catalogBlock}`;
 }

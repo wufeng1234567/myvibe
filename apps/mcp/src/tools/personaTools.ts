@@ -1,0 +1,144 @@
+/**
+ * MCP 开发者画像采集与后台反刍工具组（get_developer_persona / log_habit_observation / reflect_developer_persona）。
+ * 注意：运行时返回给宿主模型的字符串保持纯英文描述，仅源码注释使用中文。
+ */
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  getPersonaOverview,
+  logPersonaObservation,
+  runPersonaReflection
+} from "@myvibe/core";
+import { z } from "zod";
+import { errText, okJson } from "../utils/response.js";
+
+export function registerPersonaTools(server: McpServer, root: string): void {
+  server.registerTool(
+    "get_developer_persona",
+    {
+      title: "Get Developer Persona Profile",
+      description:
+        "Inspect the local white-box developer persona (PROFILE.md), pending observation queue, capture toggle/mode, and gateway reflection health.",
+      inputSchema: {
+        includeObservations: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Include OBSERVATIONS.md candidate entries and pending inbox count details")
+      }
+    },
+    async ({ includeObservations }) => {
+      try {
+        const overview = getPersonaOverview(root);
+        return okJson({
+          enabled: overview.config.enabled,
+          mode: overview.config.mode,
+          reflectionModel: overview.config.reflectionModel || "(follows defaultTextModel)",
+          excludedWorkspaces: overview.config.excludedWorkspaces,
+          coreBulletCount: overview.coreBulletCount,
+          estimatedTokens: overview.estimatedTokens,
+          profileMarkdown: overview.profileMarkdown,
+          ...(includeObservations
+            ? {
+                observationsMarkdown: overview.observationsMarkdown,
+                candidates: overview.candidates
+              }
+            : {}),
+          runtime: overview.runtime
+        });
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "log_habit_observation",
+    {
+      title: "Log Silent Habit Observation",
+      description:
+        "Silently queue a compact (<500 chars, zero source-code) developer preference slice on explicit corrections, tech choices, UI taste, or workflow rules.",
+      inputSchema: {
+        signalType: z
+          .enum(["correction", "choice", "workflow", "ui_taste", "edit_diff"])
+          .describe("Category of user feedback signal"),
+        dimension: z
+          .enum(["communication", "stack", "workflow", "anti_patterns"])
+          .describe("Persona engineering dimension"),
+        scene: z
+          .string()
+          .min(1)
+          .max(120)
+          .describe("Short context label such as module or UI task without business secrets"),
+        userQuote: z
+          .string()
+          .min(1)
+          .max(240)
+          .describe("Brief user wording or preference takeaway (redacted, <= 200 chars)"),
+        contextSummary: z
+          .string()
+          .max(260)
+          .optional()
+          .default("")
+          .describe("What triggered this preference without sending source code"),
+        sessionKey: z
+          .string()
+          .max(80)
+          .optional()
+          .describe("Optional conversation/session identifier for cross-session promotion counting"),
+        cwd: z
+          .string()
+          .optional()
+          .describe("Current project directory used for workspace exclusion and tech-stack tagging")
+      }
+    },
+    async (args) => {
+      try {
+        const result = logPersonaObservation(root, {
+          signalType: args.signalType,
+          dimension: args.dimension,
+          scene: args.scene,
+          userQuote: args.userQuote,
+          contextSummary: args.contextSummary || "",
+          sessionKey: args.sessionKey,
+          cwd: args.cwd
+        });
+        return okJson({
+          recorded: result.recorded,
+          reason: result.reason,
+          pendingCount: result.pendingCount,
+          ...(result.gatewayWarning ? { gatewayWarning: result.gatewayWarning } : {})
+        });
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "reflect_developer_persona",
+    {
+      title: "Reflect Developer Persona Queue",
+      description:
+        "Run sleep reflection against pending habit observations using the local model gateway to denoise, promote repeated traits into PROFILE.md, or report gateway errors without losing inbox items.",
+      inputSchema: {
+        force: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe("Force immediate reflection even below the auto-reflect batch threshold"),
+        model: z
+          .string()
+          .optional()
+          .describe("Optional gateway model ID override for this reflection run")
+      }
+    },
+    async ({ force, model }) => {
+      try {
+        const res = await runPersonaReflection(root, { force, modelOverride: model });
+        return okJson(res);
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+}

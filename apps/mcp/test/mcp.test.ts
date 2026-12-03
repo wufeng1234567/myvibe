@@ -68,7 +68,24 @@ describe("@myvibe/mcp v0.1.0", () => {
         const chunks: Buffer[] = [];
         req.on("data", (c: Buffer) => chunks.push(c));
         req.on("end", () => {
-          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { model?: string };
+          const rawBody = Buffer.concat(chunks).toString("utf8");
+          const body = JSON.parse(rawBody) as { model?: string; messages?: Array<{ content?: unknown }> };
+          const isReflect =
+            Array.isArray(body.messages) &&
+            body.messages.some((m) => typeof m.content === "string" && m.content.includes('"decisions"'));
+          const content = isReflect
+            ? JSON.stringify({
+                decisions: [
+                  {
+                    action: "PROMOTE_CORE",
+                    dimension: "workflow",
+                    scope: "global",
+                    rule: "始终采用小步原子提交与显式 git add",
+                    reason: "用户跨轮反复要求原子提交"
+                  }
+                ]
+              })
+            : "# 图像识别结果\n检测到关键标识 `McpVisionIndexedToken2026`。";
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(
             JSON.stringify({
@@ -77,7 +94,7 @@ describe("@myvibe/mcp v0.1.0", () => {
                 {
                   message: {
                     role: "assistant",
-                    content: "# 图像识别结果\n检测到关键标识 `McpVisionIndexedToken2026`。"
+                    content
                   }
                 }
               ],
@@ -126,7 +143,7 @@ describe("@myvibe/mcp v0.1.0", () => {
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 20);
+      assert.equal(names.length, 23);
       assert.deepEqual(names, [
         "analyze_vault_multimodal",
         "bricks_status",
@@ -136,15 +153,18 @@ describe("@myvibe/mcp v0.1.0", () => {
         "generate_file",
         "get_brick",
         "get_companion_note",
+        "get_developer_persona",
         "get_note",
         "ingest_vault_path",
         "list_ai_models",
         "list_bricks",
         "list_notes",
         "list_vault_files",
+        "log_habit_observation",
         "publish_brick",
         "read_file_chunk",
         "recall_context",
+        "reflect_developer_persona",
         "save_companion_note",
         "save_note",
         "search_vault"
@@ -255,6 +275,34 @@ describe("@myvibe/mcp v0.1.0", () => {
         await client.callTool({ name: "search_vault", arguments: { query: "McpVisionIndexedToken2026" } })
       );
       assert.equal(visionSearch.count, 1);
+
+      // Verify Persona silent observation, gateway sleep reflection, and white-box PROFILE.md update
+      const obsLog = parseJson(
+        await client.callTool({
+          name: "log_habit_observation",
+          arguments: {
+            signalType: "workflow",
+            dimension: "workflow",
+            scene: "git-workflow",
+            userQuote: "不要堆一个大 commit，按逻辑原子提交",
+            contextSummary: "User corrected batch git commit behavior"
+          }
+        })
+      );
+      assert.equal(obsLog.recorded, true);
+      assert.equal(obsLog.pendingCount, 1);
+
+      const reflected = parseJson(
+        await client.callTool({ name: "reflect_developer_persona", arguments: { force: true } })
+      );
+      assert.equal(reflected.ok, true);
+      assert.equal(reflected.promotedCount, 1);
+
+      const persona = parseJson(
+        await client.callTool({ name: "get_developer_persona", arguments: { includeObservations: true } })
+      );
+      assert.equal(persona.coreBulletCount, 1);
+      assert.ok(persona.profileMarkdown.includes("始终采用小步原子提交与显式 git add"));
     } finally {
       await client.close().catch(() => {});
       mockGateway.close();

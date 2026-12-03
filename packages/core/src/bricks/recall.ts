@@ -5,6 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../db/database.js";
+import { getPersonaConfig } from "../persona/personaConfig.js";
+import { getPersonaObservationsPath, parseObservationsMarkdown } from "../persona/personaFiles.js";
 import type { BrickMeta, NoteMeta } from "../schemas/index.js";
 import { readAllBricks } from "./bricksStore.js";
 import { readAllNotes } from "./notesStore.js";
@@ -545,6 +547,29 @@ export function recallContext(
   }
   for (const n of topNotes) {
     lines.push(`- ${getNoteBadge(n.id)} \`${n.id}\` | ${n.title} — ${shorten(n.summary)}`);
+  }
+
+  // 工作区技术栈匹配的候选画像轻提示（仅当开关开启时追加最多 2 条）
+  const personaCfg = getPersonaConfig(root);
+  if (personaCfg.enabled && personaCfg.mode !== "off") {
+    try {
+      const obsPath = getPersonaObservationsPath(root);
+      if (fs.existsSync(obsPath)) {
+        const obs = parseObservationsMarkdown(fs.readFileSync(obsPath, "utf8"));
+        const matchingObs = obs
+          .filter((c) => {
+            if (!c.scope || c.scope === "global") return activeStack.length === 0;
+            const scopeVal = c.scope.replace(/^stack:/i, "").toLowerCase();
+            return activeStackSet.has(scopeVal);
+          })
+          .slice(0, 2);
+        for (const item of matchingObs) {
+          lines.push(`- [Persona Hint] (${item.scope}) ${shorten(item.rule)}`);
+        }
+      }
+    } catch {
+      // 忽略损坏的观察文件，避免影响主召回
+    }
   }
 
   return {
