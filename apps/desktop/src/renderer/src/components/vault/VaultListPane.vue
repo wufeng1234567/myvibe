@@ -23,29 +23,7 @@
     />
 
     <div class="list-toolbar">
-      <!-- 顶部导入操作行（去掉 Ctrl+V 提示按钮，保留静默全局 Ctrl+V 监听） -->
-      <div class="list-actions-row">
-        <div ref="newEntryRef" class="new-entry-anchor">
-          <button type="button" class="btn btn-sm btn-icon-only" title="添加文件或文件夹" @click="newMenuOpen = !newMenuOpen">
-            <LineIcon name="upload" :size="15" />
-          </button>
-          <div v-if="newMenuOpen" class="action-menu-popover new-entry-menu" role="menu">
-            <button type="button" class="action-menu-item" @click="onMenuPickFiles">
-              <LineIcon name="file-text" :size="14" />
-              <span>添加文件…</span>
-            </button>
-            <button type="button" class="action-menu-item" @click="onMenuPickFolder">
-              <LineIcon name="folder" :size="14" />
-              <span>添加文件夹…</span>
-            </button>
-          </div>
-        </div>
-        <button type="button" class="btn btn-sm btn-icon-only" title="刷新与断链巡检" @click="$emit('refresh-health')">
-          <LineIcon name="refresh" :size="15" />
-        </button>
-      </div>
-
-      <!-- 搜索框（支持一键清空） -->
+      <!-- 搜索框 + 右侧紧凑导入/刷新图标（合并到一行，避免单独占行显得突兀） -->
       <div class="search-row">
         <div class="search-box">
           <span class="search-icon"><LineIcon name="search" :size="14" /></span>
@@ -69,6 +47,24 @@
             <LineIcon name="x" :size="12" />
           </button>
         </div>
+        <div ref="newEntryRef" class="new-entry-anchor">
+          <button type="button" class="btn btn-sm btn-icon-only" title="添加文件或文件夹" @click="newMenuOpen = !newMenuOpen">
+            <LineIcon name="upload" :size="15" />
+          </button>
+          <div v-if="newMenuOpen" class="action-menu-popover new-entry-menu" role="menu">
+            <button type="button" class="action-menu-item" @click="onMenuPickFiles">
+              <LineIcon name="file-text" :size="14" />
+              <span>添加文件…</span>
+            </button>
+            <button type="button" class="action-menu-item" @click="onMenuPickFolder">
+              <LineIcon name="folder" :size="14" />
+              <span>添加文件夹…</span>
+            </button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm btn-icon-only" title="刷新与断链巡检" @click="$emit('refresh-health')">
+          <LineIcon name="refresh" :size="15" />
+        </button>
       </div>
 
       <!-- 合并后的单行等高对齐筛选组件（左侧范围胶囊 + 右侧单一「筛选」入口） -->

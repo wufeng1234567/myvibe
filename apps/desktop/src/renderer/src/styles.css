@@ -451,6 +451,12 @@ body,
   width: 100%;
 }
 
+/* 搜索框右侧紧凑图标按钮的定位锚点（让导入菜单贴着按钮弹出） */
+.new-entry-anchor {
+  position: relative;
+  flex: none;
+}
+
 .search-box {
   position: relative;
   flex: 1;
