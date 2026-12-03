@@ -43,16 +43,15 @@
             <LineIcon name="wrench" :size="14" />
             <span>重定位</span>
           </button>
-          <button
+          <VaultOpenSplitButton
             v-else
-            type="button"
-            class="btn btn-sm"
-            :class="{ 'btn-primary': detail.asset.openMode === 'external_app' && !stageFullscreen }"
-            @click="$emit('open-asset', detail.asset.id)"
-          >
-            <LineIcon name="external" :size="14" />
-            <span>打开</span>
-          </button>
+            :asset-id="detail.asset.id"
+            :ext="detail.asset.ext"
+            @open-default="$emit('open-asset', detail.asset.id)"
+            @open-with-app="$emit('open-with-app', $event)"
+            @pick-custom="$emit('pick-custom-app')"
+            @system-dialog="$emit('open-system-dialog')"
+          />
 
           <!-- 收纳菜单：聚合打开方式、所在文件夹、标签备注与移除 -->
           <div ref="moreAnchorRef" class="action-more-anchor">
@@ -70,10 +69,6 @@
 
             <div v-if="moreMenuOpen" class="action-menu-popover" role="menu">
               <template v-if="detail.asset.indexStatus !== 'missing_source'">
-                <button type="button" class="action-menu-item" @click="runMenuAction(() => $emit('choose-opener'))">
-                  <LineIcon name="app-window" :size="14" />
-                  <span>选择打开方式...</span>
-                </button>
                 <button
                   type="button"
                   class="action-menu-item"
@@ -174,6 +169,7 @@ import type { VaultFileDetail } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getFileCategoryIcon } from "../../utils/i18nLabels.js";
 import LineIcon from "../icons/LineIcon.vue";
+import VaultOpenSplitButton from "./VaultOpenSplitButton.vue";
 import VaultPreviewStage from "./VaultPreviewStage.vue";
 
 const props = withDefaults(
@@ -197,6 +193,9 @@ const emit = defineEmits<{
   (e: "back"): void;
   (e: "toggle-fullscreen"): void;
   (e: "open-asset", id: string): void;
+  (e: "open-with-app", appPath: string): void;
+  (e: "pick-custom-app"): void;
+  (e: "open-system-dialog"): void;
   (e: "choose-opener"): void;
   (e: "reveal-asset", id: string): void;
   (e: "relocate"): void;

@@ -47,6 +47,7 @@ export const IPC_CHANNELS = {
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
   OPENERS_SET_DEFAULT: "openers:setDefault",
+  OPENERS_RESOLVE: "openers:resolve",
   BRICKS_LIST: "bricks:list",
   BRICKS_GET: "bricks:get",
   BRICKS_PUBLISH: "bricks:publish",
@@ -74,6 +75,27 @@ export interface PathInspectionSummary {
   folderCount: number;
   validPaths: string[];
   invalidPaths: string[];
+}
+
+/** 单个「打开方式」候选：系统默认关联，或用户已登记的本地程序 */
+export interface OpenerOption {
+  /** 唯一键：系统默认固定为 "system"，自选程序为 "app:<小写绝对路径>" */
+  key: string;
+  kind: "system" | "custom";
+  /** 自选程序的绝对路径（kind=custom 时存在） */
+  appPath?: string;
+  appName: string;
+  /** 该应用/文件关联的 PNG dataURL 图标，缺失时前端回退通用图标 */
+  iconDataUrl?: string;
+  /** 是否为当前后缀的默认打开方式 */
+  isDefault: boolean;
+}
+
+/** 某文件「打开方式」解析结果：主按钮用 default，下拉列出 options */
+export interface OpenWithResolveResult {
+  ext: string;
+  default: OpenerOption;
+  options: OpenerOption[];
 }
 
 export interface IpcContract {
@@ -168,6 +190,10 @@ export interface IpcContract {
   [IPC_CHANNELS.OPENERS_SET_DEFAULT]: {
     args: [appPath: string | null, ext: string];
     result: CustomOpenerApp[];
+  };
+  [IPC_CHANNELS.OPENERS_RESOLVE]: {
+    args: [assetId: string];
+    result: OpenWithResolveResult;
   };
   [IPC_CHANNELS.BRICKS_LIST]: {
     args: [opts?: { query?: string; category?: string }];

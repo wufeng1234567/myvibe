@@ -1964,6 +1964,117 @@ body,
   margin: 3px 4px;
 }
 
+/* 文件「打开」分体按钮：主按钮直接打开（图标=实际调用的应用），右侧箭头切换其他打开方式 */
+.open-split {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.open-split-main,
+.open-split-caret {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: var(--btn-ink, #161d29);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.open-split-main {
+  gap: 6px;
+  padding: 0 10px 0 9px;
+  border-radius: 7px 0 0 7px;
+}
+.open-split-caret {
+  padding: 0 6px;
+  border-radius: 0 7px 7px 0;
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.16);
+}
+.open-split-main:hover,
+.open-split-caret:hover {
+  background: #232c3d;
+}
+.open-split-main:disabled,
+.open-split-caret:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.open-split-icon,
+.open-split-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.open-split-icon img,
+.open-split-item-icon img {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  display: block;
+}
+.open-split-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 216px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(18, 23, 33, 0.13);
+  padding: 5px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.open-split-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+.open-split-item:hover {
+  background: var(--bg-subtle);
+}
+.open-split-item.is-default {
+  background: var(--bg-subtle);
+}
+.open-split-item-icon {
+  flex: none;
+  width: 16px;
+  color: var(--text-2, #585e6a);
+}
+.open-split-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.open-split-item-tag {
+  flex: none;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-3, #8c929f);
+  background: rgba(22, 29, 41, 0.06);
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
 /* 醒目低噪的搜索关键词高亮标记 */
 mark.hl-mark {
   background: #fef08a;

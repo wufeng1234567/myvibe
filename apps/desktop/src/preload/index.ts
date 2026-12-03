@@ -59,6 +59,7 @@ const api = {
     invokeIpc(IPC_CHANNELS.OPENERS_PICK_APP, ext, setDefault),
   setDefaultOpener: (appPath: string | null, ext: string) =>
     invokeIpc(IPC_CHANNELS.OPENERS_SET_DEFAULT, appPath, ext),
+  resolveOpenWith: (assetId: string) => invokeIpc(IPC_CHANNELS.OPENERS_RESOLVE, assetId),
 
   // Bricks & Notes
   listBricks: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_LIST]["args"]) =>

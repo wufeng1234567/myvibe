@@ -61,6 +61,21 @@ export function ensureBrowserBridge(): void {
     pickOpenerApp: (ext, setDefault = false) =>
       postBridge(IPC_CHANNELS.OPENERS_PICK_APP, ext, setDefault),
     setDefaultOpener: (appPath, ext) => postBridge(IPC_CHANNELS.OPENERS_SET_DEFAULT, appPath, ext),
+    resolveOpenWith: async (assetId) => {
+      // 纯浏览器调试环境无原生文件图标能力，仅提供「系统默认关联」兜底候选
+      const systemOnly = {
+        key: "system",
+        kind: "system" as const,
+        appName: "系统默认关联",
+        isDefault: true
+      };
+      try {
+        const d = await postBridge(IPC_CHANNELS.VAULT_DETAIL, assetId);
+        return { ext: d.asset.ext, default: systemOnly, options: [systemOnly] };
+      } catch {
+        return { ext: "", default: systemOnly, options: [systemOnly] };
+      }
+    },
 
     listBricks: (...args) => postBridge(IPC_CHANNELS.BRICKS_LIST, ...args),
     getBrick: (id, includeFiles = true) => postBridge(IPC_CHANNELS.BRICKS_GET, id, includeFiles),

@@ -57,7 +57,14 @@ import {
   saveNote,
   searchVault
 } from "@myvibe/core";
-import { type AppMenuKey, IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
+import {
+  type AppMenuKey,
+  IPC_CHANNELS,
+  type IpcChannel,
+  type IpcContract,
+  type OpenerOption,
+  type OpenWithResolveResult
+} from "../shared/ipcContract.js";
 import {
   launchFileWithApplication,
   launchSystemOpenWithDialog,
@@ -313,11 +320,27 @@ function registerAssetProtocol(): void {
   });
 }
 
+/** 打开方式候选的应用图标缓存（按可执行文件/原件路径），避免重复调用 app.getFileIcon */
+const openerIconCache = new Map<string, string | undefined>();
+
+/** 读取文件或可执行程序的原生图标并转为 PNG dataURL（失败返回 undefined，由前端回退通用图标） */
+async function getFileIconDataUrl(targetPath: string): Promise<string | undefined> {
+  if (openerIconCache.has(targetPath)) return openerIconCache.get(targetPath);
+  let url: string | undefined;
+  try {
+    const image = await app.getFileIcon(targetPath, { size: "normal" });
+    url = image && !image.isEmpty() ? image.toDataURL() : undefined;
+  } catch {
+    url = undefined;
+  }
+  openerIconCache.set(targetPath, url);
+  return url;
+}
+
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
   reconcileDiskAssetsToDb(MYVIBE_HOME);
-
   handleIpc(IPC_CHANNELS.STATUS_GET, () => {
     const brickStatus = getStatus(MYVIBE_HOME);
     const noteStatus = getNotesStats(MYVIBE_HOME);
@@ -405,6 +428,41 @@ function registerIpcHandlers(): void {
       return clearDefaultOpenerForExt(MYVIBE_HOME, ext);
     }
     return saveCustomOpener(MYVIBE_HOME, { appPath, setDefaultForExt: ext });
+  });
+  // 解析某文件的「打开方式」候选：系统默认关联 + 已登记本地程序，并附带各应用图标
+  handleIpc(IPC_CHANNELS.OPENERS_RESOLVE, async (assetId): Promise<OpenWithResolveResult> => {
+    const info = getVaultAssetPath(MYVIBE_HOME, assetId);
+    const ext = (info.ext || "").toLowerCase();
+    const preferred = getPreferredOpenerForExt(MYVIBE_HOME, ext);
+    const custom = listCustomOpeners(MYVIBE_HOME);
+    // 系统默认关联的图标取该文件在资源管理器中的关联图标（通常即默认应用图标）
+    const systemIcon = info.exists ? await getFileIconDataUrl(info.resolvedPath) : undefined;
+    const options: OpenerOption[] = [];
+    for (const app of custom) {
+      const isDefault = Boolean(
+        preferred && preferred.appPath.toLowerCase() === app.appPath.toLowerCase()
+      );
+      options.push({
+        key: `app:${app.appPath.toLowerCase()}`,
+        kind: "custom",
+        appPath: app.appPath,
+        appName: app.appName,
+        iconDataUrl: await getFileIconDataUrl(app.appPath),
+        isDefault
+      });
+    }
+    const systemOption: OpenerOption = {
+      key: "system",
+      kind: "system",
+      appName: "系统默认关联",
+      iconDataUrl: systemIcon,
+      isDefault: !preferred
+    };
+    const allOptions = [systemOption, ...options];
+    const defaultOption = preferred
+      ? options.find((opt) => opt.isDefault) || systemOption
+      : systemOption;
+    return { ext: info.ext, default: defaultOption, options: allOptions };
   });
 
   // --- 模块一：代码轮子与四层笔记 ---
