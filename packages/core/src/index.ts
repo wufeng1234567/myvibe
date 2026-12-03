@@ -4,9 +4,11 @@
  */
 export * from "./schemas/index.js";
 export {
+  CURRENT_SCHEMA_VERSION,
   closeAllDatabases,
   closeDatabase,
   getDatabase,
+  getSchemaVersion,
   tokenizeForFts,
   buildFtsMatchQueries
 } from "./db/database.js";

@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import {
+  CURRENT_SCHEMA_VERSION,
   buildProgressiveIndex,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
@@ -15,6 +17,7 @@ import {
   getCompanionNote,
   getDatabase,
   getPreferredOpenerForExt,
+  getSchemaVersion,
   getVaultFileDetail,
   ingestVaultBuffers,
   ingestVaultFile,
@@ -601,5 +604,55 @@ describe("@myvibe/core v0.1.0", () => {
     assert.equal(getPreferredOpenerForExt(root, ".pdf")?.appName, "Custom PDF Reader");
     clearDefaultOpenerForExt(root, ".pdf");
     assert.equal(getPreferredOpenerForExt(root, ".pdf"), null);
+  });
+
+  it("upgrades legacy v0 SQLite schema transactionally via PRAGMA user_version and schema_migrations", () => {
+    const legacyRoot = makeTempDir("myvibe-legacy-v0-");
+    fs.mkdirSync(path.join(legacyRoot, "companion-notes"), { recursive: true });
+    fs.writeFileSync(path.join(legacyRoot, "companion-notes", "doc_legacy_1.md"), "旧版伴生备注回填内容\n", "utf8");
+
+    const rawDb = new DatabaseSync(path.join(legacyRoot, "myvibe.sqlite"));
+    rawDb.exec(`
+      CREATE TABLE assets (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        sub_kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        source_mode TEXT NOT NULL DEFAULT 'managed',
+        open_mode TEXT NOT NULL DEFAULT 'inline_edit',
+        file_path TEXT NOT NULL DEFAULT '',
+        ext TEXT NOT NULL DEFAULT '',
+        companion_note_path TEXT,
+        has_sensitive_hint INTEGER NOT NULL DEFAULT 0,
+        file_size INTEGER NOT NULL DEFAULT 0,
+        file_mtime_ms INTEGER NOT NULL DEFAULT 0,
+        content_hash TEXT DEFAULT '',
+        index_status TEXT NOT NULL DEFAULT 'ready',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO assets (
+        id, kind, sub_kind, title, file_path, ext, companion_note_path, created_at, updated_at
+      ) VALUES (
+        'doc_legacy_1', 'file', 'light_text', 'legacy.txt', 'blobs/legacy.txt', '.txt',
+        'companion-notes/doc_legacy_1.md', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+      );
+    `);
+    assert.equal(getSchemaVersion(rawDb), 0);
+    rawDb.close();
+
+    const upgradedDb = getDatabase(legacyRoot);
+    assert.equal(getSchemaVersion(upgradedDb), CURRENT_SCHEMA_VERSION);
+
+    const migRows = upgradedDb.prepare("SELECT version, name FROM schema_migrations ORDER BY version ASC").all() as Array<{
+      version: number;
+      name: string;
+    }>;
+    assert.equal(migRows.length, CURRENT_SCHEMA_VERSION);
+
+    const migratedAsset = listVaultFiles(legacyRoot).items.find((i) => i.id === "doc_legacy_1");
+    assert.ok(migratedAsset);
+    assert.equal(migratedAsset.companionPreview, "旧版伴生备注回填内容");
   });
 });

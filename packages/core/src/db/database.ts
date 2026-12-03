@@ -14,17 +14,105 @@ const CJK_RE = /[\u4e00-\u9fff]/;
 const MAX_FTS_INPUT_CHARS = 120_000;
 const MAX_FTS_TOKENS = 40_000;
 
+/** 当前 SQLite 数据库 Schema 版本号（配合 PRAGMA user_version 与 schema_migrations 审计表做事务升级） */
+export const CURRENT_SCHEMA_VERSION = 2;
+
+interface SchemaMigration {
+  version: number;
+  name: string;
+  up: (db: DatabaseSync, root: string) => void;
+}
+
 const dbPool = new Map<string, DatabaseSync>();
 
 function formatPreview(markdown: string): string {
   return String(markdown || "").replace(/\s+/g, " ").trim().slice(0, 140);
 }
 
+export function getSchemaVersion(db: DatabaseSync): number {
+  const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
+  return Number(row?.user_version || 0);
+}
+
+function hasColumn(db: DatabaseSync, table: string, colName: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return cols.some((c) => c.name === colName);
+}
+
+const SCHEMA_MIGRATIONS: ReadonlyArray<SchemaMigration> = [
+  {
+    version: 1,
+    name: "add_companion_preview_and_backfill",
+    up: (db, root) => {
+      if (!hasColumn(db, "assets", "companion_preview")) {
+        db.exec("ALTER TABLE assets ADD COLUMN companion_preview TEXT NOT NULL DEFAULT ''");
+        const rows = db
+          .prepare("SELECT id, companion_note_path FROM assets WHERE kind = 'file' AND companion_note_path IS NOT NULL")
+          .all() as Array<{ id: string; companion_note_path: string }>;
+        const updatePreview = db.prepare("UPDATE assets SET companion_preview = ? WHERE id = ?");
+        for (const row of rows) {
+          const compPath = path.resolve(root, row.companion_note_path);
+          if (fs.existsSync(compPath)) {
+            const preview = formatPreview(fs.readFileSync(compPath, "utf8"));
+            if (preview) {
+              updatePreview.run(preview, row.id);
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    version: 2,
+    name: "add_index_error_and_trim_bloated_fts",
+    up: (db) => {
+      if (!hasColumn(db, "assets", "index_error")) {
+        db.exec("ALTER TABLE assets ADD COLUMN index_error TEXT NOT NULL DEFAULT ''");
+      }
+      const bloatedRows = db
+        .prepare(
+          "SELECT asset_id, title_tokens, tags_tokens, companion_tokens, body_tokens FROM fts_assets WHERE length(body_tokens) > 300000"
+        )
+        .all() as Array<{
+        asset_id: string;
+        title_tokens: string;
+        tags_tokens: string;
+        companion_tokens: string;
+        body_tokens: string;
+      }>;
+      if (bloatedRows.length > 0) {
+        const delStmt = db.prepare("DELETE FROM fts_assets WHERE asset_id = ?");
+        const insStmt = db.prepare(
+          "INSERT INTO fts_assets (asset_id, title_tokens, tags_tokens, companion_tokens, body_tokens) VALUES (?, ?, ?, ?, ?)"
+        );
+        for (const r of bloatedRows) {
+          const cutIdx = r.body_tokens.lastIndexOf(" ", 240_000);
+          const trimmedBody = cutIdx > 0 ? r.body_tokens.slice(0, cutIdx) : r.body_tokens.slice(0, 240_000);
+          delStmt.run(r.asset_id);
+          insStmt.run(r.asset_id, r.title_tokens, r.tags_tokens, r.companion_tokens, trimmedBody);
+        }
+      }
+    }
+  }
+];
+
 function initSchema(db: DatabaseSync, root: string): void {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
+  `);
+
+  const hadAssets = Boolean(
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assets'").get()
+  );
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS assets (
       id TEXT PRIMARY KEY,
@@ -81,51 +169,36 @@ function initSchema(db: DatabaseSync, root: string): void {
     );
   `);
 
-  // 幂等兼容迁移：旧库若缺少 companion_preview 列，则在线补列并从伴生便签一次性回填摘要
-  const columns = db.prepare("PRAGMA table_info(assets)").all() as Array<{ name: string }>;
-  if (!columns.some((c) => c.name === "index_error")) {
-    db.exec("ALTER TABLE assets ADD COLUMN index_error TEXT NOT NULL DEFAULT ''");
-  }
-  const hasCompanionPreview = columns.some((c) => c.name === "companion_preview");
-  if (!hasCompanionPreview) {
-    db.exec("ALTER TABLE assets ADD COLUMN companion_preview TEXT NOT NULL DEFAULT ''");
-    const rows = db
-      .prepare("SELECT id, companion_note_path FROM assets WHERE kind = 'file' AND companion_note_path IS NOT NULL")
-      .all() as Array<{ id: string; companion_note_path: string }>;
-    const updatePreview = db.prepare("UPDATE assets SET companion_preview = ? WHERE id = ?");
-    for (const row of rows) {
-      const compPath = path.resolve(root, row.companion_note_path);
-      if (fs.existsSync(compPath)) {
-        const preview = formatPreview(fs.readFileSync(compPath, "utf8"));
-        if (preview) {
-          updatePreview.run(preview, row.id);
-        }
-      }
+  const currentVersion = getSchemaVersion(db);
+  if (!hadAssets && currentVersion === 0) {
+    const now = new Date().toISOString();
+    const ins = db.prepare("INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)");
+    for (const m of SCHEMA_MIGRATIONS) {
+      ins.run(m.version, m.name, now);
     }
+    db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`);
+    return;
   }
 
-  // 幂等清理历史超大单行 FTS 词表（如 >300KB 的压测大表/长文本），截断至安全词元边界以保毫秒级响应
-  const bloatedRows = db
-    .prepare(
-      "SELECT asset_id, title_tokens, tags_tokens, companion_tokens, body_tokens FROM fts_assets WHERE length(body_tokens) > 300000"
-    )
-    .all() as Array<{
-    asset_id: string;
-    title_tokens: string;
-    tags_tokens: string;
-    companion_tokens: string;
-    body_tokens: string;
-  }>;
-  if (bloatedRows.length > 0) {
-    const delStmt = db.prepare("DELETE FROM fts_assets WHERE asset_id = ?");
-    const insStmt = db.prepare(
-      "INSERT INTO fts_assets (asset_id, title_tokens, tags_tokens, companion_tokens, body_tokens) VALUES (?, ?, ?, ?, ?)"
-    );
-    for (const r of bloatedRows) {
-      const cutIdx = r.body_tokens.lastIndexOf(" ", 240_000);
-      const trimmedBody = cutIdx > 0 ? r.body_tokens.slice(0, cutIdx) : r.body_tokens.slice(0, 240_000);
-      delStmt.run(r.asset_id);
-      insStmt.run(r.asset_id, r.title_tokens, r.tags_tokens, r.companion_tokens, trimmedBody);
+  if (currentVersion >= CURRENT_SCHEMA_VERSION) {
+    return;
+  }
+
+  const recordStmt = db.prepare(
+    "INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)"
+  );
+
+  for (const migration of SCHEMA_MIGRATIONS) {
+    if (migration.version <= currentVersion) continue;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      migration.up(db, root);
+      recordStmt.run(migration.version, migration.name, new Date().toISOString());
+      db.exec(`PRAGMA user_version = ${migration.version}`);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
     }
   }
 }
