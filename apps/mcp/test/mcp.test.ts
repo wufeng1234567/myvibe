@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -34,9 +35,65 @@ afterEach(() => {
 });
 
 describe("@myvibe/mcp v0.1.0", () => {
-  it("registers all 18 tools, enforces soft local warnings, and exposes progressive vault, generator & outbound security tools", async () => {
+  it("registers all 20 tools, enforces soft local warnings, and exposes progressive vault, generator, AI gateway & outbound security tools", async () => {
     const dataRoot = makeTempDir("myvibe-mcp-data-");
     const extDir = makeTempDir("myvibe-mcp-ext-");
+
+    // 启动轻量 Mock Magpie 统一网关验证 MCP 多模态工具契约
+    const mockGateway = http.createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "workbuddy/glm-5v-turbo",
+                display_name: "GLM-5V-Turbo",
+                owned_by: "workbuddy",
+                modalities: { input: ["text", "image", "pdf"] }
+              },
+              {
+                id: "auto/glm-5.1",
+                display_name: "GLM-5.1",
+                owned_by: "workbuddy",
+                modalities: { input: ["text"] }
+              }
+            ]
+          })
+        );
+        return;
+      }
+      if (req.method === "POST" && req.url === "/v1/chat/completions") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { model?: string };
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              model: body.model || "workbuddy/glm-5v-turbo",
+              choices: [
+                {
+                  message: {
+                    role: "assistant",
+                    content: "# 图像识别结果\n检测到关键标识 `McpVisionIndexedToken2026`。"
+                  }
+                }
+              ],
+              usage: { prompt_tokens: 80, completion_tokens: 24, total_tokens: 104 }
+            })
+          );
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockGateway.listen(0, "127.0.0.1", () => resolve()));
+    const gwAddr = mockGateway.address();
+    assert.ok(gwAddr && typeof gwAddr === "object");
 
     const sampleMd = path.join(extDir, "方案评审.md");
     fs.writeFileSync(sampleMd, "# 拾叶架构方案\n采用 Node 22 原生 sqlite FTS5 与 Electron 桌面端。\n", "utf8");
@@ -51,7 +108,12 @@ describe("@myvibe/mcp v0.1.0", () => {
     const transport = new StdioClientTransport({
       command: "node",
       args: ["--no-warnings=ExperimentalWarning", SERVER_ENTRY],
-      env: { ...process.env, MYVIBE_HOME: dataRoot },
+      env: {
+        ...process.env,
+        MYVIBE_HOME: dataRoot,
+        MYVIBE_AI_BASE_URL: `http://127.0.0.1:${gwAddr.port}/v1`,
+        MYVIBE_AI_API_KEY: "magpie"
+      },
       stderr: "pipe"
     });
     const client = new Client({ name: "myvibe-mcp-test", version: "0.1.0" }, { capabilities: {} });
@@ -64,8 +126,9 @@ describe("@myvibe/mcp v0.1.0", () => {
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 18);
+      assert.equal(names.length, 20);
       assert.deepEqual(names, [
+        "analyze_vault_multimodal",
         "bricks_status",
         "check_outbound_security",
         "delete_brick",
@@ -75,6 +138,7 @@ describe("@myvibe/mcp v0.1.0", () => {
         "get_companion_note",
         "get_note",
         "ingest_vault_path",
+        "list_ai_models",
         "list_bricks",
         "list_notes",
         "list_vault_files",
@@ -154,8 +218,46 @@ describe("@myvibe/mcp v0.1.0", () => {
         await client.callTool({ name: "search_vault", arguments: { query: "McpGeneratedPdfToken2026" } })
       );
       assert.equal(pdfSearch.count, 1);
+
+      // Verify MCP Magpie model discovery & multimodal image indexing
+      const modelCatalog = parseJson(
+        await client.callTool({
+          name: "list_ai_models",
+          arguments: { modality: "multimodal", forceRefresh: true }
+        })
+      );
+      assert.equal(modelCatalog.ok, true);
+      assert.equal(modelCatalog.totalCount, 2);
+      assert.equal(modelCatalog.filteredCount, 1);
+      assert.equal(modelCatalog.models[0].isMultimodal, true);
+
+      const pngPath = path.join(extDir, "diagram.png");
+      fs.writeFileSync(
+        pngPath,
+        Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
+      );
+      const imgIngest = parseJson(
+        await client.callTool({
+          name: "ingest_vault_path",
+          arguments: { paths: [pngPath], sourceMode: "linked" }
+        })
+      );
+      const imgId = imgIngest.imported[0].id as string;
+      const visionRes = parseJson(
+        await client.callTool({
+          name: "analyze_vault_multimodal",
+          arguments: { id: imgId, mode: "transcribe" }
+        })
+      );
+      assert.ok(visionRes.content.includes("McpVisionIndexedToken2026"));
+
+      const visionSearch = parseJson(
+        await client.callTool({ name: "search_vault", arguments: { query: "McpVisionIndexedToken2026" } })
+      );
+      assert.equal(visionSearch.count, 1);
     } finally {
       await client.close().catch(() => {});
+      mockGateway.close();
     }
   });
 });
