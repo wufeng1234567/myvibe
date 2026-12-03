@@ -69,7 +69,8 @@ import {
   type OpenerOption,
   type OpenWithResolveResult,
   type QuickDefaultOpener,
-  type CachedOpenWithResult
+  type CachedOpenWithResult,
+  type CreatedFolder
 } from "../shared/ipcContract.js";
 import {
   launchFileWithApplication,
@@ -691,6 +692,37 @@ async function createTextFileInVault(payload: {
   return await ingestVaultFile(MYVIBE_HOME, { sourcePath: target, sourceMode: "linked", title: candidate });
 }
 
+/** 已创建文件夹登记（用于展示空文件夹与层级嵌套） */
+function getFoldersFile(): string {
+  return path.join(MYVIBE_HOME, "vault-folders.json");
+}
+function loadCreatedFolders(): CreatedFolder[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getFoldersFile(), "utf8")) as unknown;
+    if (Array.isArray(parsed)) return parsed as CreatedFolder[];
+  } catch {
+    // 忽略
+  }
+  return [];
+}
+function saveCreatedFolders(list: CreatedFolder[]): void {
+  try {
+    fs.mkdirSync(path.dirname(getFoldersFile()), { recursive: true });
+    fs.writeFileSync(getFoldersFile(), JSON.stringify(list), "utf8");
+  } catch {
+    // 忽略
+  }
+}
+function sanitizeFolderName(raw: string): string {
+  const name = String(raw || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().replace(/[ .]+$/, "");
+  if (!name) throw new Error("文件夹名不能为空或只含非法字符");
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) return `_${name}`;
+  return name;
+}
+function folderKey(mode: "managed" | "linked", dirPath: string): string {
+  return `${mode}:${String(dirPath || "").toLowerCase()}`;
+}
+
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
@@ -749,6 +781,41 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE, (id, newPath) => relocateVaultFile(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createTextFileInVault(payload));
+  handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => loadCreatedFolders());
+  handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload): CreatedFolder => {
+    const list = loadCreatedFolders();
+    const name = sanitizeFolderName(payload.name);
+    let entry: CreatedFolder;
+    if (payload.sourceMode === "linked") {
+      const parent = path.resolve(String(payload.parentDirPath || ""));
+      if (!parent || !fs.existsSync(parent) || !fs.statSync(parent).isDirectory()) {
+        throw new Error(`父文件夹不存在或不可访问：${parent || "(未指定)"}`);
+      }
+      const target = path.join(parent, name);
+      if (fs.existsSync(target)) throw new Error(`同名文件夹已存在：${name}`);
+      fs.mkdirSync(target);
+      entry = {
+        key: folderKey("linked", target),
+        name,
+        parentKey: folderKey("linked", parent),
+        sourceMode: "linked",
+        dirPath: target
+      };
+    } else {
+      const parentV = String(payload.parentDirPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      const virtual = parentV ? `${parentV}/${name}` : name;
+      entry = {
+        key: folderKey("managed", virtual),
+        name,
+        parentKey: parentV ? folderKey("managed", parentV) : "managed:__root",
+        sourceMode: "managed",
+        dirPath: virtual
+      };
+    }
+    if (!list.some((f) => f.key === entry.key)) list.push(entry);
+    saveCreatedFolders(list);
+    return entry;
+  });
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());

@@ -53,6 +53,9 @@ const api = {
   deleteVaultFile: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DELETE, id),
   createVaultTextFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_CREATE_TEXT]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
+  listFolders: () => invokeIpc(IPC_CHANNELS.FOLDERS_LIST),
+  createFolder: (...args: IpcContract[typeof IPC_CHANNELS.FOLDERS_CREATE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),

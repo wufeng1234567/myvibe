@@ -56,6 +56,10 @@ export function ensureBrowserBridge(): void {
     relocateVaultFile: (id, newPath) => postBridge(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
     deleteVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_DELETE, id),
     createVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
+    listFolders: async () => [],
+    createFolder: async () => {
+      throw new Error("浏览器调试模式暂不支持新建文件夹");
+    },
 
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),

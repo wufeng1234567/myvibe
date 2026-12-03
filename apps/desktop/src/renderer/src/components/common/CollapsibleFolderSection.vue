@@ -6,6 +6,7 @@
       role="button"
       tabindex="0"
       :title="hint || title"
+      :style="{ paddingLeft: 6 + (depth || 0) * 14 + 'px' }"
       @click="$emit('toggle')"
       @keydown.enter.prevent="$emit('toggle')"
       @keydown.space.prevent="$emit('toggle')"
@@ -38,8 +39,22 @@
         title="在此文件夹新建文本文件"
         @click.stop="$emit('create')"
       >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M12 5v14M5 12h14" />
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+          <path d="M14 3v5h5" />
+          <path d="M12 12v5M9.5 14.5h5" />
+        </svg>
+      </button>
+      <button
+        v-if="creatable"
+        type="button"
+        class="cfs-create"
+        title="在此文件夹新建子文件夹"
+        @click.stop="$emit('create-folder')"
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+          <path d="M12 11v5M9.5 13.5h5" />
         </svg>
       </button>
       <span class="cfs-toggle-pill">{{ expanded ? '收起' : '展开' }}</span>
@@ -75,6 +90,7 @@ withDefaults(
     constrainHeight?: boolean;
     maxBodyHeight?: number;
     creatable?: boolean;
+    depth?: number;
   }>(),
   {
     hint: "",
@@ -83,13 +99,15 @@ withDefaults(
     badgeTone: "muted",
     constrainHeight: false,
     maxBodyHeight: 288,
-    creatable: false
+    creatable: false,
+    depth: 0
   }
 );
 
 defineEmits<{
   (e: "toggle"): void;
   (e: "create"): void;
+  (e: "create-folder"): void;
 }>();
 </script>
 

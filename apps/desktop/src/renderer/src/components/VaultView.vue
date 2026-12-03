@@ -7,6 +7,7 @@
       :search-query="searchQuery"
       :items="items"
       :selected-id="selectedId"
+      :folders-version="foldersVersion"
       @update:search-query="searchQuery = $event"
       @reload="reloadList"
       @refresh-health="runHealthCheck"
@@ -16,6 +17,7 @@
       @upload-browser-files="ingestBrowserFiles"
       @select-item="selectItem"
       @create-text="openNewTextFile"
+      @new-folder="openNewFolder"
     />
 
     <VaultDetailPane
@@ -72,6 +74,13 @@
       @close="newFileOpen = false"
       @confirm="doCreateNewTextFile"
     />
+
+    <NewFolderModal
+      :visible="newFolderOpen"
+      :target-label="newFolderTarget?.label || ''"
+      @close="newFolderOpen = false"
+      @confirm="doCreateNewFolder"
+    />
   </div>
 </template>
 
@@ -89,6 +98,7 @@ import VaultIngestModal from "./vault/VaultIngestModal.vue";
 import VaultListPane, { type VaultDisplayItem } from "./vault/VaultListPane.vue";
 import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
 import NewTextFileModal from "./vault/NewTextFileModal.vue";
+import NewFolderModal from "./vault/NewFolderModal.vue";
 
 const emit = defineEmits<{
   (e: "refresh-status"): void;
@@ -118,6 +128,9 @@ const openerModalVisible = ref(false);
 const customOpeners = ref<CustomOpenerApp[]>([]);
 const newFileOpen = ref(false);
 const newFileTarget = ref<{ isManaged: boolean; dirPath: string; label: string } | null>(null);
+const newFolderOpen = ref(false);
+const newFolderTarget = ref<{ isManaged: boolean; dirPath: string; label: string } | null>(null);
+const foldersVersion = ref(0);
 let reloadSeq = 0;
 
 function clearSelection() {
@@ -163,6 +176,27 @@ async function selectItem(id: string) {
 function openNewTextFile(target: { isManaged: boolean; dirPath: string; label: string }) {
   newFileTarget.value = target;
   newFileOpen.value = true;
+}
+
+function openNewFolder(target: { isManaged: boolean; dirPath: string; label: string }) {
+  newFolderTarget.value = target;
+  newFolderOpen.value = true;
+}
+
+async function doCreateNewFolder(name: string) {
+  const target = newFolderTarget.value;
+  if (!target) return;
+  const folder = await runWithErrorToast(notify, () =>
+    window.myvibe.createFolder({
+      sourceMode: target.isManaged ? "managed" : "linked",
+      parentDirPath: target.dirPath,
+      name
+    })
+  );
+  if (!folder) return;
+  newFolderOpen.value = false;
+  foldersVersion.value += 1;
+  notify(`已新建文件夹：${folder.name}`);
 }
 
 async function doCreateNewTextFile(name: string) {

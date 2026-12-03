@@ -25,21 +25,32 @@
     <div class="list-toolbar">
       <!-- 顶部导入操作行（去掉 Ctrl+V 提示按钮，保留静默全局 Ctrl+V 监听） -->
       <div class="list-actions-row">
-        <button type="button" class="btn btn-sm" @click="triggerPickFiles">
-          <LineIcon name="plus" :size="13" />
-          <span>添加文件</span>
+        <button type="button" class="btn btn-sm btn-icon-only" title="新建文本文件" @click="onMenuNewText">
+          <LineIcon name="file-text" :size="15" />
         </button>
-        <button type="button" class="btn btn-sm" @click="triggerPickFolder">
-          <LineIcon name="folder-plus" :size="13" />
-          <span>添加文件夹</span>
+        <button type="button" class="btn btn-sm btn-icon-only" title="新建文件夹" @click="onMenuNewFolder">
+          <LineIcon name="folder-plus" :size="15" />
         </button>
-        <button
-          type="button"
-          class="btn btn-sm btn-icon-only"
-          title="刷新与断链巡检"
-          @click="$emit('refresh-health')"
-        >
-          <LineIcon name="refresh" :size="13" />
+        <div ref="newEntryRef" class="new-entry-anchor">
+          <button type="button" class="btn btn-sm btn-icon-only" title="添加文件或文件夹" @click="newMenuOpen = !newMenuOpen">
+            <LineIcon name="upload" :size="15" />
+          </button>
+          <div v-if="newMenuOpen" class="action-menu-popover new-entry-menu" role="menu">
+            <button type="button" class="action-menu-item" @click="onMenuPickFiles">
+              <LineIcon name="file-text" :size="14" />
+              <span>添加文件…</span>
+            </button>
+            <button type="button" class="action-menu-item" @click="onMenuPickFolder">
+              <LineIcon name="folder" :size="14" />
+              <span>添加文件夹…</span>
+            </button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm btn-icon-only" title="刷新与断链巡检" @click="$emit('refresh-health')">
+          <LineIcon name="refresh" :size="15" />
+        </button>
+        <button type="button" class="btn btn-sm btn-icon-only" title="全部收起 / 展开" @click="toggleAllGroups">
+          <LineIcon name="list-tree" :size="15" />
         </button>
       </div>
 
@@ -124,8 +135,10 @@
           :constrain-height="grp.items.length > 7"
           :max-body-height="isSearchActive ? 360 : 288"
           :creatable="true"
+          :depth="grp.depth"
           @toggle="toggleGroupCollapse(grp.key)"
-          @create="$emit('create-text', { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label })"
+          @create="onCreateTextInFolder(grp)"
+          @create-folder="onCreateFolderInFolder(grp)"
         >
           <template #icon>
             <LineIcon :name="grp.isManaged ? 'blocks' : 'folder'" :size="13" />
@@ -256,7 +269,8 @@
  * - 采用无边框吸顶折叠组件 `CollapsibleFolderSection`，大文件夹内自带限高与悬停透明细滚动条
  */
 import type { FileCategory, VaultAsset, VaultSearchHit } from "@myvibe/core";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import type { CreatedFolder } from "../../../../shared/ipcContract.js";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { highlightPlainTextToHtml } from "../../utils/highlight.js";
 import {
   formatFileCategory,
@@ -297,6 +311,7 @@ interface DecoratedEntry {
 
 interface FolderGroupBucket extends FolderIdentity {
   items: DecoratedEntry[];
+  depth: number;
 }
 
 const CATEGORY_ORDER: FileCategory[] = [
@@ -319,6 +334,7 @@ const props = defineProps<{
   searchQuery: string;
   items: VaultDisplayItem[];
   selectedId: string | null;
+  foldersVersion?: number;
 }>();
 
 const emit = defineEmits<{
@@ -327,6 +343,8 @@ const emit = defineEmits<{
   (e: "refresh-health"): void;
   (e: "pick-files"): void;
   (e: "pick-folder"): void;
+  (e: "pick-any"): void;
+  (e: "new-folder", folder: { isManaged: boolean; dirPath: string; label: string }): void;
   (e: "submit-paths", paths: string[]): void;
   (e: "upload-browser-files", files: File[]): void;
   (e: "select-item", id: string): void;
@@ -334,6 +352,9 @@ const emit = defineEmits<{
 }>();
 
 const dragging = ref(false);
+const createdFolders = ref<CreatedFolder[]>([]);
+const newMenuOpen = ref(false);
+const newEntryRef = ref<HTMLElement | null>(null);
 const groupedView = ref(true);
 const activeScope = ref("all");
 const selectedFacets = ref<ActiveFacetValues>({ format: [], folder: [] });
@@ -520,15 +541,55 @@ const folderGroups = computed<FolderGroupBucket[]>(() => {
   for (const entry of filteredDecorated.value) {
     let bucket = buckets.get(entry.folder.key);
     if (!bucket) {
-      bucket = { ...entry.folder, items: [] };
+      bucket = { ...entry.folder, items: [], depth: 0 };
       buckets.set(entry.folder.key, bucket);
     }
     bucket.items.push(entry);
   }
-  return [...buckets.values()].sort((a, b) => {
+  // 合并「已创建的空文件夹」，使其即使没有文件也能显示（搜索/筛选时不掺入空目录）
+  const filtering =
+    Boolean(props.searchQuery.trim()) ||
+    (selectedFacets.value.format?.length || 0) > 0 ||
+    (selectedFacets.value.folder?.length || 0) > 0;
+  if (!filtering) {
+    for (const f of createdFolders.value) {
+      if (buckets.has(f.key)) continue;
+      buckets.set(f.key, {
+        key: f.key,
+        label: f.name,
+        leafDirName: f.name,
+        fullHint: f.sourceMode === "managed" ? `本地托管库 / ${f.dirPath}` : f.dirPath,
+        isManaged: f.sourceMode === "managed",
+        dirPath: f.dirPath,
+        items: [],
+        depth: 0
+      });
+    }
+  }
+  const list = [...buckets.values()];
+  const norm = (p: string) =>
+    String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  // 计算层级深度（同一来源下，统计有多少上级目录前缀）
+  for (const node of list) {
+    const p = norm(node.dirPath);
+    let d = 0;
+    if (p) {
+      for (const other of list) {
+        if (other === node || other.isManaged !== node.isManaged) continue;
+        const op = norm(other.dirPath);
+        if (op && op !== p && p.startsWith(op + "/")) d += 1;
+      }
+    }
+    node.depth = d;
+  }
+  // 排序：本地在前；同源按路径长度（父目录先于子目录）
+  list.sort((a, b) => {
     if (a.isManaged !== b.isManaged) return a.isManaged ? -1 : 1;
-    return b.items.length - a.items.length || a.label.localeCompare(b.label);
+    const ap = norm(a.dirPath);
+    const bp = norm(b.dirPath);
+    return ap.length - bp.length || ap.localeCompare(bp);
   });
+  return list;
 });
 
 const isSearchActive = computed(() => Boolean(props.searchQuery.trim()));
@@ -615,10 +676,55 @@ function resetAllFilters() {
 }
 
 function triggerPickFiles() {
-  if (isElectron) {
-    emit("pick-files");
-  } else {
-    browserFileInputRef.value?.click();
+  emit("pick-files");
+}
+
+function onMenuPickAny() {
+  newMenuOpen.value = false;
+  emit("pick-any");
+}
+
+function onMenuPickFiles() {
+  newMenuOpen.value = false;
+  emit("pick-files");
+}
+
+function onMenuPickFolder() {
+  newMenuOpen.value = false;
+  emit("pick-folder");
+}
+
+function onMenuNewText() {
+  newMenuOpen.value = false;
+  emit("create-text", { isManaged: true, dirPath: "", label: "本地托管库" });
+}
+
+function onMenuNewFolder() {
+  newMenuOpen.value = false;
+  emit("new-folder", { isManaged: true, dirPath: "", label: "本地托管库" });
+}
+
+function onCreateTextInFolder(grp: FolderGroupBucket) {
+  emit("create-text", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
+}
+
+function onCreateFolderInFolder(grp: FolderGroupBucket) {
+  emit("new-folder", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
+}
+
+async function loadCreatedFolders() {
+  try {
+    createdFolders.value = await window.myvibe.listFolders();
+  } catch {
+    createdFolders.value = [];
+  }
+}
+
+function onDocMouseDownNew(e: MouseEvent) {
+  if (!newMenuOpen.value) return;
+  const target = e.target as Node | null;
+  if (newEntryRef.value && target && !newEntryRef.value.contains(target)) {
+    newMenuOpen.value = false;
   }
 }
 
@@ -685,7 +791,27 @@ function onDropFiles(e: DragEvent) {
   }
 }
 
+onMounted(() => {
+  document.addEventListener("mousedown", onDocMouseDownNew);
+  void loadCreatedFolders();
+});
+
+watch(
+  () => props.items,
+  () => {
+    void loadCreatedFolders();
+  }
+);
+
+watch(
+  () => props.foldersVersion,
+  () => {
+    void loadCreatedFolders();
+  }
+);
+
 onBeforeUnmount(() => {
   if (searchDebounce) window.clearTimeout(searchDebounce);
+  document.removeEventListener("mousedown", onDocMouseDownNew);
 });
 </script>

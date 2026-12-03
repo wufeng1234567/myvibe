@@ -44,6 +44,8 @@ export const IPC_CHANNELS = {
   VAULT_RELOCATE: "vault:relocate",
   VAULT_DELETE: "vault:delete",
   VAULT_CREATE_TEXT: "vault:createText",
+  FOLDERS_LIST: "folders:list",
+  FOLDERS_CREATE: "folders:create",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -115,6 +117,16 @@ export interface CachedOpenWithResult {
   default: OpenerOption;
   options: OpenerOption[];
   stale: boolean;
+}
+
+/** 已创建的文件夹节点（用于展示空文件夹与层级嵌套） */
+export interface CreatedFolder {
+  key: string;
+  name: string;
+  parentKey: string;
+  sourceMode: "managed" | "linked";
+  /** managed 为虚拟子路径（"a/b"），linked 为真实绝对目录 */
+  dirPath: string;
 }
 
 export interface IpcContract {
@@ -204,6 +216,14 @@ export interface IpcContract {
       }
     ];
     result: VaultAsset;
+  };
+  [IPC_CHANNELS.FOLDERS_LIST]: {
+    args: [];
+    result: CreatedFolder[];
+  };
+  [IPC_CHANNELS.FOLDERS_CREATE]: {
+    args: [payload: { sourceMode: "managed" | "linked"; parentDirPath?: string; name: string }];
+    result: CreatedFolder;
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];
