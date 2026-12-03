@@ -93,6 +93,8 @@ const api = {
   publishBrick: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_PUBLISH]["args"]) =>
     invokeIpc(IPC_CHANNELS.BRICKS_PUBLISH, ...args),
   deleteBrick: (id: string) => invokeIpc(IPC_CHANNELS.BRICKS_DELETE, id),
+  applyBrickToDir: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_APPLY_TO_DIR]["args"]) =>
+    invokeIpc(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, ...args),
 
   listNotes: (...args: IpcContract[typeof IPC_CHANNELS.NOTES_LIST]["args"]) =>
     invokeIpc(IPC_CHANNELS.NOTES_LIST, ...args),

@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import {
   CURRENT_SCHEMA_VERSION,
+  applyBrickToDirectory,
   buildProgressiveIndex,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
@@ -704,5 +705,33 @@ describe("@myvibe/core v0.1.0", () => {
 
     const afterItems = listVaultFiles(root).items;
     assert.ok(afterItems.every((i) => i.indexStatus === "ready"));
+  });
+
+  it("delivers multi-file bricks to a target directory cleanly via applyBrickToDirectory", () => {
+    const root = makeTempDir("myvibe-apply-brick-");
+    const targetDir = makeTempDir("myvibe-apply-dest-");
+
+    publishBrick(root, {
+      id: "utils/hello-widget",
+      title: "示例投递组件",
+      summary: "测试投递多文件代码轮子",
+      brickMd: "# Hello Widget",
+      files: [
+        { path: "index.ts", content: "export const version = 2;\n" },
+        { path: "sub/helper.ts", content: "export const ok = true;\n" }
+      ]
+    });
+
+    // 先写入一个同名旧文件以验证 overwrite: false 会跳过
+    fs.writeFileSync(path.join(targetDir, "index.ts"), "export const version = 1;\n", "utf8");
+    const r1 = applyBrickToDirectory(root, { id: "utils/hello-widget", targetDir, overwrite: false });
+    assert.deepEqual(r1.writtenFiles, ["sub/helper.ts"]);
+    assert.deepEqual(r1.skippedFiles, ["index.ts"]);
+    assert.ok(fs.readFileSync(path.join(targetDir, "index.ts"), "utf8").includes("version = 1"));
+
+    // overwrite: true 应覆盖写入全部文件
+    const r2 = applyBrickToDirectory(root, { id: "utils/hello-widget", targetDir, overwrite: true });
+    assert.equal(r2.writtenFiles.length, 2);
+    assert.ok(fs.readFileSync(path.join(targetDir, "index.ts"), "utf8").includes("version = 2"));
   });
 });

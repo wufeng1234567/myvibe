@@ -15,6 +15,17 @@
         <span class="breadcrumb-muted">/</span>
         <span>{{ currentTabLabel }}</span>
       </div>
+      <button
+        type="button"
+        class="titlebar-search-btn"
+        :class="{ 'is-electron-end': isElectron }"
+        title="全局搜索文件、笔记与代码轮子 (Ctrl+K)"
+        @click="globalSearchOpen = true"
+      >
+        <LineIcon name="search" :size="13" />
+        <span>全局搜索</span>
+        <kbd class="titlebar-kbd">Ctrl K</kbd>
+      </button>
       <span v-if="!isElectron" class="env-pill">浏览器实时调试模式</span>
     </header>
 
@@ -94,13 +105,36 @@
 
       <main class="main-area">
         <section class="workspace-body">
-          <VaultView v-if="activeTab === 'vault'" @refresh-status="refreshStatus" @notify="showToast" />
-          <BricksView v-else-if="activeTab === 'bricks'" @refresh-status="refreshStatus" @notify="showToast" />
-          <NotesView v-else-if="activeTab === 'notes'" @refresh-status="refreshStatus" @notify="showToast" />
+          <VaultView
+            v-if="activeTab === 'vault'"
+            :external-jump="vaultJump"
+            @refresh-status="refreshStatus"
+            @notify="showToast"
+          />
+          <BricksView
+            v-else-if="activeTab === 'bricks'"
+            :focus-target-id="brickTargetId"
+            @refresh-status="refreshStatus"
+            @notify="showToast"
+          />
+          <NotesView
+            v-else-if="activeTab === 'notes'"
+            :focus-target-id="noteTargetId"
+            @refresh-status="refreshStatus"
+            @notify="showToast"
+          />
           <ExportView v-else @refresh-status="refreshStatus" @notify="showToast" />
         </section>
       </main>
     </div>
+
+    <GlobalSearchModal
+      :visible="globalSearchOpen"
+      @close="globalSearchOpen = false"
+      @jump-vault="onJumpVault"
+      @jump-note="onJumpNote"
+      @jump-brick="onJumpBrick"
+    />
 
     <div v-if="toast" class="toast" :class="{ 'is-error': toastIsError }">{{ toast }}</div>
   </div>
@@ -113,9 +147,10 @@
  * - 侧边栏严格遵守 prefs/admin-sidebar（顶部 Logo 折叠、展开态 rAF 拉伸、收起态锁定禁拖）
  */
 import type { WorkbenchStatus } from "@myvibe/core";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { AppMenuKey } from "../../shared/ipcContract.js";
 import BricksView from "./components/BricksView.vue";
+import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ExportView from "./components/ExportView.vue";
 import LineIcon from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
@@ -140,6 +175,11 @@ const {
 const status = ref<WorkbenchStatus | null>(null);
 const toast = ref("");
 const toastIsError = ref(false);
+const globalSearchOpen = ref(false);
+const vaultJump = ref<{ id: string; query?: string; locator?: string; seq: number } | null>(null);
+const noteTargetId = ref<string | null>(null);
+const brickTargetId = ref<string | null>(null);
+let jumpSeq = 0;
 let toastTimer: number | undefined;
 
 const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; count: number | null }>>(() => [
@@ -182,7 +222,35 @@ async function refreshStatus() {
   if (res) status.value = res;
 }
 
+function onJumpVault(payload: { id: string; query: string; locator?: string }) {
+  activeTab.value = "vault";
+  vaultJump.value = { ...payload, seq: ++jumpSeq };
+}
+
+function onJumpNote(id: string) {
+  activeTab.value = "notes";
+  noteTargetId.value = id;
+}
+
+function onJumpBrick(id: string) {
+  activeTab.value = "bricks";
+  brickTargetId.value = id;
+}
+
+function onGlobalKeyDown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    globalSearchOpen.value = !globalSearchOpen.value;
+  }
+}
+
 onMounted(() => {
+  window.addEventListener("keydown", onGlobalKeyDown);
   void refreshStatus();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onGlobalKeyDown);
+  if (toastTimer) window.clearTimeout(toastTimer);
 });
 </script>

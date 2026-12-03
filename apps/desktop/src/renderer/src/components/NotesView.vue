@@ -188,11 +188,15 @@
  * 支持实时检索、专题过滤、完整保留关联元数据，以及敏感信息软警告放行保存。
  */
 import type { NoteMeta, SensitiveWarning } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatNoteTopic, formatSecurityRule } from "../utils/i18nLabels.js";
 import { renderMarkdown } from "../utils/markdown.js";
 import LineIcon from "./icons/LineIcon.vue";
+
+const props = defineProps<{
+  focusTargetId?: string | null;
+}>();
 
 const emit = defineEmits<{
   (e: "refresh-status"): void;
@@ -337,6 +341,16 @@ async function removeNote() {
   emit("refresh-status");
   notify("已删除笔记");
 }
+
+watch(
+  () => props.focusTargetId,
+  (id) => {
+    if (id) {
+      void selectNote(id);
+    }
+  },
+  { immediate: true }
+);
 
 onMounted(() => {
   void reload();

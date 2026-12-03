@@ -88,6 +88,7 @@ export function ensureBrowserBridge(): void {
     getBrick: (id, includeFiles = true) => postBridge(IPC_CHANNELS.BRICKS_GET, id, includeFiles),
     publishBrick: (...args) => postBridge(IPC_CHANNELS.BRICKS_PUBLISH, ...args),
     deleteBrick: (id) => postBridge(IPC_CHANNELS.BRICKS_DELETE, id),
+    applyBrickToDir: (...args) => postBridge(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, ...args),
 
     listNotes: (...args) => postBridge(IPC_CHANNELS.NOTES_LIST, ...args),
     getNote: (id) => postBridge(IPC_CHANNELS.NOTES_GET, id),

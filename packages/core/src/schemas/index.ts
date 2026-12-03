@@ -268,6 +268,13 @@ export interface SmartRelocateResult {
   batchFixedIds: string[];
 }
 
+export interface ApplyBrickResult {
+  brickId: string;
+  targetDir: string;
+  writtenFiles: string[];
+  skippedFiles: string[];
+}
+
 export interface ReconcileReport {
   syncedBricks: number;
   syncedNotes: number;

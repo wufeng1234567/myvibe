@@ -21,6 +21,7 @@ import {
 } from "electron";
 import {
   CORE_VERSION,
+  applyBrickToDirectory,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
   closeAllDatabases,
@@ -863,6 +864,7 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.BRICKS_GET, (id, includeFiles = true) => getBrick(MYVIBE_HOME, id, { includeFiles }));
   handleIpc(IPC_CHANNELS.BRICKS_PUBLISH, (payload) => publishBrick(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.BRICKS_DELETE, (id) => deleteBrick(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, (payload) => applyBrickToDirectory(MYVIBE_HOME, payload));
 
   handleIpc(IPC_CHANNELS.NOTES_LIST, (opts) => listNotes(MYVIBE_HOME, opts || {}));
   handleIpc(IPC_CHANNELS.NOTES_GET, (id) => getNote(MYVIBE_HOME, id));

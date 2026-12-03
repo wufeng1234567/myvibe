@@ -21,6 +21,7 @@ export {
 export {
   BRICK_ID_RE,
   CORE_VERSION,
+  applyBrickToDirectory,
   deleteBrick,
   ensureRepoInitialized,
   getBrick,

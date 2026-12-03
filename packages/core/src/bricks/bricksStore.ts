@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
-import type { BrickFileEntry, BrickMeta, SensitiveWarning } from "../schemas/index.js";
+import type { ApplyBrickResult, BrickFileEntry, BrickMeta, SensitiveWarning } from "../schemas/index.js";
 import { scanCouplingWarnings, scanSensitivePatterns } from "../security/scanner.js";
 import { rankByQuery } from "./queryUtils.js";
 import {
@@ -443,5 +443,48 @@ export function getStatus(root: string): {
     totalBricks: bricks.length,
     categories,
     serverVersion: CORE_VERSION
+  };
+}
+
+/** 将代码轮子中的源码文件一键投递到指定目标项目目录（严格校验相对路径防越界） */
+export function applyBrickToDirectory(
+  root: string,
+  opts: { id: string; targetDir: string; overwrite?: boolean }
+): ApplyBrickResult {
+  const rawDir = String(opts.targetDir || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  if (!rawDir) {
+    throw new Error("目标投递目录不能为空");
+  }
+  const absTarget = path.resolve(rawDir);
+  const brick = getBrick(root, opts.id, { includeFiles: true });
+  const files = brick.files || [];
+  fs.mkdirSync(absTarget, { recursive: true });
+
+  const writtenFiles: string[] = [];
+  const skippedFiles: string[] = [];
+  const targetPrefix = absTarget.endsWith(path.sep) ? absTarget : `${absTarget}${path.sep}`;
+
+  for (const file of files) {
+    const safeRel = validateRelativeFilePath(file.path);
+    const dest = path.resolve(absTarget, safeRel);
+    if (!dest.startsWith(targetPrefix)) {
+      throw new Error(`目标文件路径越界：${file.path}`);
+    }
+    if (!opts.overwrite && fs.existsSync(dest)) {
+      skippedFiles.push(safeRel);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, file.content, "utf8");
+    writtenFiles.push(safeRel);
+  }
+
+  return {
+    brickId: brick.meta.id,
+    targetDir: absTarget,
+    writtenFiles,
+    skippedFiles
   };
 }

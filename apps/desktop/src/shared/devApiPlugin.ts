@@ -188,6 +188,7 @@ export function myvibeDevApiPlugin(): Plugin {
               core.getBrick(root, id, { includeFiles }),
             [IPC_CHANNELS.BRICKS_PUBLISH]: (payload) => core.publishBrick(root, payload),
             [IPC_CHANNELS.BRICKS_DELETE]: (id) => core.deleteBrick(root, id),
+            [IPC_CHANNELS.BRICKS_APPLY_TO_DIR]: (payload) => core.applyBrickToDirectory(root, payload),
             [IPC_CHANNELS.NOTES_LIST]: (opts) => core.listNotes(root, opts || {}),
             [IPC_CHANNELS.NOTES_GET]: (id) => core.getNote(root, id),
             [IPC_CHANNELS.NOTES_SAVE]: (payload) => core.saveNote(root, payload),

@@ -165,6 +165,10 @@
             </div>
           </div>
           <div class="detail-header-actions">
+            <button type="button" class="btn btn-sm btn-primary" title="将源码文件投递到指定项目目录" @click="startDeliverBrick">
+              <LineIcon name="folder-open" :size="14" />
+              <span>投递到目录</span>
+            </button>
             <button type="button" class="btn btn-sm" @click="editCurrent">
               <LineIcon name="edit" :size="14" />
               <span>更新版本</span>
@@ -184,8 +188,12 @@
             <div class="md-body" v-html="brickHtml" />
             <h4 style="margin: 20px 0 10px">源码文件（共 {{ detail.files.length }} 个）</h4>
             <div v-for="f in detail.files" :key="f.path" style="margin-bottom: 14px">
-              <div class="meta-line" style="font-weight: 600; color: var(--text-1); margin-bottom: 5px">
-                {{ f.path }}
+              <div class="brick-file-head">
+                <span class="brick-file-path">{{ f.path }}</span>
+                <button type="button" class="btn btn-sm" @click="copySourceFile(f.path, f.content)">
+                  <LineIcon :name="copiedFilePath === f.path ? 'check' : 'clipboard'" :size="13" />
+                  <span>{{ copiedFilePath === f.path ? '已复制' : '复制' }}</span>
+                </button>
               </div>
               <pre class="code-block">{{ f.content }}</pre>
             </div>
@@ -217,6 +225,26 @@
         </div>
       </div>
     </div>
+
+    <!-- Web 调试模式下输入目标目录路径投递代码轮子 -->
+    <div v-if="deliverModalOpen" class="modal-mask" @click.self="deliverModalOpen = false">
+      <div class="modal-card">
+        <h3 style="margin: 0 0 8px; font-size: 15px">投递代码轮子到目录</h3>
+        <div class="meta-line" style="margin-bottom: 10px">
+          输入目标项目文件夹路径，将把「{{ detail?.meta.title }}」的全部源码文件写入该目录：
+        </div>
+        <input
+          v-model="deliverDirDraft"
+          class="input"
+          placeholder="例如：D:\projects\my-app\src\components"
+          @keydown.enter="confirmWebDeliver"
+        />
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px">
+          <button type="button" class="btn" @click="deliverModalOpen = false">取消</button>
+          <button type="button" class="btn btn-primary" @click="confirmWebDeliver">确认投递</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -226,11 +254,15 @@
  * 支持实时检索、多文件源码标签页新建/更新（保留已有 stack/tags/aliases）、Markdown 契约预览及软警告放行保存。
  */
 import type { BrickFileEntry, BrickMeta, SensitiveWarning } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatSecurityRule } from "../utils/i18nLabels.js";
 import { renderMarkdown } from "../utils/markdown.js";
 import LineIcon from "./icons/LineIcon.vue";
+
+const props = defineProps<{
+  focusTargetId?: string | null;
+}>();
 
 const emit = defineEmits<{
   (e: "refresh-status"): void;
@@ -246,6 +278,10 @@ const detail = ref<{ meta: BrickMeta; brickMd: string; files: BrickFileEntry[] }
 const creating = ref(false);
 const pendingWarnings = ref<SensitiveWarning[]>([]);
 const activeFileIdx = ref(0);
+const copiedFilePath = ref("");
+const deliverModalOpen = ref(false);
+const deliverDirDraft = ref("");
+let copyTimer: number | undefined;
 let searchTimer: number | undefined;
 
 const form = reactive<{
@@ -399,11 +435,68 @@ async function removeBrick() {
   notify("已删除代码轮子");
 }
 
+async function copySourceFile(filePath: string, content: string) {
+  try {
+    await navigator.clipboard.writeText(content);
+    copiedFilePath.value = filePath;
+    if (copyTimer) window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => {
+      copiedFilePath.value = "";
+    }, 1500);
+    notify(`已复制：${filePath}`);
+  } catch {
+    notify("剪贴板写入失败，请手动复制", true);
+  }
+}
+
+async function deliverToDir(targetDir: string) {
+  if (!detail.value) return;
+  const id = detail.value.meta.id;
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.applyBrickToDir({ id, targetDir, overwrite: true })
+  );
+  if (!res) return;
+  notify(`已投递 ${res.writtenFiles.length} 个源码文件至 ${res.targetDir}`);
+}
+
+async function startDeliverBrick() {
+  if (!detail.value) return;
+  if (window.myvibe.isElectron === false) {
+    deliverDirDraft.value = "";
+    deliverModalOpen.value = true;
+    return;
+  }
+  const picked = await runWithErrorToast(notify, () =>
+    window.myvibe.pickDirectory("选择投递代码轮子的目标文件夹")
+  );
+  if (picked) {
+    await deliverToDir(picked);
+  }
+}
+
+async function confirmWebDeliver() {
+  const dir = deliverDirDraft.value.trim();
+  if (!dir) return;
+  deliverModalOpen.value = false;
+  await deliverToDir(dir);
+}
+
+watch(
+  () => props.focusTargetId,
+  (id) => {
+    if (id) {
+      void selectBrick(id);
+    }
+  },
+  { immediate: true }
+);
+
 onMounted(() => {
   void reload();
 });
 
 onBeforeUnmount(() => {
   if (searchTimer) window.clearTimeout(searchTimer);
+  if (copyTimer) window.clearTimeout(copyTimer);
 });
 </script>

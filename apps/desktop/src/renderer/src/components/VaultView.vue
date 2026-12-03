@@ -121,6 +121,10 @@ import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
 import NewTextFileModal from "./vault/NewTextFileModal.vue";
 import NewFolderModal from "./vault/NewFolderModal.vue";
 
+const props = defineProps<{
+  externalJump?: { id: string; query?: string; locator?: string; seq: number } | null;
+}>();
+
 const emit = defineEmits<{
   (e: "refresh-status"): void;
   (e: "notify", msg: string, isError?: boolean): void;
@@ -536,6 +540,20 @@ function onWindowKeyDown(e: KeyboardEvent) {
     stageFullscreen.value = false;
   }
 }
+
+watch(
+  () => props.externalJump?.seq,
+  () => {
+    const jump = props.externalJump;
+    if (!jump?.id) return;
+    if (typeof jump.query === "string") {
+      searchQuery.value = jump.query;
+      void reloadList();
+    }
+    void selectItem(jump.id, jump.locator);
+  },
+  { immediate: true }
+);
 
 onMounted(() => {
   window.addEventListener("paste", onWindowPaste);

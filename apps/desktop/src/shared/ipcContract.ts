@@ -3,6 +3,7 @@
  * 注意：仅允许 `import type` 引入 `@myvibe/core` 类型，避免预加载脚本打包阶段引入 Node 运行时依赖。
  */
 import type {
+  ApplyBrickResult,
   BrickFileEntry,
   BrickMeta,
   CustomOpenerApp,
@@ -59,6 +60,7 @@ export const IPC_CHANNELS = {
   BRICKS_GET: "bricks:get",
   BRICKS_PUBLISH: "bricks:publish",
   BRICKS_DELETE: "bricks:delete",
+  BRICKS_APPLY_TO_DIR: "bricks:applyToDir",
   NOTES_LIST: "notes:list",
   NOTES_GET: "notes:get",
   NOTES_SAVE: "notes:save",
@@ -276,6 +278,10 @@ export interface IpcContract {
   [IPC_CHANNELS.BRICKS_DELETE]: {
     args: [id: string];
     result: { deleted: string; gitCommitted: boolean; gitNote: string };
+  };
+  [IPC_CHANNELS.BRICKS_APPLY_TO_DIR]: {
+    args: [payload: { id: string; targetDir: string; overwrite?: boolean }];
+    result: ApplyBrickResult;
   };
   [IPC_CHANNELS.NOTES_LIST]: {
     args: [opts?: { query?: string; topic?: string }];
