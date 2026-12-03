@@ -741,14 +741,15 @@ function registerIpcHandlers(): void {
         isDefault: isPreferredDefault
       });
     }
-    // 2.5) 常见补充项（如记事本）
-    for (const item of curated) {
+    // 2.5) 常见补充项（如记事本）；若系统默认应用无法解析且有补充项，则把首个补充项当作默认
+    const needCuratedDefault = !preferred && !systemApps.some((a) => a.isDefault);
+    curated.forEach((item, idx) => {
       pushOption(item.exePath, item.appName, customIcons.get(item.exePath.toLowerCase()), {
-        isDefault: false
+        isDefault: needCuratedDefault && idx === 0
       });
-    }
-    // 3) 兜底：未枚举到任何系统应用（或非 Windows）时，保留通用「系统默认关联」
-    if (options.every((opt) => opt.kind !== "system")) {
+    });
+    // 3) 兜底：没有任何默认项且未枚举到系统应用（或非 Windows）时，保留通用「系统默认关联」
+    if (!options.some((opt) => opt.isDefault)) {
       // 默认项优先使用「文件自身关联图标」（UWP 默认程序如记事本/照片也能显示真实图标），避免误用其他应用图标
       let systemIcon: string | undefined;
       if (info.exists) {
@@ -761,7 +762,7 @@ function registerIpcHandlers(): void {
         kind: "system",
         appName: "系统默认关联",
         iconDataUrl: systemIcon,
-        isDefault: !preferred
+        isDefault: true
       });
     }
     options.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
