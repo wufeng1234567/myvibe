@@ -35,7 +35,10 @@ export type LineIconName =
   | "arrow-left"
   | "chevron-right"
   | "chevron-down"
-  | "list-tree";
+  | "list-tree"
+  | "maximize"
+  | "minimize"
+  | "tag";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
   ready: "已索引",

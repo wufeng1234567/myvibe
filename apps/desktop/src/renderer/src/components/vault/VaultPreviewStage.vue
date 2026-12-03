@@ -54,7 +54,7 @@
               {{ richTabLabel }}
             </button>
             <button
-              v-if="previewKind === 'html'"
+              v-if="previewKind === 'html' || isSvgAsset"
               type="button"
               class="seg-btn"
               :class="{ active: viewMode === 'source' }"
@@ -63,7 +63,7 @@
               源码
             </button>
             <button
-              v-if="detail.chunks.length > 0"
+              v-if="detail.chunks.length > 0 && !isSvgAsset"
               type="button"
               class="seg-btn"
               :class="{ active: viewMode === 'chunks' }"
@@ -105,7 +105,7 @@
     />
 
     <!-- 2. 分段只读文本浏览态 -->
-    <div v-else-if="viewMode === 'chunks'" class="prose-wrap chunk-list-wrap">
+    <div v-else-if="viewMode === 'chunks'" class="chunk-scroll-box">
       <div
         v-for="chunk in detail.chunks"
         :key="chunk.chunkIndex"
@@ -122,8 +122,8 @@
       </div>
     </div>
 
-    <!-- 3. HTML 源码查看态 -->
-    <div v-else-if="viewMode === 'source' && detail.preview?.text" class="code-viewer-box">
+    <!-- 3. HTML / SVG 源码查看态 -->
+    <div v-else-if="viewMode === 'source' && rawCodeSource" class="code-viewer-box">
       <div v-for="(line, idx) in visibleSourceLines" :key="idx" class="code-line">
         <span class="code-gutter">{{ idx + 1 }}</span>
         <span class="code-content">{{ line || ' ' }}</span>
@@ -196,7 +196,7 @@
       <div v-else class="empty-inline-hint">空文档</div>
     </div>
 
-    <!-- 9. 代码 / 纯文本 / XML 带行号分段视图（支持超大文件防卡顿按需展开） -->
+    <!-- 9. 代码 / 纯文本 / XML 带行号分段视图 -->
     <div v-else-if="previewKind === 'code'" class="code-viewer-box">
       <div v-if="detail.asset.fileSize === 0 && !rawCodeSource" class="empty-inline-hint">
         空文件（0 B）
@@ -213,7 +213,7 @@
       </template>
     </div>
 
-    <!-- 10. 压缩包归档目录列表 (.zip / .rar / .tar / .tgz / .gz) -->
+    <!-- 10. 压缩包归档目录列表 -->
     <div v-else-if="previewKind === 'archive'" class="sheet-table-wrap">
       <table v-if="archiveEntries.length > 0" class="sheet-table">
         <thead>
@@ -239,13 +239,13 @@
       <div v-else class="inline-preview-box empty-inline-hint">未读取到压缩包目录列表，可点击右上「打开」查看</div>
     </div>
 
-    <!-- 11. 图片原件预览 -->
+    <!-- 11. 图片与 SVG 矢量图全高预览（SVG 采用净化 Data URI 保真渲染，彻底兼容桌面端与 Web 端） -->
     <div v-else-if="previewKind === 'image'" class="image-stage-box">
-      <img :src="streamUrl" :alt="detail.asset.title" class="image-stage-img" />
+      <img :src="imagePreviewSrc" :alt="detail.asset.title" class="image-stage-img" />
     </div>
 
     <!-- 12. 兜底分段或二进制提示 -->
-    <div v-else-if="detail.chunks.length > 0" class="prose-wrap chunk-list-wrap">
+    <div v-else-if="detail.chunks.length > 0" class="chunk-scroll-box">
       <div
         v-for="chunk in detail.chunks"
         :key="chunk.chunkIndex"
@@ -269,9 +269,9 @@
 
 <script setup lang="ts">
 /**
- * 文件台多格式富预览核心舞台：
- * 支持 PDF 原版流、Word 净化 HTML（含 OMML 公式）、Excel 多表网格、HTML 零脚本沙箱、Markdown、
- * 超大文件分窗行号代码、ZIP/RAR/TAR/GZ 目录清单、图片及损坏/空文件清晰状态展示。
+ * 文件台多格式全高富预览舞台：
+ * - 所有容器自适应撑满 100% 视口高度
+ * - SVG 采用净化内联 Data URI 实时保真渲染，并提供「图形视图 / 源码」切换
  */
 import type { VaultFileDetail } from "@myvibe/core";
 import { computed, ref, watch } from "vue";
@@ -310,6 +310,7 @@ watch(
 );
 
 const previewKind = computed(() => props.detail.preview?.kind || "fallback");
+const isSvgAsset = computed(() => props.detail.asset.ext.toLowerCase() === ".svg");
 
 const canInlineEdit = computed(
   () => props.detail.asset.openMode === "inline_edit" && props.detail.asset.indexStatus !== "missing_source"
@@ -319,12 +320,14 @@ const hasRichAndChunksToggle = computed(
   () =>
     props.detail.asset.indexStatus !== "error" &&
     (previewKind.value === "html" ||
+      isSvgAsset.value ||
       (["pdf", "word_html"].includes(previewKind.value) && props.detail.chunks.length > 0))
 );
 
 const richTabLabel = computed(() => {
   if (previewKind.value === "pdf") return "原版视图";
   if (previewKind.value === "html") return "网页预览";
+  if (isSvgAsset.value) return "图形视图";
   return "排版视图";
 });
 
@@ -332,15 +335,28 @@ const streamUrl = computed(() =>
   window.myvibe.getAssetStreamUrl(props.detail.asset.id, props.detail.asset.fileMtimeMs)
 );
 
+const rawCodeSource = computed(() =>
+  canInlineEdit.value ? props.inlineDraft : props.detail.preview?.text || ""
+);
+
+/** 对 SVG 剥离危险标签后构造 Data URI，不依赖底层协议 MIME 且内联编辑实时刷新图形 */
+const imagePreviewSrc = computed(() => {
+  if (isSvgAsset.value && rawCodeSource.value.trim()) {
+    const cleanSvg = rawCodeSource.value
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s(href|xlink:href)\s*=\s*(["'])\s*javascript:[\s\S]*?\2/gi, "");
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanSvg)}`;
+  }
+  return streamUrl.value;
+});
+
 const sheets = computed(() => props.detail.preview?.sheets || []);
 const currentSheet = computed(() => sheets.value[activeSheetIdx.value] || sheets.value[0] || null);
 const archiveEntries = computed(() => props.detail.preview?.archiveEntries || []);
 
 const markdownHtml = computed(() => renderMarkdown(props.inlineDraft || props.detail.preview?.text || ""));
-
-const rawCodeSource = computed(() =>
-  canInlineEdit.value ? props.inlineDraft : props.detail.preview?.text || ""
-);
 
 const sourceLines = computed(() => rawCodeSource.value.replace(/\r\n/g, "\n").split("\n"));
 const totalLineCount = computed(() => (rawCodeSource.value ? sourceLines.value.length : 0));

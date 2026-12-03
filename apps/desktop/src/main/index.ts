@@ -5,7 +5,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import {
   app,
   BrowserWindow,
@@ -13,7 +14,6 @@ import {
   ipcMain,
   Menu,
   type MenuItemConstructorOptions,
-  net,
   protocol,
   shell
 } from "electron";
@@ -286,7 +286,7 @@ function createWindow(): void {
 }
 
 function registerAssetProtocol(): void {
-  // 仅允许通过已入库 assetId 反查真实原件流，杜绝渲染层构造任意本地文件路径访问
+  // 仅允许通过已入库 assetId 反查真实原件流，并显式写入准确 MIME（确保 .svg 在 <img> 中获得 image/svg+xml）
   protocol.handle("myvibe-asset", (request) => {
     try {
       const parsed = new URL(request.url);
@@ -296,7 +296,17 @@ function registerAssetProtocol(): void {
       if (!info.exists) {
         return new Response("Asset file missing", { status: 404 });
       }
-      return net.fetch(pathToFileURL(info.resolvedPath).toString());
+      const stat = fs.statSync(info.resolvedPath);
+      const webStream = Readable.toWeb(fs.createReadStream(info.resolvedPath)) as ReadableStream;
+      const headers: Record<string, string> = {
+        "Content-Type": info.mimeType,
+        "Content-Length": String(stat.size),
+        "X-Content-Type-Options": "nosniff"
+      };
+      if (info.ext === ".svg") {
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'";
+      }
+      return new Response(webStream, { status: 200, headers });
     } catch {
       return new Response("Asset lookup failed", { status: 404 });
     }

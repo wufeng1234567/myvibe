@@ -1,5 +1,8 @@
 <template>
-  <div class="split-pane" :class="{ 'has-detail': Boolean(detail) }">
+  <div
+    class="split-pane"
+    :class="{ 'has-detail': Boolean(detail), 'is-stage-fullscreen': stageFullscreen && Boolean(detail) }"
+  >
     <VaultListPane
       :search-query="searchQuery"
       :items="items"
@@ -9,7 +12,6 @@
       @refresh-health="runHealthCheck"
       @pick-files="pickFilesDialog"
       @pick-folder="pickFolderDialog"
-      @paste-clipboard="pasteFromSystemClipboard"
       @submit-paths="inspectAndQueuePaths"
       @upload-browser-files="ingestBrowserFiles"
       @select-item="selectItem"
@@ -17,6 +19,7 @@
 
     <VaultDetailPane
       :detail="detail"
+      :stage-fullscreen="stageFullscreen"
       :editing-inline="editingInline"
       :inline-draft="inlineDraft"
       :companion-draft="companionDraft"
@@ -24,6 +27,7 @@
       :active-chunk-index="activeChunkIndex"
       :active-chunk-text="activeChunkText"
       @back="clearSelection"
+      @toggle-fullscreen="stageFullscreen = !stageFullscreen"
       @update:inline-draft="inlineDraft = $event"
       @update:companion-draft="companionDraft = $event"
       @update:companion-tags-text="companionTagsText = $event"
@@ -86,6 +90,7 @@ const selectedId = ref<string | null>(null);
 const detail = ref<VaultFileDetail | null>(null);
 
 const editingInline = ref(false);
+const stageFullscreen = ref(false);
 const inlineDraft = ref("");
 const companionDraft = ref("");
 const companionTagsText = ref("");
@@ -100,6 +105,7 @@ const openerModalVisible = ref(false);
 const customOpeners = ref<CustomOpenerApp[]>([]);
 
 function clearSelection() {
+  stageFullscreen.value = false;
   detail.value = null;
   selectedId.value = null;
 }
@@ -392,12 +398,22 @@ async function removeCurrent() {
   notify("已移除");
 }
 
+function onWindowKeyDown(e: KeyboardEvent) {
+  if (e.key !== "Escape") return;
+  if (document.querySelector(".modal-mask")) return;
+  if (stageFullscreen.value) {
+    stageFullscreen.value = false;
+  }
+}
+
 onMounted(() => {
   window.addEventListener("paste", onWindowPaste);
+  window.addEventListener("keydown", onWindowKeyDown);
   void reloadList();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("paste", onWindowPaste);
+  window.removeEventListener("keydown", onWindowKeyDown);
 });
 </script>

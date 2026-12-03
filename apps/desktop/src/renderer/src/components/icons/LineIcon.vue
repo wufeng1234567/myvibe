@@ -180,6 +180,22 @@
       <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
     </template>
 
+    <!-- 全屏展开阅读 -->
+    <template v-else-if="name === 'maximize'">
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </template>
+
+    <!-- 退出全屏 -->
+    <template v-else-if="name === 'minimize'">
+      <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+    </template>
+
+    <!-- 标签 / 备注 -->
+    <template v-else-if="name === 'tag'">
+      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+      <circle cx="7" cy="7" r="1.2" />
+    </template>
+
     <!-- 修复断链 / 巡检 -->
     <path
       v-else-if="name === 'wrench'"

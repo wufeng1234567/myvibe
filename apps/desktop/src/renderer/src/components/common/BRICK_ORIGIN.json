@@ -1,6 +1,16 @@
 {
-  "brickId": "vue/facet-filter-bar",
-  "version": "1.0.0",
-  "files": ["facetFilterTypes.ts", "FacetFilterBar.vue"],
-  "syncedAt": "2026-12-03"
+  "bricks": [
+    {
+      "brickId": "vue/facet-filter-bar",
+      "version": "1.0.1",
+      "files": ["facetFilterTypes.ts", "FacetFilterBar.vue"],
+      "syncedAt": "2026-12-03"
+    },
+    {
+      "brickId": "vue/collapsible-folder-section",
+      "version": "1.0.0",
+      "files": ["CollapsibleFolderSection.vue"],
+      "syncedAt": "2026-12-03"
+    }
+  ]
 }

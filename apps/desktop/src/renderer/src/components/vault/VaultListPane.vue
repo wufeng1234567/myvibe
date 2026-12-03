@@ -23,19 +23,15 @@
     />
 
     <div class="list-toolbar">
-      <!-- 顶部导入操作行（已移除冗余路径输入框） -->
+      <!-- 顶部导入操作行（去掉 Ctrl+V 提示按钮，保留静默全局 Ctrl+V 监听） -->
       <div class="list-actions-row">
-        <button type="button" class="btn btn-sm btn-primary" title="快捷键 Ctrl+V" @click="$emit('paste-clipboard')">
-          <LineIcon name="clipboard" :size="13" />
-          <span>粘贴 (Ctrl+V)</span>
-        </button>
         <button type="button" class="btn btn-sm" @click="triggerPickFiles">
           <LineIcon name="plus" :size="13" />
-          <span>文件</span>
+          <span>添加文件</span>
         </button>
         <button type="button" class="btn btn-sm" @click="triggerPickFolder">
           <LineIcon name="folder-plus" :size="13" />
-          <span>文件夹</span>
+          <span>添加文件夹</span>
         </button>
         <button
           type="button"
@@ -61,7 +57,7 @@
         </div>
       </div>
 
-      <!-- 可复用紧凑多维弹出筛选栏（单行区分 本地/外链 + 多选格式 + 多选目录） -->
+      <!-- 合并后的单行等高对齐筛选组件（左侧范围胶囊 + 右侧单一「筛选」入口） -->
       <FacetFilterBar
         v-model:active-scope="activeScope"
         v-model="selectedFacets"
@@ -71,12 +67,11 @@
         <template #extra>
           <button
             type="button"
-            class="view-mode-btn"
-            :class="{ active: groupedView }"
-            :title="groupedView ? '当前：按目录折叠分组（点击切换平铺列表）' : '当前：平铺列表（点击切换按目录分组）'"
+            class="view-switch-inline"
             @click="groupedView = !groupedView"
           >
-            <LineIcon :name="groupedView ? 'folder' : 'list-tree'" :size="13" />
+            <LineIcon :name="groupedView ? 'list-tree' : 'folder'" :size="12" />
+            <span>{{ groupedView ? '切为平铺' : '切为目录分组' }}</span>
           </button>
         </template>
       </FacetFilterBar>
@@ -94,119 +89,110 @@
         >
           清除筛选条件
         </button>
-        <div v-else class="meta-line">复制文件或文件夹后按 Ctrl+V 即可添加</div>
       </div>
 
-      <!-- 模式 A：按目录可折叠分组视图（清晰区分「本地托管」与不同「外链目录」，不拥挤） -->
+      <!-- 模式 A：无边框融合 + 悬浮吸顶收起/展开 + 内部限高细滚动条 -->
       <template v-else-if="groupedView">
         <div v-if="folderGroups.length > 1" class="group-summary-bar">
-          <span>{{ folderGroups.length }} 个目录 · {{ filteredItems.length }} 个文件</span>
+          <span>{{ folderGroups.length }} 个目录 · {{ filteredItems.length }} 项</span>
           <button type="button" class="link-action-btn" @click="toggleAllGroups">
             {{ allGroupsExpanded ? '全部收起' : '全部展开' }}
           </button>
         </div>
 
-        <div v-for="grp in folderGroups" :key="grp.key" class="folder-group">
-          <button
-            type="button"
-            class="folder-group-header"
-            :title="grp.fullHint"
-            @click="toggleGroupCollapse(grp.key)"
-          >
-            <span class="folder-chevron">
-              <LineIcon :name="isGroupExpanded(grp.key) ? 'chevron-down' : 'chevron-right'" :size="12" />
-            </span>
-            <span class="folder-icon">
-              <LineIcon :name="grp.isManaged ? 'blocks' : 'folder'" :size="13" />
-            </span>
-            <span class="folder-name">{{ grp.label }}</span>
-            <span class="source-tag" :class="grp.isManaged ? 'is-managed' : 'is-linked'">
-              {{ grp.isManaged ? '本地' : '外链' }}
-            </span>
-            <span class="folder-count">{{ grp.items.length }}</span>
-          </button>
+        <CollapsibleFolderSection
+          v-for="grp in folderGroups"
+          :key="grp.key"
+          :title="grp.label"
+          :hint="grp.fullHint"
+          :count="grp.items.length"
+          :badge-text="grp.isManaged ? '本地' : '外链'"
+          :badge-tone="grp.isManaged ? 'solid' : 'muted'"
+          :expanded="isGroupExpanded(grp.key)"
+          :constrain-height="grp.items.length > 7"
+          :max-body-height="288"
+          @toggle="toggleGroupCollapse(grp.key)"
+        >
+          <template #icon>
+            <LineIcon :name="grp.isManaged ? 'blocks' : 'folder'" :size="13" />
+          </template>
 
-          <div v-if="isGroupExpanded(grp.key)" class="folder-group-body">
-            <div
-              v-for="entry in grp.items"
-              :key="entry.item.id"
-              class="compact-file-row"
-              :class="{ selected: selectedId === entry.item.id }"
-              :title="entry.item.resolvedPath"
-              @click="$emit('select-item', entry.item.id)"
-            >
-              <span class="file-type-icon">
-                <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
-              </span>
-              <div class="compact-file-main">
-                <div class="compact-file-top">
-                  <span class="compact-file-name">{{ entry.shortName }}</span>
-                  <span
-                    v-if="entry.item.indexStatus === 'missing_source'"
-                    class="badge danger"
-                    style="padding: 0 5px; font-size: 10px"
-                  >
-                    断链
-                  </span>
-                </div>
-                <div class="compact-file-meta">
-                  <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
-                  <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
-                    · {{ formatFileSize(entry.item.fileSize) }}
-                  </span>
-                  <span v-if="entry.item.snippet"> · {{ entry.item.snippet }}</span>
-                </div>
+          <div
+            v-for="entry in grp.items"
+            :key="entry.item.id"
+            class="compact-file-row"
+            :class="{ selected: selectedId === entry.item.id }"
+            :title="entry.item.resolvedPath"
+            @click="$emit('select-item', entry.item.id)"
+          >
+            <span class="file-type-icon">
+              <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
+            </span>
+            <div class="compact-file-main">
+              <div class="compact-file-top">
+                <span class="compact-file-name">{{ entry.shortName }}</span>
+                <span
+                  v-if="entry.item.indexStatus === 'missing_source'"
+                  class="badge danger"
+                  style="padding: 0 5px; font-size: 10px"
+                >
+                  断链
+                </span>
+              </div>
+              <div class="compact-file-meta">
+                <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
+                <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
+                  · {{ formatFileSize(entry.item.fileSize) }}
+                </span>
+                <span v-if="entry.item.snippet"> · {{ entry.item.snippet }}</span>
               </div>
             </div>
           </div>
-        </div>
+        </CollapsibleFolderSection>
       </template>
 
-      <!-- 模式 B：平铺列表视图（单行省略长文件名 + 精简目录角标） -->
+      <!-- 模式 B：平铺列表视图 -->
       <template v-else>
         <div
           v-for="entry in flatDecoratedItems"
           :key="entry.item.id"
-          class="item-card compact-card"
+          class="compact-file-row flat-row"
           :class="{ selected: selectedId === entry.item.id }"
           :title="entry.item.resolvedPath"
           @click="$emit('select-item', entry.item.id)"
         >
-          <div class="card-top">
-            <div class="card-title file-card-title single-line-title">
-              <span class="file-type-icon">
-                <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
+          <span class="file-type-icon">
+            <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
+          </span>
+          <div class="compact-file-main">
+            <div class="compact-file-top">
+              <span class="compact-file-name">{{ entry.shortName }}</span>
+              <span
+                class="source-tag"
+                :class="[
+                  entry.item.indexStatus === 'missing_source'
+                    ? 'is-danger'
+                    : entry.folder.isManaged
+                      ? 'is-managed'
+                      : 'is-linked'
+                ]"
+              >
+                {{
+                  entry.item.indexStatus === 'missing_source'
+                    ? '断链'
+                    : entry.folder.isManaged
+                      ? '本地'
+                      : '外链'
+                }}
               </span>
-              <span class="truncate-text">{{ entry.shortName }}</span>
             </div>
-            <span
-              class="source-tag"
-              :class="[
-                entry.item.indexStatus === 'missing_source'
-                  ? 'is-danger'
-                  : entry.folder.isManaged
-                    ? 'is-managed'
-                    : 'is-linked'
-              ]"
-            >
-              {{
-                entry.item.indexStatus === 'missing_source'
-                  ? '断链'
-                  : entry.folder.isManaged
-                    ? '本地'
-                    : '外链'
-              }}
-            </span>
-          </div>
-          <div class="compact-file-meta" style="margin-top: 3px">
-            <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
-            <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
-              · {{ formatFileSize(entry.item.fileSize) }}
-            </span>
-            <span> · {{ entry.folder.label }}</span>
-          </div>
-          <div v-if="entry.item.snippet || entry.item.companionPreview" class="meta-line">
-            {{ entry.item.snippet || entry.item.companionPreview }}
+            <div class="compact-file-meta">
+              <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
+              <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
+                · {{ formatFileSize(entry.item.fileSize) }}
+              </span>
+              <span> · {{ entry.folder.label }}</span>
+            </div>
           </div>
         </div>
       </template>
@@ -216,9 +202,9 @@
 
 <script setup lang="ts">
 /**
- * 文件台左侧面板：
- * - 集成可复用 `FacetFilterBar`（按「本地 / 外链 / 断链」范围 + 多选「文件格式」+ 多选「所属目录」筛选）
- * - 默认启用防拥挤「可折叠目录分组视图」，将目录路径与本地/外链标识收敛至组头，文件超多时默认智能折叠其他组
+ * 文件台左侧极简检索与分组列表面板：
+ * - 移除多余路径输入框与快捷键按钮，统一合并至单入口 `FacetFilterBar`
+ * - 采用无边框吸顶折叠组件 `CollapsibleFolderSection`，大文件夹内自带限高与悬停透明细滚动条
  */
 import type { FileCategory, VaultAsset, VaultSearchHit } from "@myvibe/core";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -227,6 +213,7 @@ import {
   formatFileSize,
   getFileCategoryIcon
 } from "../../utils/i18nLabels.js";
+import CollapsibleFolderSection from "../common/CollapsibleFolderSection.vue";
 import FacetFilterBar from "../common/FacetFilterBar.vue";
 import type {
   ActiveFacetValues,
@@ -283,7 +270,6 @@ const emit = defineEmits<{
   (e: "refresh-health"): void;
   (e: "pick-files"): void;
   (e: "pick-folder"): void;
-  (e: "paste-clipboard"): void;
   (e: "submit-paths", paths: string[]): void;
   (e: "upload-browser-files", files: File[]): void;
   (e: "select-item", id: string): void;
@@ -300,7 +286,6 @@ const browserFileInputRef = ref<HTMLInputElement | null>(null);
 const browserDirInputRef = ref<HTMLInputElement | null>(null);
 let searchDebounce: number | undefined;
 
-/** 提取单个文件的所属目录身份与去前缀后的简洁文件名 */
 function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
   if (item.sourceMode === "managed") {
     const slashIdx = item.title.lastIndexOf("/");
@@ -332,7 +317,6 @@ function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
     };
   }
 
-  // linked 外部文件：按原件真实父级文件夹归类，取末两级目录名保证窄栏清爽不截断
   const normalized = (item.resolvedPath || "").replace(/\\/g, "/");
   const lastSlash = normalized.lastIndexOf("/");
   const parentDir = lastSlash > 0 ? normalized.slice(0, lastSlash) : normalized;
@@ -356,7 +340,7 @@ function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
       key: `linked:${parentDir.toLowerCase()}`,
       label: compactLabel || "外部目录",
       leafDirName,
-      fullHint: `外部原地链接目录：${(item.resolvedPath || "").replace(/[^\\/]+$/, "")}`,
+      fullHint: `外部目录：${(item.resolvedPath || "").replace(/[^\\/]+$/, "")}`,
       isManaged: false
     }
   };
@@ -384,7 +368,6 @@ const scopeItems = computed<FacetScopeItem[]>(() => {
   return scopes;
 });
 
-/** 先按主范围（全部 / 本地 / 外链 / 断链）过滤 */
 const scopeFiltered = computed(() => {
   if (activeScope.value === "managed") {
     return allDecorated.value.filter((d) => d.item.sourceMode === "managed");
@@ -398,7 +381,6 @@ const scopeFiltered = computed(() => {
   return allDecorated.value;
 });
 
-/** 动态生成「格式」与「目录」两个下拉筛选维度的实时候选项与计数 */
 const facetDimensions = computed<FacetDimension[]>(() => {
   const formatCounts = new Map<FileCategory, number>();
   const folderMap = new Map<string, { folder: FolderIdentity; count: number }>();
@@ -407,12 +389,10 @@ const facetDimensions = computed<FacetDimension[]>(() => {
   const selectedFormats = selectedFacets.value.format || [];
 
   for (const entry of scopeFiltered.value) {
-    // 计算格式计数（受已选目录约束，联动精准）
     if (selectedFolders.length === 0 || selectedFolders.includes(entry.folder.key)) {
       const cat = entry.item.category || "other";
       formatCounts.set(cat, (formatCounts.get(cat) || 0) + 1);
     }
-    // 计算目录计数（受已选格式约束）
     if (selectedFormats.length === 0 || selectedFormats.includes(entry.item.category || "other")) {
       const prev = folderMap.get(entry.folder.key);
       if (prev) prev.count += 1;
@@ -497,7 +477,6 @@ const hasAnyFilterActive = computed(
     Boolean(props.searchQuery.trim())
 );
 
-/** 当用户主动筛选了格式/目录/搜索词时自动展开匹配组；初始目录较多(>4组且>25项)时仅展开当前选中组或首组，避免满屏拥挤 */
 watch(
   [folderGroups, () => props.selectedId, () => props.searchQuery, selectedFacets],
   ([groups]) => {

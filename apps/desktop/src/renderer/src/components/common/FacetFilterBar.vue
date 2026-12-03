@@ -1,6 +1,6 @@
 <template>
   <div ref="rootRef" class="ff-bar">
-    <!-- 主范围分段胶囊（例如：全部 / 本地 / 外链） -->
+    <!-- 左侧主范围分段（严格 30px 等高单行，不换行） -->
     <div v-if="scopes && scopes.length > 0" class="ff-scopes" role="tablist">
       <button
         v-for="sc in scopes"
@@ -19,72 +19,84 @@
       </button>
     </div>
 
-    <!-- 多维下拉触发胶囊（格式 / 目录等，平时仅占单行极小宽度，点击展开浮层） -->
-    <div class="ff-triggers">
-      <div
-        v-for="dim in facets"
-        :key="dim.key"
-        class="ff-popover-anchor"
+    <!-- 右侧合并后的唯一「筛选」触发器（与左侧严格同高 30px 水平对齐） -->
+    <div class="ff-popover-anchor">
+      <button
+        type="button"
+        class="ff-unified-btn"
+        :class="{ 'is-selected': totalSelectedCount > 0, 'is-open': isOpen }"
+        @click="togglePanel"
       >
-        <button
-          type="button"
-          class="ff-trigger-btn"
-          :class="{ 'is-selected': getSelected(dim.key).length > 0, 'is-open': openKey === dim.key }"
-          @click="togglePopover(dim.key)"
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
         >
-          <span class="ff-trigger-label">{{ formatTriggerText(dim) }}</span>
-          <span
-            v-if="getSelected(dim.key).length > 0"
-            class="ff-clear-inline"
-            title="清除此筛选"
-            @click.stop="clearDimension(dim.key)"
-          >
-            ×
-          </span>
-          <svg
-            v-else
-            class="ff-chevron"
-            width="11"
-            height="11"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
-        </button>
+          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+        </svg>
+        <span>{{ triggerLabel }}</span>
+        <span
+          v-if="totalSelectedCount > 0"
+          class="ff-clear-inline"
+          title="清除全部筛选"
+          @click.stop="clearAll"
+        >
+          ×
+        </span>
+      </button>
 
-        <!-- 浮动筛选面板：自动对齐窄栏防裁切 -->
-        <div v-if="openKey === dim.key" class="ff-popover" role="dialog">
-          <div v-if="dim.searchable || dim.options.length > 7" class="ff-pop-search">
+      <!-- 统一多维筛选浮层：一个入口聚合所有筛选维度与视图控制 -->
+      <div v-if="isOpen" class="ff-popover" role="dialog">
+        <!-- 多维度顶部切换标签（如：格式 | 目录） -->
+        <div v-if="facets.length > 1" class="ff-dim-tabs">
+          <button
+            v-for="dim in facets"
+            :key="dim.key"
+            type="button"
+            class="ff-dim-tab"
+            :class="{ 'is-active': currentDimKey === dim.key }"
+            @click="switchDim(dim.key)"
+          >
+            <span>{{ dim.label }}</span>
+            <span v-if="getSelected(dim.key).length > 0" class="ff-dim-badge">
+              {{ getSelected(dim.key).length }}
+            </span>
+          </button>
+        </div>
+
+        <template v-if="activeDim">
+          <div v-if="activeDim.searchable || activeDim.options.length > 8" class="ff-pop-search">
             <input
               v-model="facetKeyword"
               type="text"
               class="ff-pop-input"
-              :placeholder="dim.searchPlaceholder || `筛选${dim.label}...`"
+              :placeholder="activeDim.searchPlaceholder || `搜索${activeDim.label}...`"
             />
           </div>
 
           <div class="ff-pop-list">
-            <div v-if="getFilteredGroups(dim).length === 0" class="ff-pop-empty">无匹配项</div>
+            <div v-if="filteredGroups.length === 0" class="ff-pop-empty">无匹配项</div>
 
-            <template v-for="grp in getFilteredGroups(dim)" :key="grp.groupName || '__default'">
+            <template v-for="grp in filteredGroups" :key="grp.groupName || '__default'">
               <div v-if="grp.groupName" class="ff-pop-group-label">{{ grp.groupName }}</div>
               <button
                 v-for="opt in grp.items"
                 :key="opt.value"
                 type="button"
                 class="ff-pop-item"
-                :class="{ 'is-checked': isOptionChecked(dim.key, opt.value) }"
+                :class="{ 'is-checked': isOptionChecked(activeDim.key, opt.value) }"
                 :title="opt.hint || opt.label"
-                @click="toggleOption(dim, opt.value)"
+                @click="toggleOption(activeDim, opt.value)"
               >
                 <span class="ff-check-box" aria-hidden="true">
                   <svg
-                    v-if="isOptionChecked(dim.key, opt.value)"
+                    v-if="isOptionChecked(activeDim.key, opt.value)"
                     width="10"
                     height="10"
                     viewBox="0 0 24 24"
@@ -102,18 +114,22 @@
               </button>
             </template>
           </div>
+        </template>
 
-          <div v-if="getSelected(dim.key).length > 0" class="ff-pop-footer">
-            <button type="button" class="ff-reset-btn" @click="clearDimension(dim.key)">
-              重置{{ dim.label }}（已选 {{ getSelected(dim.key).length }}）
-            </button>
+        <!-- 底部附加操作槽（例如分组/平铺切换）与一键重置 -->
+        <div v-if="$slots.extra || totalSelectedCount > 0" class="ff-pop-footer">
+          <div v-if="$slots.extra" class="ff-extra-slot">
+            <slot name="extra" />
           </div>
+          <button
+            v-if="totalSelectedCount > 0"
+            type="button"
+            class="ff-reset-btn"
+            @click="clearAll"
+          >
+            重置筛选 ({{ totalSelectedCount }})
+          </button>
         </div>
-      </div>
-
-      <!-- 右侧扩展插槽（例如：分组/平铺切换按钮） -->
-      <div v-if="$slots.extra" class="ff-extra">
-        <slot name="extra" />
       </div>
     </div>
   </div>
@@ -121,11 +137,11 @@
 
 <script setup lang="ts">
 /**
- * 可复用紧凑多维筛选栏（FacetFilterBar）：
- * 专为窄侧栏（260px~360px）与高密度工作台设计，将「主范围切换 + 多维浮层多选筛选 + 视图切换」收敛于紧凑空间，
- * 既能清晰过滤格式与来源目录，又彻底避免多排平铺标签造成的界面拥挤。
+ * 统一单入口紧凑多维筛选组件（FacetFilterBar v1.1）：
+ * - 外部仅保留「左侧主范围胶囊」+「右侧单个筛选按钮」，严格 30px 等高单行不折行
+ * - 点击「筛选」在单一浮层内切换「格式 / 目录」等多维度多选条件与视图开关，彻底消除多按钮杂乱与错位
  */
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type {
   ActiveFacetValues,
   FacetDimension,
@@ -152,8 +168,26 @@ const emit = defineEmits<{
 }>();
 
 const rootRef = ref<HTMLElement | null>(null);
-const openKey = ref<string | null>(null);
+const isOpen = ref(false);
+const activeDimKey = ref("");
 const facetKeyword = ref("");
+
+const currentDimKey = computed(() => {
+  if (activeDimKey.value && props.facets.some((d) => d.key === activeDimKey.value)) {
+    return activeDimKey.value;
+  }
+  return props.facets[0]?.key || "";
+});
+
+const activeDim = computed(() => props.facets.find((d) => d.key === currentDimKey.value) || null);
+
+const totalSelectedCount = computed(() =>
+  props.facets.reduce((sum, dim) => sum + (props.modelValue[dim.key]?.length || 0), 0)
+);
+
+const triggerLabel = computed(() =>
+  totalSelectedCount.value > 0 ? `筛选 · ${totalSelectedCount.value}` : "筛选"
+);
 
 function getSelected(key: string): string[] {
   return props.modelValue[key] || [];
@@ -163,24 +197,19 @@ function isOptionChecked(key: string, val: string): boolean {
   return getSelected(key).includes(val);
 }
 
-function formatTriggerText(dim: FacetDimension): string {
-  const selected = getSelected(dim.key);
-  if (selected.length === 0) return dim.label;
-  const firstOpt = dim.options.find((o) => o.value === selected[0]);
-  const firstName = firstOpt ? firstOpt.label : selected[0];
-  if (selected.length === 1) {
-    return firstName.length > 7 ? `${firstName.slice(0, 6)}…` : firstName;
+function togglePanel() {
+  isOpen.value = !isOpen.value;
+  if (isOpen.value) {
+    facetKeyword.value = "";
+    if (!activeDimKey.value && props.facets.length > 0) {
+      activeDimKey.value = props.facets[0].key;
+    }
   }
-  return `${firstName.slice(0, 4)} +${selected.length - 1}`;
 }
 
-function togglePopover(key: string) {
-  if (openKey.value === key) {
-    openKey.value = null;
-  } else {
-    openKey.value = key;
-    facetKeyword.value = "";
-  }
+function switchDim(key: string) {
+  activeDimKey.value = key;
+  facetKeyword.value = "";
 }
 
 function toggleOption(dim: FacetDimension, value: string) {
@@ -190,7 +219,6 @@ function toggleOption(dim: FacetDimension, value: string) {
 
   if (dim.multiple === false) {
     nextList = exists ? [] : [value];
-    openKey.value = null;
   } else {
     nextList = exists ? current.filter((v) => v !== value) : [...current, value];
   }
@@ -201,17 +229,18 @@ function toggleOption(dim: FacetDimension, value: string) {
   });
 }
 
-function clearDimension(key: string) {
-  emit("update:modelValue", {
-    ...props.modelValue,
-    [key]: []
-  });
-  if (openKey.value === key) {
-    openKey.value = null;
+function clearAll() {
+  const cleared: ActiveFacetValues = {};
+  for (const dim of props.facets) {
+    cleared[dim.key] = [];
   }
+  emit("update:modelValue", cleared);
+  isOpen.value = false;
 }
 
-function getFilteredGroups(dim: FacetDimension): Array<{ groupName: string; items: FacetOptionItem[] }> {
+const filteredGroups = computed<Array<{ groupName: string; items: FacetOptionItem[] }>>(() => {
+  const dim = activeDim.value;
+  if (!dim) return [];
   const kw = facetKeyword.value.trim().toLowerCase();
   const matched = kw
     ? dim.options.filter(
@@ -236,19 +265,19 @@ function getFilteredGroups(dim: FacetDimension): Array<{ groupName: string; item
     bucket.push(item);
   }
   return groups;
-}
+});
 
 function onDocPointerDown(e: MouseEvent) {
-  if (!openKey.value) return;
+  if (!isOpen.value) return;
   const target = e.target as Node | null;
   if (rootRef.value && target && !rootRef.value.contains(target)) {
-    openKey.value = null;
+    isOpen.value = false;
   }
 }
 
 function onDocKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape" && openKey.value) {
-    openKey.value = null;
+  if (e.key === "Escape" && isOpen.value) {
+    isOpen.value = false;
   }
 }
 
@@ -269,34 +298,37 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   position: relative;
+  min-width: 0;
 }
 
 .ff-scopes {
+  height: 30px;
   display: inline-flex;
   align-items: center;
   background: var(--bg-subtle, #f3f4f6);
   border: 1px solid var(--border, #e6e8ec);
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 2px;
   gap: 1px;
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .ff-scope-btn {
-  height: 23px;
+  height: 24px;
   border: none;
   background: transparent;
   color: var(--text-2, #585e6a);
   font-size: 11.5px;
   font-family: inherit;
   padding: 0 7px;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3.5px;
   white-space: nowrap;
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -309,7 +341,7 @@ onBeforeUnmount(() => {
   background: var(--bg-canvas, #ffffff);
   color: var(--text-1, #121721);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(18, 23, 33, 0.07);
+  box-shadow: 0 1px 2px rgba(18, 23, 33, 0.06);
 }
 
 .ff-scope-btn.is-danger {
@@ -321,42 +353,36 @@ onBeforeUnmount(() => {
   opacity: 0.72;
 }
 
-.ff-triggers {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: auto;
-}
-
 .ff-popover-anchor {
   position: relative;
+  flex: none;
 }
 
-.ff-trigger-btn {
-  height: 26px;
+.ff-unified-btn {
+  height: 30px;
   border: 1px solid var(--border, #e6e8ec);
   background: var(--bg-canvas, #ffffff);
   color: var(--text-2, #585e6a);
-  border-radius: 7px;
-  padding: 0 8px;
-  font-size: 11.5px;
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 
-.ff-trigger-btn:hover,
-.ff-trigger-btn.is-open {
+.ff-unified-btn:hover,
+.ff-unified-btn.is-open {
   border-color: var(--border-strong, #d3d6de);
   color: var(--text-1, #121721);
   background: var(--bg-subtle, #f3f4f6);
 }
 
-.ff-trigger-btn.is-selected {
+.ff-unified-btn.is-selected {
   background: var(--btn-ink, #161d29);
   border-color: var(--btn-ink, #161d29);
   color: #ffffff;
@@ -369,34 +395,74 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 14px;
   height: 14px;
+  margin-left: 1px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
   opacity: 0.85;
 }
 
 .ff-clear-inline:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.24);
   opacity: 1;
-}
-
-.ff-chevron {
-  opacity: 0.7;
 }
 
 .ff-popover {
   position: absolute;
-  top: calc(100% + 5px);
+  top: calc(100% + 6px);
   right: 0;
-  width: 224px;
+  width: 248px;
   background: var(--bg-canvas, #ffffff);
   border: 1px solid var(--border-strong, #d3d6de);
   border-radius: 10px;
-  box-shadow: 0 12px 28px rgba(18, 23, 33, 0.14);
-  z-index: 30;
+  box-shadow: 0 14px 32px rgba(18, 23, 33, 0.14);
+  z-index: 35;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+.ff-dim-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border, #e6e8ec);
+  background: var(--bg-sidebar, #f7f7f8);
+  padding: 4px 6px 0;
+  gap: 4px;
+}
+
+.ff-dim-tab {
+  flex: 1;
+  height: 28px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2, #585e6a);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.ff-dim-tab.is-active {
+  color: var(--text-1, #121721);
+  font-weight: 600;
+  border-bottom-color: var(--btn-ink, #161d29);
+}
+
+.ff-dim-badge {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--btn-ink, #161d29);
+  color: #ffffff;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .ff-pop-search {
@@ -406,7 +472,7 @@ onBeforeUnmount(() => {
 
 .ff-pop-input {
   width: 100%;
-  height: 27px;
+  height: 28px;
   border: 1px solid var(--border, #e6e8ec);
   border-radius: 6px;
   padding: 0 8px;
@@ -422,9 +488,18 @@ onBeforeUnmount(() => {
 }
 
 .ff-pop-list {
-  max-height: 236px;
+  max-height: 228px;
   overflow-y: auto;
   padding: 5px;
+}
+
+.ff-pop-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.ff-pop-list::-webkit-scrollbar-thumb {
+  background: rgba(22, 29, 41, 0.14);
+  border-radius: 999px;
 }
 
 .ff-pop-group-label {
@@ -494,18 +569,28 @@ onBeforeUnmount(() => {
 
 .ff-pop-footer {
   border-top: 1px solid var(--border, #e6e8ec);
-  padding: 5px 8px;
+  padding: 6px 8px;
   background: var(--bg-list, #fcfcfd);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ff-extra-slot {
+  display: flex;
+  align-items: center;
 }
 
 .ff-reset-btn {
-  width: 100%;
+  margin-left: auto;
   height: 24px;
   border: none;
   background: transparent;
   color: var(--text-2, #585e6a);
   font-size: 11.5px;
   font-family: inherit;
+  padding: 0 6px;
   cursor: pointer;
   border-radius: 5px;
 }
@@ -513,10 +598,5 @@ onBeforeUnmount(() => {
 .ff-reset-btn:hover {
   background: var(--bg-hover, #eceef1);
   color: var(--text-1, #121721);
-}
-
-.ff-extra {
-  display: inline-flex;
-  align-items: center;
 }
 </style>

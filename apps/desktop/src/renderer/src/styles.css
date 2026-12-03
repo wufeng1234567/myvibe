@@ -491,7 +491,8 @@ body,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px;
+  overflow-x: hidden;
+  padding: 8px 8px 12px 10px;
 }
 
 /* 右侧详情区：58px 标准头部 + 阅读舒适宽度的正文容器 */
@@ -557,24 +558,76 @@ body,
   max-width: 780px;
 }
 
-.list-scroll::-webkit-scrollbar,
+/* 悬浮透明细滚动条：平时完全隐形融入背景，仅鼠标移入对应区域时浮现半透明细轨 */
+.list-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
 .detail-scroll::-webkit-scrollbar,
 .vault-detail-body::-webkit-scrollbar,
 .inline-preview-box::-webkit-scrollbar,
+.sheet-table-wrap::-webkit-scrollbar,
+.code-viewer-box::-webkit-scrollbar,
+.chunk-scroll-box::-webkit-scrollbar,
+.image-stage-box::-webkit-scrollbar,
 .code-block::-webkit-scrollbar,
 .export-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
+}
+
+.list-scroll::-webkit-scrollbar-track,
+.detail-scroll::-webkit-scrollbar-track,
+.vault-detail-body::-webkit-scrollbar-track,
+.inline-preview-box::-webkit-scrollbar-track,
+.sheet-table-wrap::-webkit-scrollbar-track,
+.code-viewer-box::-webkit-scrollbar-track,
+.chunk-scroll-box::-webkit-scrollbar-track,
+.image-stage-box::-webkit-scrollbar-track,
+.code-block::-webkit-scrollbar-track,
+.export-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .list-scroll::-webkit-scrollbar-thumb,
 .detail-scroll::-webkit-scrollbar-thumb,
 .vault-detail-body::-webkit-scrollbar-thumb,
 .inline-preview-box::-webkit-scrollbar-thumb,
+.sheet-table-wrap::-webkit-scrollbar-thumb,
+.code-viewer-box::-webkit-scrollbar-thumb,
+.chunk-scroll-box::-webkit-scrollbar-thumb,
+.image-stage-box::-webkit-scrollbar-thumb,
 .code-block::-webkit-scrollbar-thumb,
 .export-scroll::-webkit-scrollbar-thumb {
-  background: rgba(22, 29, 41, 0.14);
+  background: transparent;
   border-radius: 999px;
+}
+
+.list-scroll:hover::-webkit-scrollbar-thumb,
+.detail-scroll:hover::-webkit-scrollbar-thumb,
+.vault-detail-body:hover::-webkit-scrollbar-thumb,
+.inline-preview-box:hover::-webkit-scrollbar-thumb,
+.sheet-table-wrap:hover::-webkit-scrollbar-thumb,
+.code-viewer-box:hover::-webkit-scrollbar-thumb,
+.chunk-scroll-box:hover::-webkit-scrollbar-thumb,
+.image-stage-box:hover::-webkit-scrollbar-thumb,
+.code-block:hover::-webkit-scrollbar-thumb,
+.export-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(22, 29, 41, 0.15);
+}
+
+.list-scroll::-webkit-scrollbar-thumb:hover,
+.detail-scroll::-webkit-scrollbar-thumb:hover,
+.vault-detail-body::-webkit-scrollbar-thumb:hover,
+.inline-preview-box::-webkit-scrollbar-thumb:hover,
+.sheet-table-wrap::-webkit-scrollbar-thumb:hover,
+.code-viewer-box::-webkit-scrollbar-thumb:hover,
+.chunk-scroll-box::-webkit-scrollbar-thumb:hover,
+.image-stage-box::-webkit-scrollbar-thumb:hover,
+.code-block::-webkit-scrollbar-thumb:hover,
+.export-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(22, 29, 41, 0.28);
 }
 
 /* 统一输入控件与按钮高度（34px），保持视觉严丝合缝 */
@@ -886,14 +939,22 @@ body,
   gap: 18px;
 }
 
+/* 文件台全高沉浸舞台：消除底部便签挤压与外层双滚动条，让文档/PDF/表格/代码 100% 铺满视口 */
+.vault-detail-body.is-full-stage {
+  padding: 12px 18px 14px;
+  overflow: hidden;
+  gap: 0;
+}
+
 .vault-content-section {
   flex: 1;
-  min-height: 200px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 .section-bar {
+  flex: none;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -904,7 +965,7 @@ body,
 
 .inline-preview-box {
   flex: 1;
-  min-height: 220px;
+  min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1357,7 +1418,7 @@ body,
 
 .stage-frame-box {
   flex: 1;
-  min-height: 440px;
+  min-height: 0;
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
@@ -1366,9 +1427,10 @@ body,
 }
 
 .stage-iframe {
+  flex: 1;
   width: 100%;
   height: 100%;
-  min-height: 440px;
+  min-height: 0;
   border: none;
   background: #ffffff;
 }
@@ -1403,7 +1465,7 @@ body,
 
 .sheet-stage {
   flex: 1;
-  min-height: 260px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1411,8 +1473,7 @@ body,
 
 .sheet-table-wrap {
   flex: 1;
-  min-height: 240px;
-  max-height: 540px;
+  min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1457,8 +1518,7 @@ body,
 
 .code-viewer-box {
   flex: 1;
-  min-height: 260px;
-  max-height: 540px;
+  min-height: 0;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1494,10 +1554,18 @@ body,
 
 .code-editor-area {
   flex: 1;
-  min-height: 280px;
+  min-height: 0;
+  resize: none;
   font-family: Consolas, "Cascadia Code", monospace;
   font-size: 12.5px;
   line-height: 1.6;
+}
+
+.chunk-scroll-box {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .chunk-list-wrap {
@@ -1512,7 +1580,7 @@ body,
 
 .image-stage-box {
   flex: 1;
-  min-height: 260px;
+  min-height: 0;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-sidebar);
@@ -1524,7 +1592,7 @@ body,
 
 .image-stage-img {
   max-width: 100%;
-  max-height: 520px;
+  max-height: 100%;
   object-fit: contain;
   border-radius: 6px;
 }
@@ -1615,29 +1683,47 @@ body,
 }
 
 /* ==========================================================================
-   可折叠目录分组树与紧凑单行文件列表（清晰区分本地托管 vs 外部目录，彻底消除拥挤感）
+   无边框目录分组、全屏阅读模式与按需备注圆点样式
    ========================================================================== */
-.view-mode-btn {
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-canvas);
+.split-pane.is-stage-fullscreen .list-pane {
+  display: none !important;
+}
+
+.app-shell:has(.is-stage-fullscreen) .sidebar,
+.app-shell:has(.is-stage-fullscreen) .sidebar-resizer {
+  display: none !important;
+}
+
+.remark-trigger-btn {
+  position: relative;
+}
+
+.remark-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--btn-ink);
+  display: inline-block;
+  flex: none;
+}
+
+.view-switch-inline {
+  border: none;
+  background: transparent;
   color: var(--text-2);
-  display: inline-grid;
-  place-items: center;
+  font-size: 11.5px;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 5px;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
-.view-mode-btn:hover {
-  background: var(--bg-subtle);
-  color: var(--text-1);
-}
-
-.view-mode-btn.active {
-  background: var(--bg-active);
-  border-color: var(--border-strong);
+.view-switch-inline:hover {
+  background: var(--bg-hover);
   color: var(--text-1);
 }
 
@@ -1645,7 +1731,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 4px 7px;
+  padding: 0 4px 6px;
   font-size: 11px;
   color: var(--text-3);
 }
@@ -1666,56 +1752,8 @@ body,
   color: var(--text-1);
 }
 
-.folder-group {
-  margin-bottom: 6px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--bg-canvas);
-  overflow: hidden;
-}
-
-.folder-group-header {
-  width: 100%;
-  height: 32px;
-  padding: 0 9px;
-  border: none;
-  background: var(--bg-sidebar);
-  color: var(--text-1);
-  font-size: 12px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  text-align: left;
-  transition: background 0.12s ease;
-}
-
-.folder-group-header:hover {
-  background: var(--bg-hover);
-}
-
-.folder-chevron {
-  color: var(--text-3);
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-}
-
-.folder-icon {
-  color: var(--text-2);
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-}
-
-.folder-name {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.flat-row {
+  margin-bottom: 2px;
 }
 
 .source-tag {

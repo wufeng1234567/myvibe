@@ -83,7 +83,10 @@ export async function buildVaultRichPreview(filePath: string): Promise<VaultRich
     }
 
     if (desc.category === "image") {
-      return { kind: "image" };
+      return {
+        kind: "image",
+        ...(ext === ".svg" ? { language: "svg", text: readSafeUtf8Slice(filePath) } : {})
+      };
     }
 
     if (desc.category === "archive") {
