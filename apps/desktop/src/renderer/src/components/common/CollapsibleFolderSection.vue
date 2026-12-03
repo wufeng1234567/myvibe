@@ -7,7 +7,11 @@
       role="button"
       tabindex="0"
       :title="hint || title"
-      :style="{ paddingLeft: 6 + (depth || 0) * 14 + 'px' }"
+      :style="{
+        paddingLeft: 8 + (depth || 0) * 16 + 'px',
+        top: Math.min(depth || 0, 2) * 30 + 'px',
+        zIndex: Math.max(2, 8 - (depth || 0))
+      }"
       @click="$emit('toggle')"
       @contextmenu.prevent="$emit('contextmenu', $event)"
       @keydown.enter.prevent="$emit('toggle')"
@@ -130,10 +134,10 @@ defineEmits<{
   z-index: 6;
   width: 100%;
   height: 30px;
-  padding: 0 6px;
+  padding: 0 6px 0 8px;
   border: none;
   border-radius: 7px;
-  background: rgba(252, 252, 253, 0.92);
+  background: rgba(252, 252, 253, 0.94);
   backdrop-filter: blur(8px);
   color: var(--text-1, #121721);
   font-size: 12px;
@@ -142,7 +146,7 @@ defineEmits<{
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   text-align: left;
   transition: background 0.12s ease;
 }
@@ -161,14 +165,18 @@ defineEmits<{
 
 .cfs-chevron,
 .cfs-icon {
+  width: 14px;
+  height: 14px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex: none;
   color: var(--text-3, #8c929f);
 }
 
 .cfs-icon {
   color: var(--text-2, #585e6a);
+  margin-right: 2px;
 }
 
 .cfs-title {
@@ -244,7 +252,7 @@ defineEmits<{
 }
 
 .cfs-body {
-  padding: 2px 0 6px 8px;
+  padding: 2px 0 4px 0;
   display: flex;
   flex-direction: column;
   gap: 1px;

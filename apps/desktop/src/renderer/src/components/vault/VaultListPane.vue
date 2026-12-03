@@ -101,10 +101,10 @@
         </button>
       </div>
 
-      <!-- 模式 A：无边框融合 + 悬浮吸顶收起/展开 + 内部限高细滚动条 -->
+      <!-- 模式 A：真·递归目录树（父级收起时子目录与文件同步全收起，同级图标与文字像素对齐） -->
       <template v-else-if="groupedView">
         <div class="group-summary-bar">
-          <span>{{ folderGroups.length }} 个目录 · {{ filteredItems.length }} 项</span>
+          <span>{{ allFolderNodesFlat.length }} 个目录 · {{ filteredItems.length }} 项</span>
           <div class="summary-actions">
             <button
               type="button"
@@ -128,77 +128,20 @@
           </div>
         </div>
 
-        <CollapsibleFolderSection
-          v-for="grp in folderGroups"
-          :key="grp.key"
-          :title="grp.label"
-          :hint="grp.fullHint"
-          :count="grp.items.length"
-          :badge-text="grp.isManaged ? '本地' : '外链'"
-          :badge-tone="grp.isManaged ? 'solid' : 'muted'"
-          :expanded="isGroupExpanded(grp.key)"
-          :constrain-height="grp.items.length > 7"
-          :max-body-height="isSearchActive ? 360 : 288"
-          :depth="grp.depth"
-          :selected="selectedFolderKey === grp.key"
-          @toggle="onFolderHeaderToggle(grp)"
-          @contextmenu="openCtxForFolder($event, grp)"
-        >
-          <template #icon>
-            <LineIcon :name="grp.isManaged ? 'blocks' : 'folder'" :size="13" />
-          </template>
-
-          <div
-            v-for="entry in grp.items"
-            :key="entry.item.id"
-            class="compact-file-row"
-            :class="{
-              selected: selectedId === entry.item.id,
-              'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
-            }"
-            :title="entry.item.resolvedPath"
-            @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
-            @contextmenu.prevent="openCtxForFile($event, entry)"
-          >
-            <span class="file-type-icon">
-              <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
-            </span>
-            <div class="compact-file-main">
-              <div class="compact-file-top">
-                <!-- 文件名保持干净原样，绝不高亮文件名，仅高亮文件内部匹配到的文本内容 -->
-                <span class="compact-file-name">{{ entry.shortName }}</span>
-                <span
-                  v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
-                  class="hit-count-pill"
-                >
-                  {{ entry.item.matchCount }} 处
-                </span>
-                <span
-                  v-if="entry.item.indexStatus === 'missing_source'"
-                  class="badge danger"
-                  style="padding: 0 5px; font-size: 10px"
-                >
-                  断链
-                </span>
-              </div>
-              <div class="compact-file-meta">
-                <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
-                <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
-                  · {{ formatFileSize(entry.item.fileSize) }}
-                </span>
-                <span v-if="isSearchActive && entry.item.matchedLocator" class="hit-locator-tag">
-                  · {{ entry.item.matchedLocator }}
-                </span>
-              </div>
-              <!-- 搜索激活时仅对文件内部匹配到的文本片段做高亮展示 -->
-              <div
-                v-if="isSearchActive && entry.item.snippet && entry.item.matchedIn !== 'title'"
-                class="search-hit-snippet"
-                v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
-              />
-            </div>
-          </div>
-        </CollapsibleFolderSection>
+        <VaultFolderTreeNode
+          v-for="rootNode in folderTree"
+          :key="rootNode.key"
+          :node="rootNode"
+          :expanded-keys="expandedGroupKeys"
+          :selected-folder-key="selectedFolderKey"
+          :selected-id="selectedId"
+          :is-search-active="isSearchActive"
+          :search-query="searchQuery"
+          @toggle-folder="onFolderHeaderToggle"
+          @contextmenu-folder="openCtxForFolder"
+          @select-item="(id, loc) => $emit('select-item', id, loc)"
+          @contextmenu-file="openCtxForFile"
+        />
       </template>
 
       <!-- 模式 B：平铺列表视图 -->
@@ -306,34 +249,15 @@ import type {
   FacetScopeItem
 } from "../common/facetFilterTypes.js";
 import LineIcon from "../icons/LineIcon.vue";
+import VaultFolderTreeNode from "./VaultFolderTreeNode.vue";
+import type {
+  DecoratedEntry,
+  FolderIdentity,
+  FolderTreeNode,
+  VaultDisplayItem
+} from "./vaultTreeTypes.js";
 
-export type VaultDisplayItem = (VaultAsset | VaultSearchHit) & {
-  snippet?: string;
-  matchCount?: number;
-  matchedIn?: "title" | "content" | "remark";
-  matchedLocator?: string;
-};
-
-interface FolderIdentity {
-  key: string;
-  label: string;
-  leafDirName: string;
-  fullHint: string;
-  isManaged: boolean;
-  /** 新建文件时的目标目录：linked 为真实绝对目录，managed 为虚拟子目录（根为空串） */
-  dirPath: string;
-}
-
-interface DecoratedEntry {
-  item: VaultDisplayItem;
-  shortName: string;
-  folder: FolderIdentity;
-}
-
-interface FolderGroupBucket extends FolderIdentity {
-  items: DecoratedEntry[];
-  depth: number;
-}
+export type { VaultDisplayItem };
 
 const CATEGORY_ORDER: FileCategory[] = [
   "pdf",
@@ -561,16 +485,47 @@ const filteredDecorated = computed<DecoratedEntry[]>(() => {
 const filteredItems = computed(() => filteredDecorated.value.map((d) => d.item));
 const flatDecoratedItems = computed(() => filteredDecorated.value);
 
-const folderGroups = computed<FolderGroupBucket[]>(() => {
-  const buckets = new Map<string, FolderGroupBucket>();
+const SYSTEM_CONTAINER_NAMES = new Set(["users", "home", "desktop", "downloads", "documents"]);
+
+function isGenericSystemContainer(normDir: string): boolean {
+  const clean = normDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  const segs = clean.split("/").filter(Boolean);
+  if (segs.length <= 1) return true;
+  if (/^[a-z]:\/users\/[^/]+$/i.test(clean) || /^\/home\/[^/]+$/i.test(clean)) return true;
+  const tail = segs[segs.length - 1].toLowerCase();
+  return SYSTEM_CONTAINER_NAMES.has(tail);
+}
+
+function makeLinkedContainerBucket(dirRaw: string): FolderTreeNode {
+  const normDir = dirRaw.replace(/\\/g, "/").replace(/\/+$/, "");
+  const segs = normDir.split("/").filter(Boolean);
+  const leaf = segs[segs.length - 1] || normDir;
+  const label = segs.length <= 2 ? normDir.replace(/\//g, "\\") : `${segs[segs.length - 2]} / ${leaf}`;
+  return {
+    key: `linked:${normDir.toLowerCase()}`,
+    label,
+    leafDirName: leaf,
+    fullHint: `外部目录：${normDir}`,
+    isManaged: false,
+    dirPath: normDir,
+    items: [],
+    children: [],
+    depth: 0,
+    totalCount: 0
+  };
+}
+
+const folderTree = computed<FolderTreeNode[]>(() => {
+  const buckets = new Map<string, FolderTreeNode>();
   for (const entry of filteredDecorated.value) {
     let bucket = buckets.get(entry.folder.key);
     if (!bucket) {
-      bucket = { ...entry.folder, items: [], depth: 0 };
+      bucket = { ...entry.folder, items: [], children: [], depth: 0, totalCount: 0 };
       buckets.set(entry.folder.key, bucket);
     }
     bucket.items.push(entry);
   }
+
   // 合并「已创建的空文件夹」，使其即使没有文件也能显示（搜索/筛选时不掺入空目录）
   const filtering =
     Boolean(props.searchQuery.trim()) ||
@@ -587,47 +542,159 @@ const folderGroups = computed<FolderGroupBucket[]>(() => {
         isManaged: f.sourceMode === "managed",
         dirPath: f.dirPath,
         items: [],
-        depth: 0
+        children: [],
+        depth: 0,
+        totalCount: 0
       });
     }
   }
-  const list = [...buckets.values()];
-  const norm = (p: string) =>
-    String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  // 计算层级深度（同一来源下，统计有多少上级目录前缀），子目录仅保留末端目录名以消除路径重复
-  for (const node of list) {
-    const p = norm(node.dirPath);
-    let d = 0;
-    if (p) {
-      for (const other of list) {
-        if (other === node || other.isManaged !== node.isManaged) continue;
-        const op = norm(other.dirPath);
-        if (op && op !== p && p.startsWith(op + "/")) d += 1;
+
+  // 若存在本地托管目录或子文件夹，确保托管根节点及中间层级节点完整
+  const managedNodes = [...buckets.values()].filter((n) => n.isManaged);
+  if (managedNodes.length > 0 && !buckets.has("managed:__root")) {
+    buckets.set("managed:__root", {
+      key: "managed:__root",
+      label: "本地托管库",
+      leafDirName: "",
+      fullHint: "拾叶本地托管目录（已保存独立副本）",
+      isManaged: true,
+      dirPath: "",
+      items: [],
+      children: [],
+      depth: 0,
+      totalCount: 0
+    });
+  }
+  for (const mn of [...buckets.values()].filter((n) => n.isManaged && n.dirPath)) {
+    const segs = mn.dirPath.replace(/\\/g, "/").split("/").filter(Boolean);
+    for (let i = 1; i < segs.length; i += 1) {
+      const sub = segs.slice(0, i).join("/");
+      const k = `managed:${sub.toLowerCase()}`;
+      if (!buckets.has(k)) {
+        buckets.set(k, {
+          key: k,
+          label: sub,
+          leafDirName: segs[i - 1],
+          fullHint: `本地托管库 / ${sub}`,
+          isManaged: true,
+          dirPath: sub,
+          items: [],
+          children: [],
+          depth: 0,
+          totalCount: 0
+        });
       }
     }
-    node.depth = d;
-    if (d > 0 && node.leafDirName) {
-      node.label = node.leafDirName;
+  }
+
+  // 外链同父目录聚合：当 >= 2 个外链目录共享同一非系统父级目录（如 samples/*）时，自动合成父目录节点以便整组展开/收起
+  for (let pass = 0; pass < 2; pass += 1) {
+    const linkedList = [...buckets.values()].filter((n) => !n.isManaged);
+    const parentGroups = new Map<string, string>();
+    const counts = new Map<string, number>();
+
+    for (const ln of linkedList) {
+      const clean = ln.dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
+      const idx = clean.lastIndexOf("/");
+      if (idx <= 0) continue;
+      const pDir = clean.slice(0, idx);
+      if (isGenericSystemContainer(pDir)) continue;
+      const hasHigherAncestor = linkedList.some((other) => {
+        if (other === ln) return false;
+        const oc = other.dirPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+        return oc !== clean.toLowerCase() && pDir.toLowerCase().startsWith(`${oc}/`);
+      });
+      if (hasHigherAncestor) continue;
+      const pk = `linked:${pDir.toLowerCase()}`;
+      parentGroups.set(pk, pDir);
+      counts.set(pk, (counts.get(pk) || 0) + 1);
+    }
+
+    let created = false;
+    for (const [pk, count] of counts.entries()) {
+      if (count >= 2 && !buckets.has(pk)) {
+        buckets.set(pk, makeLinkedContainerBucket(parentGroups.get(pk)!));
+        created = true;
+      }
+    }
+    if (!created) break;
+  }
+
+  // 将每个节点挂载至其最近的父目录节点（无父节点则作为顶层根节点）
+  const roots: FolderTreeNode[] = [];
+  for (const node of buckets.values()) {
+    let parent: FolderTreeNode | undefined;
+    if (node.isManaged) {
+      if (node.key !== "managed:__root") {
+        const segs = node.dirPath.replace(/\\/g, "/").split("/").filter(Boolean);
+        parent =
+          segs.length > 1
+            ? buckets.get(`managed:${segs.slice(0, -1).join("/").toLowerCase()}`)
+            : buckets.get("managed:__root");
+      }
+    } else {
+      let cur = node.dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
+      while (cur.includes("/")) {
+        const idx = cur.lastIndexOf("/");
+        if (idx <= 0) break;
+        cur = cur.slice(0, idx);
+        const candidate = buckets.get(`linked:${cur.toLowerCase()}`);
+        if (candidate && candidate !== node) {
+          parent = candidate;
+          break;
+        }
+      }
+    }
+
+    if (parent) {
+      parent.children.push(node);
+    } else {
+      roots.push(node);
     }
   }
-  // 排序：本地在前；同源下根托管库置顶，其余按完整路径前缀字典序排列（父目录始终紧邻其子目录之上）
-  list.sort((a, b) => {
+
+  const finalizeNode = (node: FolderTreeNode, depth: number): number => {
+    node.depth = depth;
+    if (depth > 0 && node.leafDirName) {
+      node.label = node.leafDirName;
+    }
+    node.children.sort((a, b) => a.label.localeCompare(b.label));
+    let sum = node.items.length;
+    for (const child of node.children) {
+      sum += finalizeNode(child, depth + 1);
+    }
+    node.totalCount = sum;
+    return sum;
+  };
+
+  roots.sort((a, b) => {
     if (a.isManaged !== b.isManaged) return a.isManaged ? -1 : 1;
-    const ap = norm(a.dirPath);
-    const bp = norm(b.dirPath);
-    if (!ap && bp) return -1;
-    if (ap && !bp) return 1;
-    if (ap === bp) return 0;
-    if (ap.startsWith(bp + "/")) return 1;
-    if (bp.startsWith(ap + "/")) return -1;
-    return ap.localeCompare(bp);
+    if (a.key === "managed:__root") return -1;
+    if (b.key === "managed:__root") return 1;
+    return a.label.localeCompare(b.label);
   });
-  return list;
+
+  for (const root of roots) {
+    finalizeNode(root, 0);
+  }
+  return roots;
+});
+
+const allFolderNodesFlat = computed<FolderTreeNode[]>(() => {
+  const flat: FolderTreeNode[] = [];
+  const walk = (nodes: FolderTreeNode[]) => {
+    for (const n of nodes) {
+      flat.push(n);
+      if (n.children.length > 0) walk(n.children);
+    }
+  };
+  walk(folderTree.value);
+  return flat;
 });
 
 const currentCreateTarget = computed<CtxCreateTarget>(() => {
   if (selectedFolderKey.value) {
-    const grp = folderGroups.value.find((g) => g.key === selectedFolderKey.value);
+    const grp = allFolderNodesFlat.value.find((g) => g.key === selectedFolderKey.value);
     if (grp) {
       return { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label };
     }
@@ -655,36 +722,49 @@ const hasAnyFilterActive = computed(
     isSearchActive.value
 );
 
+function findAncestorPathKeys(nodes: FolderTreeNode[], targetFileId: string): string[] | null {
+  for (const n of nodes) {
+    if (n.items.some((e) => e.item.id === targetFileId)) {
+      return [n.key];
+    }
+    const childPath = findAncestorPathKeys(n.children, targetFileId);
+    if (childPath) {
+      return [n.key, ...childPath];
+    }
+  }
+  return null;
+}
+
 watch(
-  [folderGroups, () => props.selectedId, () => props.searchQuery, selectedFacets],
-  ([groups]) => {
-    if (groups.length === 0) return;
+  [folderTree, () => props.selectedId, () => props.searchQuery, selectedFacets],
+  ([roots]) => {
+    if (roots.length === 0) return;
     const isActivelyFiltering =
       Boolean(props.searchQuery.trim()) ||
       (selectedFacets.value.format?.length || 0) > 0 ||
       (selectedFacets.value.folder?.length || 0) > 0;
 
     if (isActivelyFiltering) {
-      expandedGroupKeys.value = new Set(groups.map((g) => g.key));
+      expandedGroupKeys.value = new Set(allFolderNodesFlat.value.map((g) => g.key));
       return;
     }
 
     if (!hasInitializedCollapse.value) {
       hasInitializedCollapse.value = true;
-      if (groups.length >= 4 && filteredDecorated.value.length > 25) {
-        const activeGroup = groups.find((g) => g.items.some((e) => e.item.id === props.selectedId));
-        expandedGroupKeys.value = new Set([activeGroup ? activeGroup.key : groups[0].key]);
+      if (roots.length >= 3 && filteredDecorated.value.length > 25) {
+        const activePath = props.selectedId ? findAncestorPathKeys(roots, props.selectedId) : null;
+        expandedGroupKeys.value = new Set(activePath || [roots[0].key]);
       } else {
-        expandedGroupKeys.value = new Set(groups.map((g) => g.key));
+        expandedGroupKeys.value = new Set(allFolderNodesFlat.value.map((g) => g.key));
       }
       return;
     }
 
     if (props.selectedId) {
-      const owner = groups.find((g) => g.items.some((e) => e.item.id === props.selectedId));
-      if (owner && !expandedGroupKeys.value.has(owner.key)) {
+      const ownerPath = findAncestorPathKeys(roots, props.selectedId);
+      if (ownerPath && ownerPath.some((k) => !expandedGroupKeys.value.has(k))) {
         const next = new Set(expandedGroupKeys.value);
-        next.add(owner.key);
+        for (const k of ownerPath) next.add(k);
         expandedGroupKeys.value = next;
       }
     }
@@ -694,18 +774,28 @@ watch(
 
 const allGroupsExpanded = computed(
   () =>
-    folderGroups.value.length > 0 &&
-    folderGroups.value.every((g) => expandedGroupKeys.value.has(g.key))
+    allFolderNodesFlat.value.length > 0 &&
+    allFolderNodesFlat.value.every((g) => expandedGroupKeys.value.has(g.key))
 );
 
-function isGroupExpanded(key: string): boolean {
-  return expandedGroupKeys.value.has(key);
+function collectSubtreeKeys(node: FolderTreeNode, out: string[] = []): string[] {
+  out.push(node.key);
+  for (const child of node.children) {
+    collectSubtreeKeys(child, out);
+  }
+  return out;
 }
 
-function toggleGroupCollapse(key: string) {
+function toggleGroupCollapse(node: FolderTreeNode) {
   const next = new Set(expandedGroupKeys.value);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
+  if (next.has(node.key)) {
+    // 根目录/父目录收起时，连带收起下方所有子目录
+    for (const k of collectSubtreeKeys(node)) {
+      next.delete(k);
+    }
+  } else {
+    next.add(node.key);
+  }
   expandedGroupKeys.value = next;
 }
 
@@ -713,7 +803,7 @@ function toggleAllGroups() {
   if (allGroupsExpanded.value) {
     expandedGroupKeys.value = new Set();
   } else {
-    expandedGroupKeys.value = new Set(folderGroups.value.map((g) => g.key));
+    expandedGroupKeys.value = new Set(allFolderNodesFlat.value.map((g) => g.key));
   }
 }
 
@@ -757,17 +847,17 @@ function onMenuNewFolder() {
   emit("new-folder", currentCreateTarget.value);
 }
 
-function onCreateTextInFolder(grp: FolderGroupBucket) {
+function onCreateTextInFolder(grp: FolderTreeNode) {
   emit("create-text", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
 }
 
-function onCreateFolderInFolder(grp: FolderGroupBucket) {
+function onCreateFolderInFolder(grp: FolderTreeNode) {
   emit("new-folder", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
 }
 
-function onFolderHeaderToggle(grp: FolderGroupBucket) {
+function onFolderHeaderToggle(grp: FolderTreeNode) {
   selectedFolderKey.value = grp.key;
-  toggleGroupCollapse(grp.key);
+  toggleGroupCollapse(grp);
 }
 
 function clampCtxPos(clientX: number, clientY: number): { x: number; y: number } {
@@ -779,7 +869,7 @@ function clampCtxPos(clientX: number, clientY: number): { x: number; y: number }
   };
 }
 
-function openCtxForFolder(e: MouseEvent, grp: FolderGroupBucket) {
+function openCtxForFolder(e: MouseEvent, grp: FolderTreeNode) {
   e.preventDefault();
   const pos = clampCtxPos(e.clientX, e.clientY);
   ctxMenu.value = {

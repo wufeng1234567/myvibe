@@ -1,0 +1,126 @@
+<template>
+  <CollapsibleFolderSection
+    :title="node.label"
+    :hint="node.fullHint"
+    :count="node.totalCount"
+    :badge-text="node.isManaged ? '本地' : '外链'"
+    :badge-tone="node.isManaged ? 'solid' : 'muted'"
+    :expanded="expandedKeys.has(node.key)"
+    :constrain-height="false"
+    :depth="node.depth"
+    :selected="selectedFolderKey === node.key"
+    @toggle="$emit('toggle-folder', node)"
+    @contextmenu="$emit('contextmenu-folder', $event, node)"
+  >
+    <template #icon>
+      <LineIcon :name="node.isManaged && node.dirPath === '' ? 'blocks' : 'folder'" :size="14" />
+    </template>
+
+    <!-- 1. 递归渲染子文件夹（缩进层级 +1） -->
+    <VaultFolderTreeNode
+      v-for="child in node.children"
+      :key="child.key"
+      :node="child"
+      :expanded-keys="expandedKeys"
+      :selected-folder-key="selectedFolderKey"
+      :selected-id="selectedId"
+      :is-search-active="isSearchActive"
+      @toggle-folder="$emit('toggle-folder', $event)"
+      @contextmenu-folder="(ev, n) => $emit('contextmenu-folder', ev, n)"
+      @select-item="(id, loc) => $emit('select-item', id, loc)"
+      @contextmenu-file="(ev, entry) => $emit('contextmenu-file', ev, entry)"
+    />
+
+    <!-- 2. 本级直属文件：与同级子文件夹图标/标题保持像素级左对齐 -->
+    <div
+      v-if="node.items.length > 0"
+      class="folder-direct-files"
+      :class="{ 'is-constrained': node.items.length > 8 }"
+      :style="node.items.length > 8 ? { maxHeight: isSearchActive ? '360px' : '288px' } : undefined"
+    >
+      <div
+        v-for="entry in node.items"
+        :key="entry.item.id"
+        class="compact-file-row"
+        :class="{
+          selected: selectedId === entry.item.id,
+          'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
+        }"
+        :style="{ paddingLeft: `${26 + (node.depth + 1) * 16}px` }"
+        :title="entry.item.resolvedPath"
+        @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
+        @contextmenu.prevent="$emit('contextmenu-file', $event, entry)"
+      >
+        <span class="file-type-icon">
+          <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
+        </span>
+        <div class="compact-file-main">
+          <div class="compact-file-top">
+            <span class="compact-file-name">{{ entry.shortName }}</span>
+            <span
+              v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
+              class="hit-count-pill"
+            >
+              {{ entry.item.matchCount }} 处
+            </span>
+            <span
+              v-if="entry.item.indexStatus === 'missing_source'"
+              class="badge danger"
+              style="padding: 0 5px; font-size: 10px"
+            >
+              断链
+            </span>
+          </div>
+          <div class="compact-file-meta">
+            <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
+            <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
+              · {{ formatFileSize(entry.item.fileSize) }}
+            </span>
+            <span v-if="isSearchActive && entry.item.matchedLocator" class="hit-locator-tag">
+              · {{ entry.item.matchedLocator }}
+            </span>
+          </div>
+          <div
+            v-if="isSearchActive && entry.item.snippet && entry.item.matchedIn !== 'title'"
+            class="search-hit-snippet"
+            v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
+          />
+        </div>
+      </div>
+    </div>
+  </CollapsibleFolderSection>
+</template>
+
+<script setup lang="ts">
+/**
+ * 递归目录树节点组件：
+ * - 父目录收起时整棵子树一并折叠隐藏
+ * - 同一层级的子文件夹图标与直属文件图标严格对齐到同一垂直坐标 (`26 + childDepth * 16 px`)
+ */
+import { highlightPlainTextToHtml } from "../../utils/highlight.js";
+import { formatFileSize, getFileCategoryIcon } from "../../utils/i18nLabels.js";
+import CollapsibleFolderSection from "../common/CollapsibleFolderSection.vue";
+import LineIcon from "../icons/LineIcon.vue";
+import type { DecoratedEntry, FolderTreeNode } from "./vaultTreeTypes.js";
+
+withDefaults(
+  defineProps<{
+    node: FolderTreeNode;
+    expandedKeys: Set<string>;
+    selectedFolderKey: string | null;
+    selectedId: string | null;
+    isSearchActive: boolean;
+    searchQuery?: string;
+  }>(),
+  {
+    searchQuery: ""
+  }
+);
+
+defineEmits<{
+  (e: "toggle-folder", node: FolderTreeNode): void;
+  (e: "contextmenu-folder", ev: MouseEvent, node: FolderTreeNode): void;
+  (e: "select-item", id: string, matchedLocator?: string): void;
+  (e: "contextmenu-file", ev: MouseEvent, entry: DecoratedEntry): void;
+}>();
+</script>
