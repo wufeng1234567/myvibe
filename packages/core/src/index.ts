@@ -56,7 +56,12 @@ export {
 } from "./bricks/recall.js";
 export { describeFileType, isLightTextExtension, type FileTypeDescriptor } from "./extractors/fileTypes.js";
 export { buildRar5StoreBuffer, buildZipBuffer, computeCrc32, listArchiveEntries } from "./extractors/archiveParser.js";
-export { convertOmmlFragmentToText, preprocessDocxOmmlBuffer } from "./extractors/ommlParser.js";
+export {
+  convertOmmlFragmentToMathMl,
+  convertOmmlFragmentToText,
+  preprocessDocxOmmlBuffer,
+  preprocessDocxOmmlForHtml
+} from "./extractors/ommlParser.js";
 export {
   classifyExtension,
   extractFileText,

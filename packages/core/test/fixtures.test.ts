@@ -332,14 +332,15 @@ describe("75-Fixture Multi-Format Regression Suite", () => {
           }
         }
 
-        // Word 原生 OMML 公式样板：确保公式内容未丢失
+        // Word 原生 OMML 公式样板：确保文本索引未丢失，且富预览已生成原生 <math> MathML 节点
         if (
           item.id === "documents/word-inline-eq.docx" ||
           item.id === "documents/word-display-eq.docx" ||
           item.id === "documents/word-complex-eq.docx"
         ) {
-          if (extracted.fullText.length < 15 || !(preview.html || "").trim()) {
-            failures.push(`[${item.id}] OMML formula content was lost during docx extraction/preview`);
+          const html = preview.html || "";
+          if (extracted.fullText.length < 15 || !html.includes("<math")) {
+            failures.push(`[${item.id}] OMML formula failed to render native <math> MathML or text extraction`);
           }
         }
 

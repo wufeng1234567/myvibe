@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import mammoth from "mammoth";
 import * as XLSX from "xlsx";
 import type { SpreadsheetSheetPreview } from "../schemas/index.js";
-import { preprocessDocxOmmlBuffer } from "./ommlParser.js";
+import { preprocessDocxOmmlForHtml } from "./ommlParser.js";
 
 const requireCjs = createRequire(import.meta.url);
 
@@ -133,11 +133,15 @@ export async function extractLegacyWordDoc(filePath: string): Promise<{ text: st
   return { text: fallback, html: plainParagraphsToHtml(fallback) };
 }
 
-/** 渲染 `.docx` 为净化后的语义 HTML（自动内联转换 OMML 数学公式），供桌面端高还原度直接查看 */
+/** 渲染 `.docx` 为净化后的语义 HTML（自动将 OMML 公式还原为原生 `<math>` MathML 真分式/根号排版） */
 export async function renderDocxPreviewHtml(filePath: string): Promise<string> {
-  const buf = preprocessDocxOmmlBuffer(fs.readFileSync(filePath));
-  const res = await mammoth.convertToHtml({ buffer: buf });
-  return sanitizePreviewHtml(res.value || "");
+  const { buffer, mathMap } = preprocessDocxOmmlForHtml(fs.readFileSync(filePath));
+  const res = await mammoth.convertToHtml({ buffer });
+  let cleanHtml = sanitizePreviewHtml(res.value || "");
+  if (mathMap.size > 0) {
+    cleanHtml = cleanHtml.replace(/@@MYVIBE_OMML_\d+@@/g, (token) => mathMap.get(token) || "");
+  }
+  return cleanHtml;
 }
 
 /** 解析 `.xlsx` / `.xls` / `.csv` 工作簿为多 Sheet 预览矩阵与全文检索文本 */

@@ -1,8 +1,8 @@
 /**
- * Word (`.docx`) 原生 OMML 数学公式（`<m:oMath>` / `<m:oMathPara>`）无损转写预处理器：
- * `mammoth` 默认会静默丢弃所有 `m:oMath` 节点，导致公式文档提取文本与 HTML 预览全部空白。
- * 本模块在内存 ZIP 层解析 `word/document.xml` 中的 OMML 语法树（分式、上下标、根式、求和/积分、矩阵、括号等），
- * 转换为高可读的数学表达式文本节点 `<w:r>`，同时保留原文档中的表格、样式与内嵌图片完全不受影响。
+ * Word (`.docx`) 原生 OMML 数学公式（`<m:oMath>` / `<m:oMathPara>`）双模无损转写引擎：
+ * - 纯文本检索通道（`preprocessDocxOmmlBuffer`）：将 OMML 转为可读线性数学表达式写入 `<w:t>`，保障 FTS5 全文可搜
+ * - 富预览排版通道（`preprocessDocxOmmlForHtml`）：将 OMML AST 编译为浏览器原生 `<math>` MathML（真分式 `<mfrac>`、
+ *   根式 `<msqrt>`、上下标 `<msubsup>`、积分求和 `<munderover>`、矩阵 `<mtable>`），通过占位符无损穿透 `mammoth`
  */
 import zlib from "node:zlib";
 import { parseDocument } from "htmlparser2";
@@ -148,6 +148,146 @@ export function convertOmmlFragmentToText(ommlXml: string): string {
   return renderOmmlNode(doc).replace(/\s+/g, " ").trim();
 }
 
+/** 将公式文本切分为标准 MathML 原子标签（数字 `<mn>`、运算符 `<mo>`、标识符 `<mi>`） */
+function renderTextRunToMathMl(raw: string): string {
+  const tokens = raw.match(/\d+(?:\.\d+)?|[a-zA-Z\u0370-\u03ff]+|[\u4e00-\u9fff]+|[^\s]/g);
+  if (!tokens || tokens.length === 0) return "";
+  return tokens
+    .map((tok) => {
+      if (/^\d+(?:\.\d+)?$/.test(tok)) return `<mn>${escapeXml(tok)}</mn>`;
+      if (/^[\u4e00-\u9fff]+$/.test(tok)) return `<mtext>${escapeXml(tok)}</mtext>`;
+      if (/^[a-zA-Z\u0370-\u03ff]+$/.test(tok)) return `<mi>${escapeXml(tok)}</mi>`;
+      return `<mo>${escapeXml(tok)}</mo>`;
+    })
+    .join("");
+}
+
+/** 递归将 OMML 语法树编译为符合 W3C MathML Core 规范的 `<math>` 子节点序列 */
+function renderOmmlToMathMl(node: XmlNode | undefined): string {
+  if (!node) return "";
+  if (node.type === "text") return renderTextRunToMathMl(node.data || "");
+  if (node.type !== "tag") {
+    return (node.children || []).map(renderOmmlToMathMl).join("");
+  }
+
+  const tag = localTag(node.name);
+  if (tag.endsWith("Pr")) return "";
+
+  switch (tag) {
+    case "t": {
+      const text = (node.children || []).map((c) => (c.type === "text" ? c.data || "" : "")).join("");
+      return renderTextRunToMathMl(text);
+    }
+    case "r":
+      return findChildren(node, "t").map(renderOmmlToMathMl).join("");
+    case "f": {
+      const num = renderOmmlToMathMl(findChild(node, "num"));
+      const den = renderOmmlToMathMl(findChild(node, "den"));
+      return `<mfrac><mrow>${num}</mrow><mrow>${den}</mrow></mfrac>`;
+    }
+    case "sSup": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      const sup = renderOmmlToMathMl(findChild(node, "sup"));
+      return `<msup><mrow>${base}</mrow><mrow>${sup}</mrow></msup>`;
+    }
+    case "sSub": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      const sub = renderOmmlToMathMl(findChild(node, "sub"));
+      return `<msub><mrow>${base}</mrow><mrow>${sub}</mrow></msub>`;
+    }
+    case "sSubSup": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      const sub = renderOmmlToMathMl(findChild(node, "sub"));
+      const sup = renderOmmlToMathMl(findChild(node, "sup"));
+      return `<msubsup><mrow>${base}</mrow><mrow>${sub}</mrow><mrow>${sup}</mrow></msubsup>`;
+    }
+    case "rad": {
+      const deg = renderOmmlToMathMl(findChild(node, "deg")).trim();
+      const body = renderOmmlToMathMl(findChild(node, "e"));
+      return deg ? `<mroot><mrow>${body}</mrow><mrow>${deg}</mrow></mroot>` : `<msqrt><mrow>${body}</mrow></msqrt>`;
+    }
+    case "nary": {
+      const pr = findChild(node, "naryPr");
+      const chr = getAttrVal(pr ? findChild(pr, "chr") : undefined) || "∑";
+      const sub = renderOmmlToMathMl(findChild(node, "sub")).trim();
+      const sup = renderOmmlToMathMl(findChild(node, "sup")).trim();
+      const body = renderOmmlToMathMl(findChild(node, "e"));
+      let op = `<mo>${escapeXml(chr)}</mo>`;
+      if (sub && sup) {
+        op = `<munderover>${op}<mrow>${sub}</mrow><mrow>${sup}</mrow></munderover>`;
+      } else if (sub) {
+        op = `<munder>${op}<mrow>${sub}</mrow></munder>`;
+      } else if (sup) {
+        op = `<mover>${op}<mrow>${sup}</mrow></mover>`;
+      }
+      return `<mrow>${op}<mrow>${body}</mrow></mrow>`;
+    }
+    case "d": {
+      const pr = findChild(node, "dPr");
+      const beg = getAttrVal(pr ? findChild(pr, "begChr") : undefined) || "(";
+      const end = getAttrVal(pr ? findChild(pr, "endChr") : undefined) || ")";
+      const sep = getAttrVal(pr ? findChild(pr, "sepChr") : undefined) || ",";
+      const parts = findChildren(node, "e").map((e) => `<mrow>${renderOmmlToMathMl(e)}</mrow>`);
+      return `<mrow><mo>${escapeXml(beg)}</mo>${parts.join(`<mo>${escapeXml(sep)}</mo>`)}<mo>${escapeXml(end)}</mo></mrow>`;
+    }
+    case "func": {
+      const fn = renderOmmlNode(findChild(node, "fName")).trim();
+      const arg = renderOmmlToMathMl(findChild(node, "e"));
+      return `<mrow><mi>${escapeXml(fn)}</mi><mo>&#x2061;</mo><mrow>${arg}</mrow></mrow>`;
+    }
+    case "limLow": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      const lim = renderOmmlToMathMl(findChild(node, "lim"));
+      return `<munder><mrow>${base}</mrow><mrow>${lim}</mrow></munder>`;
+    }
+    case "limUpp": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      const lim = renderOmmlToMathMl(findChild(node, "lim"));
+      return `<mover><mrow>${base}</mrow><mrow>${lim}</mrow></mover>`;
+    }
+    case "acc": {
+      const pr = findChild(node, "accPr");
+      const chr = getAttrVal(pr ? findChild(pr, "chr") : undefined) || "^";
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      return `<mover accent="true"><mrow>${base}</mrow><mo>${escapeXml(chr)}</mo></mover>`;
+    }
+    case "bar": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      return `<mover><mrow>${base}</mrow><mo>&#x00AF;</mo></mover>`;
+    }
+    case "m": {
+      const rows = findChildren(node, "mr")
+        .map((mr) => {
+          const cells = findChildren(mr, "e")
+            .map((e) => `<mtd>${renderOmmlToMathMl(e)}</mtd>`)
+            .join("");
+          return `<mtr>${cells}</mtr>`;
+        })
+        .join("");
+      return `<mrow><mo>[</mo><mtable>${rows}</mtable><mo>]</mo></mrow>`;
+    }
+    case "eqArr": {
+      const rows = findChildren(node, "e")
+        .map((e) => `<mtr><mtd>${renderOmmlToMathMl(e)}</mtd></mtr>`)
+        .join("");
+      return `<mtable columnalign="left">${rows}</mtable>`;
+    }
+    default:
+      return (node.children || []).map(renderOmmlToMathMl).join("");
+  }
+}
+
+export function convertOmmlFragmentToMathMl(ommlXml: string, display: "block" | "inline" = "inline"): string {
+  const doc = parseDocument(ommlXml, { xmlMode: true }) as unknown as XmlNode;
+  const inner = renderOmmlToMathMl(doc).trim();
+  if (!inner) {
+    const fallback = convertOmmlFragmentToText(ommlXml);
+    if (!fallback) return "";
+    return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="${display}"><mtext>${escapeXml(fallback)}</mtext></math>`;
+  }
+  return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="${display}">${inner}</math>`;
+}
+
 function patchDocumentXmlOmml(xml: string): string {
   if (!xml.includes("oMath")) return xml;
 
@@ -168,11 +308,10 @@ function patchDocumentXmlOmml(xml: string): string {
   return patched;
 }
 
-/**
- * 读取 `.docx` ZIP 中央目录：若 `word/document.xml` 含有 `oMath` 公式节点，
- * 则在内存中将其转换为可读 `<w:r>` 节点并重新打包返回新 Buffer；不含公式时原样零拷贝返回。
- */
-export function preprocessDocxOmmlBuffer(docxBuf: Buffer): Buffer {
+function rewriteDocxDocumentXml(
+  docxBuf: Buffer,
+  transformXml: (xml: string) => string
+): Buffer {
   const minEocd = 22;
   if (docxBuf.length < minEocd || docxBuf.readUInt32LE(0) !== 0x04034b50) {
     return docxBuf;
@@ -230,7 +369,7 @@ export function preprocessDocxOmmlBuffer(docxBuf: Buffer): Buffer {
       if (!xml.includes("oMath")) {
         return docxBuf;
       }
-      const nextXml = patchDocumentXmlOmml(xml);
+      const nextXml = transformXml(xml);
       if (nextXml !== xml) {
         hasPatchedMath = true;
         uncompressed = Buffer.from(nextXml, "utf8");
@@ -240,4 +379,49 @@ export function preprocessDocxOmmlBuffer(docxBuf: Buffer): Buffer {
   }
 
   return hasPatchedMath ? buildZipBuffer(entries) : docxBuf;
+}
+
+/**
+ * 纯文本检索用预处理：将 `word/document.xml` 中的 `oMath` 节点转换为可读线性表达式 `<w:r>`。
+ */
+export function preprocessDocxOmmlBuffer(docxBuf: Buffer): Buffer {
+  return rewriteDocxDocumentXml(docxBuf, patchDocumentXmlOmml);
+}
+
+/**
+ * HTML 富预览专用预处理：用唯一占位令牌替换 `oMathPara` / `oMath` 以穿透 `mammoth`，
+ * 并在 `mammoth.convertToHtml` 净化完成后回填原生 `<math>` MathML 节点。
+ */
+export function preprocessDocxOmmlForHtml(docxBuf: Buffer): {
+  buffer: Buffer;
+  mathMap: Map<string, string>;
+} {
+  const mathMap = new Map<string, string>();
+  let seq = 0;
+
+  const buffer = rewriteDocxDocumentXml(docxBuf, (xml) => {
+    if (!xml.includes("oMath")) return xml;
+
+    let patched = xml.replace(/<m:oMathPara\b[\s\S]*?<\/m:oMathPara>/g, (match) => {
+      const mathMl = convertOmmlFragmentToMathMl(match, "block");
+      if (!mathMl) return "";
+      const token = `@@MYVIBE_OMML_${seq}@@`;
+      seq += 1;
+      mathMap.set(token, mathMl);
+      return `<w:r><w:t xml:space="preserve">${token}</w:t></w:r>`;
+    });
+
+    patched = patched.replace(/<m:oMath\b[\s\S]*?<\/m:oMath>/g, (match) => {
+      const mathMl = convertOmmlFragmentToMathMl(match, "inline");
+      if (!mathMl) return "";
+      const token = `@@MYVIBE_OMML_${seq}@@`;
+      seq += 1;
+      mathMap.set(token, mathMl);
+      return `<w:r><w:t xml:space="preserve"> ${token} </w:t></w:r>`;
+    });
+
+    return patched;
+  });
+
+  return { buffer, mathMap };
 }
