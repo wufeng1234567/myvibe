@@ -3080,3 +3080,129 @@ mark.hl-mark.is-current {
   min-width: 0;
   word-break: break-word;
 }
+
+.gateway-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gateway-key-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.gateway-chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.gateway-turn {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--bg-sidebar);
+}
+
+.gateway-turn.is-assistant {
+  background: var(--bg-canvas);
+}
+
+.gateway-turn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.gateway-turn-role {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.gateway-turn-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.gateway-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-canvas);
+  color: var(--text-2);
+  padding: 1px 7px;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.gateway-copy-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.gateway-turn-thumb {
+  display: block;
+  max-width: 140px;
+  max-height: 100px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  margin: 4px 0 6px;
+}
+
+.gateway-user-text {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gateway-reasoning-box {
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-sidebar);
+  padding: 6px 9px;
+}
+
+.gateway-reasoning-box summary {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.gateway-reasoning-text {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: Consolas, "Cascadia Code", monospace;
+}
+
+.chunk-md-body {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.chunk-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -45,12 +45,23 @@
           </div>
           <div class="field-group">
             <label class="field-label">API 密钥</label>
-            <input
-              v-model="configDraft.apiKey"
-              class="input"
-              placeholder="magpie"
-              @keydown.enter="saveAndSyncConfig"
-            />
+            <div class="gateway-key-row">
+              <input
+                v-model="configDraft.apiKey"
+                :type="showApiKey ? 'text' : 'password'"
+                class="input"
+                placeholder="magpie"
+                @keydown.enter="saveAndSyncConfig"
+              />
+              <button
+                type="button"
+                class="btn btn-sm btn-icon-only"
+                :title="showApiKey ? '隐藏密钥' : '显示密钥'"
+                @click="showApiKey = !showApiKey"
+              >
+                <LineIcon name="eye" :size="14" />
+              </button>
+            </div>
           </div>
           <div class="gateway-config-actions">
             <button type="button" class="btn btn-sm" @click="resetToMagpiePreset">恢复 Magpie 默认</button>
@@ -237,18 +248,83 @@
                   {{ formatCapabilities(selectedModel) }}
                 </div>
               </div>
+              <div v-if="selectedModel.pricing" class="gateway-spec-item">
+                <div class="gateway-spec-k">参考计费 ($ / 1M tokens)</div>
+                <div class="gateway-spec-v">{{ formatPricing(selectedModel.pricing) }}</div>
+              </div>
             </div>
 
-            <!-- 在线对话与多模态图文测试台 -->
+            <!-- 在线多轮对话与多模态图文/PDF 实测台 -->
             <div class="gateway-playground">
-              <div class="section-bar" style="margin-bottom: 8px">
-                <div style="font-size: 13.5px; font-weight: 600">网关实测台</div>
-                <span class="meta-line" style="margin-top: 0">
-                  {{ selectedModel.isMultimodal ? '支持纯文本与图文多模态直连测试' : '当前为纯文本模型，仅支持文本对话' }}
-                </span>
+              <div class="section-bar" style="margin-bottom: 4px">
+                <div style="display: flex; align-items: center; gap: 8px">
+                  <span style="font-size: 13.5px; font-weight: 600">网关多轮实测台</span>
+                  <span class="meta-line" style="margin-top: 0">
+                    {{ selectedModel.isMultimodal ? '支持 Ctrl+V 贴图、PDF 直传与多轮上下文验证' : '当前为纯文本模型，支持多轮对话验证' }}
+                  </span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px">
+                  <select
+                    v-if="selectedModel.reasoningLevels.length > 0"
+                    v-model="reasoningEffort"
+                    class="vision-model-select"
+                    title="选择推理强度 (reasoning_effort)"
+                  >
+                    <option value="">默认推理</option>
+                    <option v-for="lv in selectedModel.reasoningLevels" :key="lv" :value="lv">
+                      推理：{{ lv }}
+                    </option>
+                  </select>
+                  <button
+                    v-if="chatHistory.length > 0"
+                    type="button"
+                    class="btn btn-sm"
+                    @click="clearChatHistory"
+                  >
+                    清空对话
+                  </button>
+                </div>
               </div>
 
-              <div v-if="selectedModel.isMultimodal && selectedModel.supportsImage" class="gateway-image-attach">
+              <!-- 多轮对话历史流 -->
+              <div v-if="chatHistory.length > 0" class="gateway-chat-thread">
+                <div
+                  v-for="(turn, idx) in chatHistory"
+                  :key="idx"
+                  class="gateway-turn"
+                  :class="turn.role === 'user' ? 'is-user' : 'is-assistant'"
+                >
+                  <div class="gateway-turn-head">
+                    <span class="gateway-turn-role">{{ turn.role === 'user' ? '测试输入' : (turn.model || selectedModel.displayName) }}</span>
+                    <div class="gateway-turn-meta">
+                      <span v-if="turn.latencyMs">{{ turn.latencyMs }} ms</span>
+                      <span v-if="turn.totalTokens">{{ turn.totalTokens }} tokens</span>
+                      <button
+                        v-if="turn.role === 'assistant'"
+                        type="button"
+                        class="gateway-copy-btn"
+                        @click="copyReplyText(idx, turn.text)"
+                      >
+                        <LineIcon :name="copiedTurnIdx === idx ? 'check' : 'clipboard'" :size="12" />
+                        <span>{{ copiedTurnIdx === idx ? '已复制' : '复制回复' }}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <img v-if="turn.imagePreview" :src="turn.imagePreview" alt="附件图片" class="gateway-turn-thumb" />
+                  <div v-else-if="turn.attachmentLabel" class="meta-line" style="margin: 2px 0 4px">
+                    附件：{{ turn.attachmentLabel }}
+                  </div>
+                  <details v-if="turn.reasoningContent" class="gateway-reasoning-box">
+                    <summary>深度思考过程</summary>
+                    <pre class="gateway-reasoning-text">{{ turn.reasoningContent }}</pre>
+                  </details>
+                  <div v-if="turn.role === 'assistant'" class="md-body" v-html="renderMarkdown(turn.text)" />
+                  <div v-else class="gateway-user-text">{{ turn.text }}</div>
+                </div>
+              </div>
+
+              <!-- 图片 / 原生 PDF 附件条 -->
+              <div v-if="selectedModel.isMultimodal && (selectedModel.supportsImage || selectedModel.supportsPdf)" class="gateway-image-attach">
                 <input
                   ref="imageInputRef"
                   type="file"
@@ -256,22 +332,43 @@
                   style="display: none"
                   @change="onImagePicked"
                 />
+                <input
+                  ref="pdfInputRef"
+                  type="file"
+                  accept="application/pdf"
+                  style="display: none"
+                  @change="onPdfPicked"
+                />
                 <div v-if="testImageDataUrl" class="gateway-image-preview-row">
                   <img :src="testImageDataUrl" alt="待测试图片" class="gateway-thumb" />
                   <div class="meta-line" style="margin-top: 0; flex: 1">{{ testImageName }}</div>
-                  <button type="button" class="btn btn-sm" @click="clearTestImage">移除图片</button>
+                  <button type="button" class="btn btn-sm" @click="clearAttachments">移除附件</button>
                 </div>
-                <button v-else type="button" class="btn btn-sm" @click="imageInputRef?.click()">
-                  <LineIcon name="file-image" :size="13" />
-                  <span>附带测试图片 (多模态)</span>
-                </button>
+                <div v-else-if="testPdfDataUrl" class="gateway-image-preview-row">
+                  <LineIcon name="file-pdf" :size="18" />
+                  <div class="meta-line" style="margin-top: 0; flex: 1">{{ testPdfName }}（原生 PDF）</div>
+                  <button type="button" class="btn btn-sm" @click="clearAttachments">移除附件</button>
+                </div>
+                <template v-else>
+                  <button v-if="selectedModel.supportsImage" type="button" class="btn btn-sm" @click="imageInputRef?.click()">
+                    <LineIcon name="file-image" :size="13" />
+                    <span>附带测试图片 (支持 Ctrl+V 贴图)</span>
+                  </button>
+                  <button v-if="selectedModel.supportsPdf" type="button" class="btn btn-sm" @click="pdfInputRef?.click()">
+                    <LineIcon name="file-pdf" :size="13" />
+                    <span>附带 PDF 文档</span>
+                  </button>
+                </template>
               </div>
 
               <textarea
                 v-model="testPrompt"
                 class="textarea"
                 rows="3"
-                :placeholder="selectedModel.isMultimodal ? '输入测试问题，可选附带图片验证多模态识别...' : '输入测试问题，验证纯文本模型响应...'"
+                :placeholder="selectedModel.isMultimodal ? '输入测试问题，支持 Ctrl+V 直接粘贴截图验证多模态识别（Ctrl+Enter 发送）...' : '输入测试问题，验证纯文本模型多轮对话（Ctrl+Enter 发送）...'"
+                @paste="onPlaygroundPaste"
+                @keydown.ctrl.enter.prevent="runChatTest"
+                @keydown.meta.enter.prevent="runChatTest"
               />
 
               <div style="display: flex; justify-content: flex-end; gap: 8px">
@@ -279,15 +376,6 @@
                   <LineIcon name="sparkles" :size="13" />
                   <span>{{ sendingTest ? '正在请求网关…' : '发送测试请求' }}</span>
                 </button>
-              </div>
-
-              <div v-if="testReply" class="gateway-reply-box">
-                <div class="gateway-reply-meta">
-                  <span>响应模型：{{ testReply.model }}</span>
-                  <span>耗时 {{ testReply.latencyMs }} ms</span>
-                  <span v-if="testReply.usage">Tokens {{ testReply.usage.totalTokens }}</span>
-                </div>
-                <div class="md-body" v-html="replyHtml" />
               </div>
             </div>
           </div>
@@ -311,14 +399,32 @@
 import type {
   AiGatewayConfig,
   GatewayCatalogResult,
-  GatewayChatResponse,
+  GatewayChatMessage,
   GatewayContentPart,
-  GatewayModelInfo
+  GatewayModelInfo,
+  GatewayModelPricing
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { renderMarkdown } from "../utils/markdown.js";
 import LineIcon from "./icons/LineIcon.vue";
+
+interface ChatTurnItem {
+  role: "user" | "assistant";
+  text: string;
+  imagePreview?: string;
+  attachmentLabel?: string;
+  contentParts?: GatewayContentPart[];
+  reasoningContent?: string;
+  model?: string;
+  latencyMs?: number;
+  totalTokens?: number;
+}
+
+const props = defineProps<{
+  focusModelId?: string | null;
+  focusSeq?: number;
+}>();
 
 const emit = defineEmits<{
   (e: "notify", msg: string, isError?: boolean): void;
@@ -341,6 +447,7 @@ const configDraft = reactive({
   apiKey: "magpie"
 });
 const configExpanded = ref(false);
+const showApiKey = ref(false);
 const savingConfig = ref(false);
 
 const catalog = ref<GatewayCatalogResult | null>(null);
@@ -353,13 +460,19 @@ const providerFilter = ref("all");
 const selectedModelId = ref<string | null>(null);
 const copiedId = ref("");
 let copyTimer: number | undefined;
+const copiedTurnIdx = ref<number | null>(null);
+let replyCopyTimer: number | undefined;
 
 const imageInputRef = ref<HTMLInputElement | null>(null);
+const pdfInputRef = ref<HTMLInputElement | null>(null);
 const testImageDataUrl = ref("");
 const testImageName = ref("");
+const testPdfDataUrl = ref("");
+const testPdfName = ref("");
+const reasoningEffort = ref("");
 const testPrompt = ref("请用一句话简要介绍你自己，并说明你当前支持哪些输入模态。");
 const sendingTest = ref(false);
-const testReply = ref<GatewayChatResponse | null>(null);
+const chatHistory = ref<ChatTurnItem[]>([]);
 
 const models = computed(() => catalog.value?.models || []);
 const providerGroups = computed(() => catalog.value?.providerGroups || []);
@@ -389,8 +502,6 @@ const selectedModel = computed(
   () => models.value.find((m) => m.id === selectedModelId.value) || null
 );
 
-const replyHtml = computed(() => renderMarkdown(testReply.value?.content || ""));
-
 function formatCtx(tokens?: number): string {
   if (!tokens) return "";
   if (tokens >= 1000) return `${Math.round(tokens / 1000)}K`;
@@ -402,9 +513,21 @@ function formatCapabilities(m: GatewayModelInfo): string {
   if (m.supportsImage) caps.push("图片视觉");
   if (m.supportsVideo) caps.push("视频理解");
   if (m.supportsPdf) caps.push("原生 PDF");
-  if (m.supportsReasoning) caps.push("深度推理");
+  if (m.supportsReasoning) {
+    caps.push(
+      m.reasoningLevels.length > 0 ? `深度推理 (${m.reasoningLevels.join("/")})` : "深度推理"
+    );
+  }
   if (m.supportsToolCall) caps.push("工具调用");
   return caps.length > 0 ? caps.join(" · ") : "标准对话";
+}
+
+function formatPricing(pricing: GatewayModelPricing): string {
+  const parts: string[] = [];
+  if (pricing.promptPerMillion !== undefined) parts.push(`输入 $${pricing.promptPerMillion}`);
+  if (pricing.completionPerMillion !== undefined) parts.push(`输出 $${pricing.completionPerMillion}`);
+  if (pricing.cacheReadPerMillion !== undefined) parts.push(`缓存读 $${pricing.cacheReadPerMillion}`);
+  return parts.join(" / ") || "按网关计费";
 }
 
 function onQueryInput(val: string) {
@@ -421,8 +544,24 @@ function onCompositionEnd(val: string) {
 }
 
 function selectModel(id: string) {
-  selectedModelId.value = id;
-  testReply.value = null;
+  if (selectedModelId.value !== id) {
+    selectedModelId.value = id;
+    chatHistory.value = [];
+    reasoningEffort.value = "";
+    clearAttachments();
+  }
+}
+
+function applyFocusModelIfPresent(targetId?: string | null) {
+  const id = targetId?.trim();
+  if (!id || models.value.length === 0) return;
+  if (models.value.some((m) => m.id === id)) {
+    modalityFilter.value = "all";
+    providerFilter.value = "all";
+    query.value = "";
+    activeQuery.value = "";
+    selectModel(id);
+  }
 }
 
 async function copyModelId(id: string) {
@@ -458,7 +597,9 @@ async function loadCatalog(forceRefresh = false) {
     catalog.value = res;
     emit("catalog-updated", res.totalCount);
     await loadConfig();
-    if (!selectedModelId.value && res.models.length > 0) {
+    if (props.focusModelId && res.models.some((m) => m.id === props.focusModelId)) {
+      applyFocusModelIfPresent(props.focusModelId);
+    } else if (!selectedModelId.value && res.models.length > 0) {
       const preferred =
         res.models.find((m) => m.id === config.value.defaultVisionModel) || res.models[0];
       selectedModelId.value = preferred.id;
@@ -504,59 +645,167 @@ async function bindDefaultModel(kind: "vision" | "text", modelId: string) {
   }
 }
 
-function onImagePicked(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  if (!file) return;
+function readBlobAsDataUrl(file: File, onLoaded: (dataUrl: string) => void) {
   const reader = new FileReader();
   reader.onload = () => {
     if (typeof reader.result === "string") {
-      testImageDataUrl.value = reader.result;
-      testImageName.value = file.name;
+      onLoaded(reader.result);
     }
   };
   reader.readAsDataURL(file);
 }
 
-function clearTestImage() {
+function onImagePicked(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  clearAttachments();
+  readBlobAsDataUrl(file, (dataUrl) => {
+    testImageDataUrl.value = dataUrl;
+    testImageName.value = file.name;
+  });
+}
+
+function onPdfPicked(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  clearAttachments();
+  readBlobAsDataUrl(file, (dataUrl) => {
+    testPdfDataUrl.value = dataUrl;
+    testPdfName.value = file.name;
+  });
+}
+
+function onPlaygroundPaste(e: ClipboardEvent) {
+  if (!selectedModel.value?.isMultimodal || !selectedModel.value.supportsImage) return;
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.kind === "file" && item.type.startsWith("image/")) {
+      const file = item.getAsFile();
+      if (!file) continue;
+      e.preventDefault();
+      clearAttachments();
+      readBlobAsDataUrl(file, (dataUrl) => {
+        testImageDataUrl.value = dataUrl;
+        testImageName.value = file.name || `粘贴图片-${new Date().toLocaleTimeString("zh-CN", { hour12: false })}.png`;
+      });
+      return;
+    }
+  }
+}
+
+function clearAttachments() {
   testImageDataUrl.value = "";
   testImageName.value = "";
+  testPdfDataUrl.value = "";
+  testPdfName.value = "";
+}
+
+function clearChatHistory() {
+  chatHistory.value = [];
+}
+
+async function copyReplyText(idx: number, text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    copiedTurnIdx.value = idx;
+    if (replyCopyTimer) window.clearTimeout(replyCopyTimer);
+    replyCopyTimer = window.setTimeout(() => {
+      copiedTurnIdx.value = null;
+    }, 1500);
+    notify("已复制回复内容");
+  } catch {
+    notify("剪贴板写入失败", true);
+  }
 }
 
 async function runChatTest() {
   if (!selectedModel.value || sendingTest.value) return;
   const text = testPrompt.value.trim();
-  if (!text && !testImageDataUrl.value) {
-    notify("请输入测试内容或选择一张测试图片", true);
+  const hasImage =
+    Boolean(testImageDataUrl.value) && selectedModel.value.isMultimodal && selectedModel.value.supportsImage;
+  const hasPdf =
+    Boolean(testPdfDataUrl.value) && selectedModel.value.isMultimodal && selectedModel.value.supportsPdf;
+
+  if (!text && !hasImage && !hasPdf) {
+    notify("请输入测试内容或选择一张测试图片 / PDF", true);
     return;
   }
-  sendingTest.value = true;
-  testReply.value = null;
-  try {
-    const useImage =
-      Boolean(testImageDataUrl.value) && selectedModel.value.isMultimodal && selectedModel.value.supportsImage;
-    const content: string | GatewayContentPart[] = useImage
-      ? [
-          { type: "text", text: text || "请识别并总结这张图片的内容" },
-          { type: "image_url", dataUrl: testImageDataUrl.value, detail: "high" }
-        ]
-      : text;
 
+  const userDisplayText = text || (hasPdf ? `请提取并总结文档《${testPdfName.value}》的核心内容` : "请识别并总结这张图片的内容");
+  const content: string | GatewayContentPart[] =
+    hasImage || hasPdf
+      ? [
+          { type: "text", text: userDisplayText },
+          ...(hasImage
+            ? [{ type: "image_url" as const, dataUrl: testImageDataUrl.value, detail: "high" as const }]
+            : []),
+          ...(hasPdf
+            ? [{ type: "pdf_data" as const, filename: testPdfName.value || "document.pdf", dataUrl: testPdfDataUrl.value }]
+            : [])
+        ]
+      : userDisplayText;
+
+  const userTurn: ChatTurnItem = {
+    role: "user",
+    text: userDisplayText,
+    imagePreview: hasImage ? testImageDataUrl.value : undefined,
+    attachmentLabel: hasPdf ? testPdfName.value : undefined,
+    contentParts: Array.isArray(content) ? content : undefined
+  };
+
+  const recentHistory = chatHistory.value.slice(-18);
+  const messages: GatewayChatMessage[] = [
+    ...recentHistory.map((t) => ({
+      role: t.role,
+      content: t.contentParts || t.text
+    })),
+    { role: "user", content }
+  ];
+
+  sendingTest.value = true;
+  chatHistory.value = [...chatHistory.value, userTurn];
+  testPrompt.value = "";
+  clearAttachments();
+
+  try {
     const res = await runWithErrorToast(notify, () =>
       window.myvibe.chatWithGateway({
         model: selectedModel.value!.id,
-        messages: [{ role: "user", content }],
-        temperature: 0.3
+        messages,
+        temperature: 0.3,
+        ...(reasoningEffort.value ? { reasoningEffort: reasoningEffort.value } : {})
       })
     );
     if (res) {
-      testReply.value = res;
+      chatHistory.value = [
+        ...chatHistory.value,
+        {
+          role: "assistant",
+          text: res.content,
+          reasoningContent: res.reasoningContent,
+          model: res.model,
+          latencyMs: res.latencyMs,
+          totalTokens: res.usage?.totalTokens
+        }
+      ];
     }
   } finally {
     sendingTest.value = false;
   }
 }
+
+watch(
+  [() => props.focusModelId, () => props.focusSeq],
+  ([id]) => {
+    applyFocusModelIfPresent(id);
+  },
+  { immediate: true }
+);
 
 onMounted(() => {
   void loadCatalog(false);
@@ -564,5 +813,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (copyTimer) window.clearTimeout(copyTimer);
+  if (replyCopyTimer) window.clearTimeout(replyCopyTimer);
 });
 </script>

@@ -10,6 +10,7 @@ import type {
   GatewayChatRequest,
   GatewayChatResponse,
   GatewayModelInfo,
+  GatewayModelPricing,
   ModelInputModality
 } from "../schemas/index.js";
 import {
@@ -35,6 +36,33 @@ function normalizeModalityToken(raw: unknown): ModelInputModality | null {
   if (s === "vision" || s === "image") return "image";
   if (VALID_INPUT_MODALITIES.has(s as ModelInputModality)) return s as ModelInputModality;
   return null;
+}
+
+function parsePerMillionPrice(rawVal: unknown): number | undefined {
+  const num = Number(rawVal);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return Math.round(num * 1_000_000 * 1000) / 1000;
+}
+
+/** 解析网关模型返回的按 token 计费元数据并折算为百万 token 美元单价 */
+export function parseModelPricing(rawPricing: unknown): GatewayModelPricing | undefined {
+  if (!rawPricing || typeof rawPricing !== "object") return undefined;
+  const obj = rawPricing as Record<string, unknown>;
+  const promptPerMillion = parsePerMillionPrice(obj.prompt ?? obj.input);
+  const completionPerMillion = parsePerMillionPrice(obj.completion ?? obj.output);
+  const cacheReadPerMillion = parsePerMillionPrice(obj.input_cache_read ?? obj.cache_read);
+  if (
+    promptPerMillion === undefined &&
+    completionPerMillion === undefined &&
+    cacheReadPerMillion === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(promptPerMillion !== undefined ? { promptPerMillion } : {}),
+    ...(completionPerMillion !== undefined ? { completionPerMillion } : {}),
+    ...(cacheReadPerMillion !== undefined ? { cacheReadPerMillion } : {})
+  };
 }
 
 /** 解析 Magpie / OpenRouter / OpenAI 兼容网关返回的单条模型元数据并判定多模态能力 */
@@ -115,7 +143,8 @@ export function parseGatewayModelEntry(raw: Record<string, unknown>): GatewayMod
     supportsToolCall: Boolean(raw.tool_call),
     contextWindow: Number.isFinite(ctxRaw) && ctxRaw > 0 ? ctxRaw : undefined,
     maxOutputTokens: Number.isFinite(maxOutRaw) && maxOutRaw > 0 ? maxOutRaw : undefined,
-    nativeEndpoints
+    nativeEndpoints,
+    pricing: parseModelPricing(raw.pricing)
   };
 }
 
@@ -325,6 +354,18 @@ export async function invokeGatewayChat(
     }
   }
 
+  let effectiveReasoningEffort = req.reasoningEffort?.trim() || undefined;
+  if (effectiveReasoningEffort && matchedModel) {
+    if (matchedModel.reasoningLevels.length === 0) {
+      // 该模型未声明可调推理档位时自动忽略 reasoning_effort，防止上游报 HTTP 400
+      effectiveReasoningEffort = undefined;
+    } else if (!matchedModel.reasoningLevels.includes(effectiveReasoningEffort)) {
+      throw new Error(
+        `所选模型「${matchedModel.displayName}」不支持推理强度「${effectiveReasoningEffort}」（可选：${matchedModel.reasoningLevels.join(" / ")}）`
+      );
+    }
+  }
+
   const payload: Record<string, unknown> = {
     model: modelId,
     messages: req.messages.map((m) => ({
@@ -333,7 +374,7 @@ export async function invokeGatewayChat(
     })),
     ...(typeof req.temperature === "number" ? { temperature: req.temperature } : {}),
     ...(typeof req.maxTokens === "number" ? { max_tokens: req.maxTokens } : {}),
-    ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {})
+    ...(effectiveReasoningEffort ? { reasoning_effort: effectiveReasoningEffort } : {})
   };
 
   const start = performance.now();

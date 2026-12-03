@@ -150,7 +150,8 @@ export {
   clearGatewayCatalogCache,
   fetchGatewayModels,
   invokeGatewayChat,
-  parseGatewayModelEntry
+  parseGatewayModelEntry,
+  parseModelPricing
 } from "./ai/magpieGateway.js";
 export { renderPdfPagesAsPngDataUrls } from "./ai/pdfRasterizer.js";
 export { analyzeVaultFileWithMultimodal } from "./vault/vaultMultimodal.js";

@@ -131,6 +131,8 @@
           />
           <AiGatewayView
             v-else-if="activeTab === 'ai'"
+            :focus-model-id="aiTargetModelId"
+            :focus-seq="aiJumpSeq"
             @notify="showToast"
             @catalog-updated="gatewayModelCount = $event"
           />
@@ -152,6 +154,7 @@
       @jump-vault="onJumpVault"
       @jump-note="onJumpNote"
       @jump-brick="onJumpBrick"
+      @jump-ai="onJumpAi"
     />
 
     <div v-if="toast" class="toast" :class="{ 'is-error': toastIsError }">{{ toast }}</div>
@@ -201,6 +204,8 @@ const noteJumpSeq = ref(0);
 const noteDraftSeed = ref<(NoteDraftSeed & { seq: number }) | null>(null);
 const brickTargetId = ref<string | null>(null);
 const brickJumpSeq = ref(0);
+const aiTargetModelId = ref<string | null>(null);
+const aiJumpSeq = ref(0);
 const gatewayModelCount = ref<number | null>(null);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
@@ -268,6 +273,12 @@ function onJumpBrick(id: string) {
   brickTargetId.value = id;
   brickJumpSeq.value = ++jumpSeq;
   activeTab.value = "bricks";
+}
+
+function onJumpAi(modelId: string) {
+  aiTargetModelId.value = modelId;
+  aiJumpSeq.value = ++jumpSeq;
+  activeTab.value = "ai";
 }
 
 function onDraftNoteFromVault(seed: NoteDraftSeed) {

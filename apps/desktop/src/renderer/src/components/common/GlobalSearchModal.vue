@@ -8,7 +8,7 @@
             ref="inputRef"
             :value="query"
             class="global-search-input"
-            placeholder="全局搜索文件台文档、经验笔记或代码轮子..."
+            placeholder="全局搜索文件台文档、经验笔记、代码轮子或模型..."
             @compositionstart="composing = true"
             @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onInput(($event.target as HTMLInputElement).value)"
@@ -72,7 +72,7 @@ import LineIcon from "../icons/LineIcon.vue";
 
 interface SearchEntryItem {
   uid: string;
-  kind: "vault" | "note" | "brick";
+  kind: "vault" | "note" | "brick" | "ai";
   id: string;
   title: string;
   sub: string;
@@ -90,6 +90,7 @@ const emit = defineEmits<{
   (e: "jump-vault", payload: { id: string; query: string; locator?: string }): void;
   (e: "jump-note", id: string): void;
   (e: "jump-brick", id: string): void;
+  (e: "jump-ai", modelId: string): void;
 }>();
 
 const inputRef = ref<HTMLInputElement | null>(null);
@@ -99,6 +100,7 @@ const loading = ref(false);
 const vaultItems = ref<SearchEntryItem[]>([]);
 const noteItems = ref<SearchEntryItem[]>([]);
 const brickItems = ref<SearchEntryItem[]>([]);
+const aiItems = ref<SearchEntryItem[]>([]);
 const activeUid = ref("");
 let debounceTimer: number | undefined;
 let searchSeq = 0;
@@ -114,6 +116,9 @@ const groupedSections = computed(() => {
   if (brickItems.value.length > 0) {
     sections.push({ key: "bricks", label: "代码轮子", items: brickItems.value });
   }
+  if (aiItems.value.length > 0) {
+    sections.push({ key: "ai", label: "模型网关", items: aiItems.value });
+  }
   return sections;
 });
 
@@ -124,12 +129,13 @@ async function runSearch() {
   const q = query.value.trim();
   loading.value = true;
   try {
-    const [vRes, nRes, bRes] = await Promise.all([
+    const [vRes, nRes, bRes, aiCat] = await Promise.all([
       q
         ? window.myvibe.searchVault({ query: q, limit: 6 })
         : window.myvibe.listVaultFiles().then((r) => r.items.slice(0, 5)),
       window.myvibe.listNotes({ query: q || undefined }).then((list) => list.slice(0, 5)),
-      window.myvibe.listBricks({ query: q || undefined }).then((list) => list.slice(0, 5))
+      window.myvibe.listBricks({ query: q || undefined }).then((list) => list.slice(0, 5)),
+      q ? window.myvibe.listGatewayModels({ forceRefresh: false }).catch(() => null) : Promise.resolve(null)
     ]);
 
     if (seq !== searchSeq) return;
@@ -168,6 +174,28 @@ async function runSearch() {
       badge: `v${b.version}`,
       icon: "blocks"
     }));
+
+    if (q && aiCat?.ok) {
+      const lowerQ = q.toLowerCase();
+      aiItems.value = aiCat.models
+        .filter((m) =>
+          `${m.id} ${m.displayName} ${m.magpieLabel || ""} ${m.inputModalities.join(" ")}`
+            .toLowerCase()
+            .includes(lowerQ)
+        )
+        .slice(0, 4)
+        .map((m) => ({
+          uid: `ai:${m.id}`,
+          kind: "ai",
+          id: m.id,
+          title: m.displayName,
+          sub: `${m.id} · 输入模态: ${m.inputModalities.join("/")}`,
+          badge: m.isMultimodal ? "多模态" : "纯文本",
+          icon: "sparkles"
+        }));
+    } else {
+      aiItems.value = [];
+    }
 
     if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
       activeUid.value = flatResults.value[0].uid;
@@ -218,6 +246,8 @@ function selectEntry(item: SearchEntryItem) {
     emit("jump-vault", { id: item.id, query: q, locator: item.locator });
   } else if (item.kind === "note") {
     emit("jump-note", item.id);
+  } else if (item.kind === "ai") {
+    emit("jump-ai", item.id);
   } else {
     emit("jump-brick", item.id);
   }

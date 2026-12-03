@@ -287,6 +287,12 @@ export interface AiGatewayConfig {
   updatedAt: string;
 }
 
+export interface GatewayModelPricing {
+  promptPerMillion?: number;
+  completionPerMillion?: number;
+  cacheReadPerMillion?: number;
+}
+
 export interface GatewayModelInfo {
   id: string;
   providerGroup: string;
@@ -306,6 +312,7 @@ export interface GatewayModelInfo {
   contextWindow?: number;
   maxOutputTokens?: number;
   nativeEndpoints: string[];
+  pricing?: GatewayModelPricing;
 }
 
 export interface GatewayCatalogResult {

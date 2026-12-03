@@ -802,6 +802,13 @@ describe("@myvibe/core v0.1.0", () => {
                 magpie_label: "GLM-5.1 · routing group",
                 owned_by: "workbuddy",
                 modalities: { input: ["text"] },
+                reasoning: true,
+                reasoning_levels: ["low", "high"],
+                pricing: {
+                  prompt: "0.00000012",
+                  completion: "0.00000042",
+                  input_cache_read: "0.00000003"
+                },
                 context_window: 1000000
               },
               {
@@ -816,6 +823,7 @@ describe("@myvibe/core v0.1.0", () => {
                 owned_by: "workbuddy",
                 modalities: { input: ["text", "image", "video", "pdf"] },
                 reasoning: true,
+                reasoning_levels: [],
                 context_window: 1000000,
                 native_endpoints: ["/v1/chat/completions"]
               }
@@ -877,8 +885,29 @@ describe("@myvibe/core v0.1.0", () => {
       assert.equal(visionModel?.isMultimodal, true);
       assert.equal(visionModel?.supportsPdf, true);
       assert.equal(textModel?.isMultimodal, false);
+      assert.equal(textModel?.pricing?.promptPerMillion, 0.12);
+      assert.equal(textModel?.pricing?.completionPerMillion, 0.42);
+      assert.equal(textModel?.pricing?.cacheReadPerMillion, 0.03);
       assert.equal(legacyNoModality?.isMultimodal, false);
       assert.equal(getAiGatewayConfig(root).defaultVisionModel, "workbuddy/glm-5v-turbo");
+
+      // 无效的 reasoning_effort 应在客户端直接拦截；未声明推理档位的模型应自动忽略该参数
+      await assert.rejects(
+        () =>
+          invokeGatewayChat(root, {
+            model: "auto/glm-5.1",
+            messages: [{ role: "user", content: "hi" }],
+            reasoningEffort: "ultra"
+          }),
+        /不支持推理强度/
+      );
+
+      await invokeGatewayChat(root, {
+        model: "workbuddy/glm-5v-turbo",
+        messages: [{ role: "user", content: "ping" }],
+        reasoningEffort: "high"
+      });
+      assert.equal((lastChatBody as Record<string, unknown> | null)?.reasoning_effort, undefined);
 
       // 向纯文本模型传入图片必须被多模态门禁拦下
       await assert.rejects(
