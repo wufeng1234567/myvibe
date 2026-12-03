@@ -179,6 +179,59 @@
     </aside>
 
     <section class="detail-pane">
+      <!-- 全局模型与全局思考强度一键调节栏 -->
+      <div v-if="models.length > 0" class="gateway-global-bar">
+        <div class="gateway-global-item">
+          <span class="gateway-global-label">默认文本</span>
+          <select
+            :value="config.defaultTextModel"
+            class="toolbar-select"
+            @change="bindDefaultModel('text', ($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="m in models" :key="m.id" :value="m.id">
+              {{ formatModelShortLabel(m, models) }}
+            </option>
+          </select>
+        </div>
+        <div class="gateway-global-item">
+          <span class="gateway-global-label">默认多模态</span>
+          <select
+            :value="config.defaultVisionModel"
+            class="toolbar-select"
+            @change="bindDefaultModel('vision', ($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="m in multimodalModels" :key="m.id" :value="m.id">
+              {{ formatModelShortLabel(m, models) }}
+            </option>
+          </select>
+        </div>
+        <div class="gateway-global-item">
+          <span class="gateway-global-label">画像分析</span>
+          <select
+            :value="personaReflectionModel"
+            class="toolbar-select"
+            @change="bindPersonaModel(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">跟随默认 ({{ findModelShortName(config.defaultTextModel, models) }})</option>
+            <option v-for="m in models" :key="m.id" :value="m.id">
+              {{ formatModelShortLabel(m, models) }}
+            </option>
+          </select>
+        </div>
+        <div class="gateway-global-item">
+          <span class="gateway-global-label">全局强度</span>
+          <select
+            :value="config.defaultReasoningEffort || 'high'"
+            class="toolbar-select toolbar-select-compact"
+            @change="changeGlobalReasoningEffort(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="lv in GLOBAL_REASONING_LEVELS" :key="lv" :value="lv">
+              {{ formatReasoningLevel(lv) }}
+            </option>
+          </select>
+        </div>
+      </div>
+
       <template v-if="selectedModel">
         <div class="detail-header">
           <div class="detail-header-left">
@@ -269,22 +322,21 @@
             <div class="gateway-playground">
               <div class="section-bar" style="margin-bottom: 4px">
                 <div style="display: flex; align-items: center; gap: 8px">
-                  <span style="font-size: 13.5px; font-weight: 600">网关多轮实测台</span>
+                  <span style="font-size: 13.5px; font-weight: 600">多轮实测台</span>
                   <span class="meta-line" style="margin-top: 0">
-                    {{ selectedModel.isMultimodal ? '支持 Ctrl+V 贴图、PDF 直传与多轮上下文验证' : '当前为纯文本模型，支持多轮对话验证' }}
+                    {{ selectedModel.isMultimodal ? '支持 Ctrl+V 贴图与 PDF' : '多轮对话' }}
                   </span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px">
                   <select
                     v-if="selectedModel.reasoningLevels.length > 0"
                     v-model="reasoningEffort"
-                    class="vision-model-select"
-                    title="选择并持久化保留该模型的思考强度 (reasoning_effort)"
+                    class="toolbar-select toolbar-select-compact"
+                    title="设置并保留当前模型的思考强度"
                     @change="onReasoningEffortChange"
                   >
-                    <option value="">默认推理</option>
                     <option v-for="lv in selectedModel.reasoningLevels" :key="lv" :value="lv">
-                      推理：{{ lv }}
+                      {{ formatReasoningLevel(lv) }}
                     </option>
                   </select>
                   <button
@@ -377,7 +429,7 @@
                 v-model="testPrompt"
                 class="textarea"
                 rows="3"
-                :placeholder="selectedModel.isMultimodal ? '输入测试问题，支持 Ctrl+V 直接粘贴截图验证多模态识别（Ctrl+Enter 发送）...' : '输入测试问题，验证纯文本模型多轮对话（Ctrl+Enter 发送）...'"
+                :placeholder="selectedModel.isMultimodal ? '输入问题（支持 Ctrl+V 贴图，Ctrl+Enter 发送）' : '输入问题（Ctrl+Enter 发送）'"
                 @paste="onPlaygroundPaste"
                 @keydown.ctrl.enter.prevent="runChatTest"
                 @keydown.meta.enter.prevent="runChatTest"
@@ -420,6 +472,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import {
+  GLOBAL_REASONING_LEVELS,
+  findModelShortName,
+  formatModelShortLabel,
+  formatReasoningLevel,
+  resolveEffectiveModelEffort
+} from "../utils/modelFormat.js";
 import LineIcon from "./icons/LineIcon.vue";
 
 interface ChatTurnItem {
@@ -452,6 +511,7 @@ const config = ref<AiGatewayConfig>({
   apiKey: "magpie",
   defaultTextModel: "workbuddy/deepseek-v4.1-flash",
   defaultVisionModel: "workbuddy/deepseek-v4.1-flash",
+  defaultReasoningEffort: "high",
   modelReasoningEfforts: {},
   timeoutMs: 90_000,
   updatedAt: ""
@@ -488,13 +548,14 @@ const testImageName = ref("");
 const testPdfDataUrl = ref("");
 const testPdfName = ref("");
 const reasoningEffort = ref("");
-const testPrompt = ref("请用一句话简要介绍你自己，并说明你当前支持哪些输入模态。");
+const testPrompt = ref("");
 const sendingTest = ref(false);
 const chatThreadRef = ref<HTMLElement | null>(null);
 const chatHistory = shallowRef<ChatTurnItem[]>([]);
 let activeChatSeq = 0;
 
 const models = computed(() => catalog.value?.models || []);
+const multimodalModels = computed(() => models.value.filter((m) => m.isMultimodal));
 const providerGroups = computed(() => catalog.value?.providerGroups || []);
 const multimodalCount = computed(() => models.value.filter((m) => m.isMultimodal).length);
 const textOnlyCount = computed(() => models.value.filter((m) => !m.isMultimodal).length);
@@ -568,10 +629,8 @@ function syncReasoningEffortForModel(id: string | null) {
     reasoningEffort.value = "";
     return;
   }
-  const saved = config.value.modelReasoningEfforts?.[id] || "";
   const modelObj = models.value.find((m) => m.id === id);
-  reasoningEffort.value =
-    saved && (!modelObj || modelObj.reasoningLevels.includes(saved)) ? saved : "";
+  reasoningEffort.value = resolveEffectiveModelEffort(modelObj, config.value);
 }
 
 function selectModel(id: string) {
@@ -687,12 +746,26 @@ async function bindDefaultModel(kind: "vision" | "text", modelId: string) {
 }
 
 async function bindPersonaModel(modelId: string) {
+  personaReflectionModel.value = modelId;
   const ov = await runWithErrorToast(notify, () =>
     window.myvibe.savePersonaConfig(toIpcPlain({ reflectionModel: modelId }))
   );
   if (ov) {
-    personaReflectionModel.value = ov.config.reflectionModel || modelId;
-    notify(`已设为开发画像分析模型：${modelId}`);
+    personaReflectionModel.value = ov.config.reflectionModel || "";
+    notify(modelId ? `已设为画像分析模型：${findModelShortName(modelId, models.value)}` : "画像分析已设为跟随默认文本");
+  }
+}
+
+async function changeGlobalReasoningEffort(level: string) {
+  config.value = { ...config.value, defaultReasoningEffort: level };
+  syncReasoningEffortForModel(selectedModelId.value);
+  const saved = await runWithErrorToast(notify, () =>
+    window.myvibe.saveAiConfig(toIpcPlain({ defaultReasoningEffort: level }))
+  );
+  if (saved) {
+    config.value = saved;
+    syncReasoningEffortForModel(selectedModelId.value);
+    notify(`全局思考强度已设为：${formatReasoningLevel(level)}`);
   }
 }
 
@@ -700,12 +773,17 @@ async function onReasoningEffortChange() {
   if (!selectedModel.value) return;
   const modelId = selectedModel.value.id;
   const nextLevel = reasoningEffort.value;
+  config.value = {
+    ...config.value,
+    modelReasoningEfforts: { ...(config.value.modelReasoningEfforts || {}), [modelId]: nextLevel }
+  };
   const saved = await runWithErrorToast(notify, () =>
     window.myvibe.saveAiConfig(toIpcPlain({ modelReasoningEfforts: { [modelId]: nextLevel } }))
   );
   if (saved) {
     config.value = saved;
-    notify(nextLevel ? `已保留思考强度：${nextLevel}` : "已恢复默认思考强度");
+    syncReasoningEffortForModel(modelId);
+    notify(`已保留思考强度：${formatReasoningLevel(nextLevel)}`);
   }
 }
 

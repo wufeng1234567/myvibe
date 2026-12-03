@@ -10,6 +10,7 @@ import type { AiGatewayConfig } from "../schemas/index.js";
 export const DEFAULT_MAGPIE_BASE_URL = "http://127.0.0.1:3425/v1";
 export const DEFAULT_MAGPIE_API_KEY = "magpie";
 export const DEFAULT_MAGPIE_MODEL = "workbuddy/deepseek-v4.1-flash";
+export const DEFAULT_REASONING_EFFORT = "high";
 
 const GATEWAY_CONFIG_FILENAME = "ai-gateway.json";
 
@@ -54,6 +55,7 @@ export function getAiGatewayConfig(root: string): AiGatewayConfig {
     apiKey: envKey,
     defaultTextModel: DEFAULT_MAGPIE_MODEL,
     defaultVisionModel: DEFAULT_MAGPIE_MODEL,
+    defaultReasoningEffort: DEFAULT_REASONING_EFFORT,
     modelReasoningEfforts: {},
     timeoutMs: 90_000,
     updatedAt: ""
@@ -76,6 +78,10 @@ export function getAiGatewayConfig(root: string): AiGatewayConfig {
         typeof parsed.defaultVisionModel === "string" && parsed.defaultVisionModel.trim()
           ? parsed.defaultVisionModel.trim()
           : defaults.defaultVisionModel,
+      defaultReasoningEffort:
+        typeof parsed.defaultReasoningEffort === "string" && parsed.defaultReasoningEffort.trim()
+          ? parsed.defaultReasoningEffort.trim()
+          : defaults.defaultReasoningEffort,
       modelReasoningEfforts: parseReasoningEffortsMap(parsed.modelReasoningEfforts),
       timeoutMs:
         typeof parsed.timeoutMs === "number" && Number.isFinite(parsed.timeoutMs)
@@ -118,6 +124,10 @@ export function saveAiGatewayConfig(root: string, patch: Partial<AiGatewayConfig
       patch.defaultVisionModel !== undefined
         ? patch.defaultVisionModel.trim() || prev.defaultVisionModel
         : prev.defaultVisionModel,
+    defaultReasoningEffort:
+      patch.defaultReasoningEffort !== undefined
+        ? patch.defaultReasoningEffort.trim() || DEFAULT_REASONING_EFFORT
+        : prev.defaultReasoningEffort,
     modelReasoningEfforts: mergedEfforts,
     timeoutMs:
       patch.timeoutMs !== undefined && Number.isFinite(patch.timeoutMs)

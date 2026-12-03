@@ -10,44 +10,43 @@
           @click="toggleCaptureEnabled"
         >
           <LineIcon :name="overview?.config.enabled ? 'check' : 'x'" :size="13" />
-          <span>{{ overview?.config.enabled ? '潜移默化学习：已开启' : '潜移默化学习：已关闭' }}</span>
+          <span>{{ overview?.config.enabled ? '自动学习：开启' : '自动学习：关闭' }}</span>
         </button>
 
         <select
           v-if="overview?.config.enabled"
           :value="overview.config.mode"
-          class="vision-model-select"
+          class="toolbar-select"
           title="画像晋升策略"
           @change="changeCaptureMode(($event.target as HTMLSelectElement).value as 'auto' | 'review')"
         >
-          <option value="auto">自动观察 → 跨会话晋升</option>
-          <option value="review">半自动（仅入候选池待确认）</option>
+          <option value="auto">自动晋升</option>
+          <option value="review">仅入候选</option>
         </select>
 
         <select
-          :value="overview?.config.reflectionModel || ''"
-          class="vision-model-select"
-          title="选择用于后台睡眠反刍分析用户画像的模型"
-          @change="changeReflectionModel(($event.target as HTMLSelectElement).value)"
+          v-model="localReflectionModel"
+          class="toolbar-select"
+          title="选择用于分析用户画像的模型"
+          @change="changeReflectionModel(localReflectionModel)"
         >
           <option value="">
-            画像模型：跟随默认文本 ({{ aiConfig?.defaultTextModel || '未设置' }})
+            跟随默认 ({{ findModelShortName(aiConfig?.defaultTextModel, textModels) }})
           </option>
           <option v-for="m in textModels" :key="m.id" :value="m.id">
-            画像模型：{{ m.displayName }} ({{ m.id }})
+            {{ formatModelShortLabel(m, textModels) }}
           </option>
         </select>
 
         <select
           v-if="activePersonaModelObj && activePersonaModelObj.reasoningLevels.length > 0"
-          :value="activePersonaEffort"
-          class="vision-model-select"
-          title="配置并保留当前画像分析模型的思考强度"
-          @change="changePersonaEffort(($event.target as HTMLSelectElement).value)"
+          v-model="localPersonaEffort"
+          class="toolbar-select toolbar-select-compact"
+          title="保留当前画像分析模型的思考强度"
+          @change="changePersonaEffort(localPersonaEffort)"
         >
-          <option value="">默认思考强度</option>
           <option v-for="lv in activePersonaModelObj.reasoningLevels" :key="lv" :value="lv">
-            思考：{{ lv }}
+            {{ formatReasoningLevel(lv) }}
           </option>
         </select>
       </div>
@@ -55,7 +54,7 @@
       <div class="persona-toolbar-right">
         <button type="button" class="btn btn-sm" :disabled="scanningGit" @click="importFromGitRepo">
           <LineIcon name="folder-open" :size="13" />
-          <span>{{ scanningGit ? '扫描仓库中…' : '从 Git 仓库导入习惯' }}</span>
+          <span>{{ scanningGit ? '扫描中…' : '导入 Git 习惯' }}</span>
         </button>
         <button
           type="button"
@@ -67,8 +66,8 @@
           <span>
             {{
               reflecting
-                ? '正在调用网关反刍…'
-                : `立即反刍提炼${overview?.inboxItems.length ? ` (${overview.inboxItems.length})` : ''}`
+                ? '反刍中…'
+                : `立即反刍${overview?.inboxItems.length ? ` (${overview.inboxItems.length})` : ''}`
             }}
           </span>
         </button>
@@ -184,9 +183,7 @@
               </div>
             </div>
             <div v-else class="empty-state" style="min-height: 240px">
-              <div class="meta-line">
-                观察候选池暂无待验证习惯；开启开关后日常对话纠偏、改稿差异或 Git 导入线索会在此沉淀验证。
-              </div>
+              <div class="meta-line">暂无待验证习惯候选。</div>
             </div>
           </template>
 
@@ -216,7 +213,7 @@
               </div>
             </div>
             <div v-else class="empty-state" style="min-height: 240px">
-              <div class="meta-line">待反刍队列为空（当攒够 {{ overview?.config.autoReflectThreshold || 5 }} 条切片时会自动后台反刍）。</div>
+              <div class="meta-line">待反刍队列为空（攒满 {{ overview?.config.autoReflectThreshold || 5 }} 条后自动提炼）。</div>
             </div>
           </template>
 
@@ -239,7 +236,7 @@
               </div>
             </div>
             <div v-else class="empty-state" style="min-height: 180px">
-              <div class="meta-line">暂未设置忽略目录；把临时/外包项目加入此处可避免污染个人核心习惯。</div>
+              <div class="meta-line">暂无忽略目录。</div>
             </div>
           </template>
         </div>
@@ -284,7 +281,7 @@
               class="meta-line"
               style="margin-bottom: 10px"
             >
-              当前核心画像尚无条目；可点击右上角「从 Git 仓库导入习惯」→「立即反刍提炼」，或切换为「直接编辑 Markdown」手写初始习惯。
+              暂无核心画像条目，可从 Git 导入或直接编辑 Markdown。
             </div>
             <div class="md-body" v-html="renderMarkdown(overview?.profileMarkdown || '')" />
           </div>
@@ -308,10 +305,16 @@ import type {
   PersonaOverview,
   PersonaSignalKind
 } from "@myvibe/core";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import {
+  findModelShortName,
+  formatModelShortLabel,
+  formatReasoningLevel,
+  resolveEffectiveModelEffort
+} from "../utils/modelFormat.js";
 import LineIcon from "./icons/LineIcon.vue";
 
 const isElectron = window.myvibe.isElectron !== false;
@@ -327,19 +330,26 @@ const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 const overview = ref<PersonaOverview | null>(null);
 const aiConfig = ref<AiGatewayConfig | null>(null);
 const textModels = ref<GatewayModelInfo[]>([]);
+const localReflectionModel = ref("");
+const localPersonaEffort = ref("");
 
 const effectivePersonaModelId = computed(
-  () => overview.value?.config.reflectionModel || aiConfig.value?.defaultTextModel || ""
+  () => localReflectionModel.value || aiConfig.value?.defaultTextModel || ""
 );
 const activePersonaModelObj = computed(
   () => textModels.value.find((m) => m.id === effectivePersonaModelId.value) || null
 );
-const activePersonaEffort = computed(() => {
-  const id = activePersonaModelObj.value?.id;
-  if (!id) return "";
-  const saved = aiConfig.value?.modelReasoningEfforts?.[id] || "";
-  return activePersonaModelObj.value?.reasoningLevels.includes(saved) ? saved : "";
-});
+
+watch(
+  [() => overview.value?.config.reflectionModel, activePersonaModelObj, aiConfig],
+  ([cfgModel, modelObj, cfg]) => {
+    if (cfgModel !== undefined) {
+      localReflectionModel.value = cfgModel || "";
+    }
+    localPersonaEffort.value = resolveEffectiveModelEffort(modelObj, cfg);
+  },
+  { immediate: true, deep: true }
+);
 const leftTab = ref<"candidates" | "inbox" | "excluded">("candidates");
 const profileRawEdit = ref(false);
 const obsRawEdit = ref(false);
@@ -431,21 +441,30 @@ async function changeCaptureMode(mode: "auto" | "review") {
 }
 
 async function changeReflectionModel(modelId: string) {
+  localReflectionModel.value = modelId;
   await patchConfig(
     { reflectionModel: modelId },
-    modelId ? `已绑定画像分析模型：${modelId}` : "已切换为跟随默认文本模型"
+    modelId ? `已切换画像分析模型：${findModelShortName(modelId, textModels.value)}` : "画像分析已设为跟随默认文本"
   );
 }
 
 async function changePersonaEffort(level: string) {
   const modelId = activePersonaModelObj.value?.id;
   if (!modelId) return;
+  localPersonaEffort.value = level;
+  if (aiConfig.value) {
+    aiConfig.value = {
+      ...aiConfig.value,
+      modelReasoningEfforts: { ...(aiConfig.value.modelReasoningEfforts || {}), [modelId]: level }
+    };
+  }
   const saved = await runWithErrorToast(notify, () =>
     window.myvibe.saveAiConfig(toIpcPlain({ modelReasoningEfforts: { [modelId]: level } }))
   );
   if (saved) {
     aiConfig.value = saved;
-    notify(level ? `已保留画像模型思考强度：${level}` : "已恢复默认思考强度");
+    localPersonaEffort.value = resolveEffectiveModelEffort(activePersonaModelObj.value, saved);
+    notify(`已保留画像模型思考强度：${formatReasoningLevel(localPersonaEffort.value)}`);
   }
 }
 

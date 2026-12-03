@@ -358,17 +358,58 @@ export async function invokeGatewayChat(
     }
   }
 
-  let effectiveReasoningEffort =
-    req.reasoningEffort?.trim() || cfg.modelReasoningEfforts?.[modelId]?.trim() || undefined;
-  if (effectiveReasoningEffort && matchedModel) {
-    if (matchedModel.reasoningLevels.length === 0) {
-      // 该模型未声明可调推理档位时自动忽略 reasoning_effort，防止上游报 HTTP 400
-      effectiveReasoningEffort = undefined;
-    } else if (!matchedModel.reasoningLevels.includes(effectiveReasoningEffort)) {
-      throw new Error(
-        `所选模型「${matchedModel.displayName}」不支持推理强度「${effectiveReasoningEffort}」（可选：${matchedModel.reasoningLevels.join(" / ")}）`
+const REASONING_LEVEL_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function resolveClosestReasoningLevel(
+  desired: string | undefined,
+  supported: string[]
+): string | undefined {
+  if (!desired || supported.length === 0) return undefined;
+  if (supported.includes(desired)) return desired;
+  const targetIdx = REASONING_LEVEL_ORDER.indexOf(desired.toLowerCase());
+  if (targetIdx < 0) return supported[0];
+
+  let best = supported[0];
+  let bestDist = Infinity;
+  for (const lv of supported) {
+    const idx = REASONING_LEVEL_ORDER.indexOf(lv.toLowerCase());
+    const dist = idx < 0 ? REASONING_LEVEL_ORDER.length : Math.abs(idx - targetIdx);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = lv;
+    }
+  }
+  return best;
+}
+
+  let effectiveReasoningEffort: string | undefined;
+  const explicitEffort = req.reasoningEffort?.trim() || "";
+  if (explicitEffort) {
+    if (matchedModel) {
+      if (matchedModel.reasoningLevels.length === 0) {
+        effectiveReasoningEffort = undefined;
+      } else if (!matchedModel.reasoningLevels.includes(explicitEffort)) {
+        throw new Error(
+          `所选模型「${matchedModel.displayName}」不支持推理强度「${explicitEffort}」（可选：${matchedModel.reasoningLevels.join(" / ")}）`
+        );
+      } else {
+        effectiveReasoningEffort = explicitEffort;
+      }
+    } else {
+      effectiveReasoningEffort = explicitEffort;
+    }
+  } else if (matchedModel && matchedModel.reasoningLevels.length > 0) {
+    const savedPerModel = cfg.modelReasoningEfforts?.[modelId]?.trim();
+    if (savedPerModel && matchedModel.reasoningLevels.includes(savedPerModel)) {
+      effectiveReasoningEffort = savedPerModel;
+    } else {
+      effectiveReasoningEffort = resolveClosestReasoningLevel(
+        cfg.defaultReasoningEffort,
+        matchedModel.reasoningLevels
       );
     }
+  } else if (!matchedModel) {
+    effectiveReasoningEffort = cfg.modelReasoningEfforts?.[modelId]?.trim() || undefined;
   }
 
   const payload: Record<string, unknown> = {

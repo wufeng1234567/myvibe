@@ -144,6 +144,7 @@ export {
   DEFAULT_MAGPIE_API_KEY,
   DEFAULT_MAGPIE_BASE_URL,
   DEFAULT_MAGPIE_MODEL,
+  DEFAULT_REASONING_EFFORT,
   getAiGatewayConfig,
   getGatewayConfigPath,
   normalizeGatewayBaseUrl,

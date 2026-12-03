@@ -2974,7 +2974,7 @@ mark.hl-mark.is-current {
 
 .vision-model-select {
   height: 28px;
-  max-width: 158px;
+  max-width: 220px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-canvas);
@@ -2988,6 +2988,54 @@ mark.hl-mark.is-current {
 
 .vision-model-select:focus {
   border-color: var(--border-strong);
+}
+
+.toolbar-select {
+  height: 30px;
+  width: auto;
+  min-width: 112px;
+  max-width: 260px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  color: var(--text-1);
+  font-size: 12px;
+  font-family: inherit;
+  padding: 0 8px;
+  outline: none;
+  cursor: pointer;
+}
+
+.toolbar-select:focus {
+  border-color: var(--btn-ink);
+}
+
+.toolbar-select-compact {
+  min-width: 96px;
+  max-width: 150px;
+}
+
+.gateway-global-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+.gateway-global-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gateway-global-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
 }
 
 /* ==========================================================================

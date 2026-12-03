@@ -961,16 +961,26 @@ describe("@myvibe/core v0.1.0", () => {
       });
       assert.equal((lastChatBody as Record<string, unknown> | null)?.reasoning_effort, undefined);
 
-      // 按模型持久化保留的思考强度应在未显式传参时自动生效，且支持传空字符串清除
-      saveAiGatewayConfig(root, { modelReasoningEfforts: { "auto/glm-5.1": "high" } });
+      // 按模型持久化保留的思考强度应在未显式传参时自动生效；未覆盖时跟随全局默认强度就近匹配
+      assert.equal(getAiGatewayConfig(root).defaultReasoningEffort, "high");
+      saveAiGatewayConfig(root, {
+        defaultReasoningEffort: "medium",
+        modelReasoningEfforts: { "auto/glm-5.1": "high" }
+      });
       assert.equal(getAiGatewayConfig(root).modelReasoningEfforts?.["auto/glm-5.1"], "high");
       await invokeGatewayChat(root, {
         model: "auto/glm-5.1",
         messages: [{ role: "user", content: "test-saved-effort" }]
       });
       assert.equal((lastChatBody as Record<string, unknown> | null)?.reasoning_effort, "high");
+      // 清除单模型覆盖后，auto/glm-5.1 (["low","high"]) 应按全局 "medium" 就近回落到支持挡位之一
       saveAiGatewayConfig(root, { modelReasoningEfforts: { "auto/glm-5.1": "" } });
       assert.equal(getAiGatewayConfig(root).modelReasoningEfforts?.["auto/glm-5.1"], undefined);
+      await invokeGatewayChat(root, {
+        model: "auto/glm-5.1",
+        messages: [{ role: "user", content: "test-global-fallback" }]
+      });
+      assert.ok(["low", "high"].includes(String((lastChatBody as Record<string, unknown> | null)?.reasoning_effort)));
 
       // 多轮图文历史追问应完整透传首轮 image_url 与后续纯文本轮次
       const multiTurnRes = await invokeGatewayChat(root, {
