@@ -175,6 +175,19 @@
     <!-- 展开下箭头 -->
     <path v-else-if="name === 'chevron-down'" d="M6 9l6 6 6-6" />
 
+    <!-- 上箭头 -->
+    <path v-else-if="name === 'chevron-up'" d="M18 15l-6-6-6 6" />
+
+    <!-- 更多菜单三点 -->
+    <template v-else-if="name === 'more'">
+      <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </template>
+
+    <!-- 关闭叉号 -->
+    <path v-else-if="name === 'x'" d="M18 6L6 18M6 6l12 12" />
+
     <!-- 目录分组树切换 -->
     <template v-else-if="name === 'list-tree'">
       <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />

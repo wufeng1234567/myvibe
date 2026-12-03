@@ -21,8 +21,8 @@
           </div>
         </div>
 
+        <!-- 精简后的顶栏操作区：仅保留「全屏 + 打开 + 更多」三枚按钮，收纳低频操作 -->
         <div class="detail-header-actions">
-          <!-- 沉浸全屏切换（让文件展示铺满整窗） -->
           <button
             type="button"
             class="btn btn-sm"
@@ -34,18 +34,6 @@
             <span>{{ stageFullscreen ? '退出全屏' : '全屏' }}</span>
           </button>
 
-          <!-- 按需弹出的轻量「备注」入口（替代原先底部常驻占空间的伴生便签卡片） -->
-          <button
-            type="button"
-            class="btn btn-sm remark-trigger-btn"
-            title="为扫描件、图片或文档添加检索标签与备注"
-            @click="remarkModalOpen = true"
-          >
-            <LineIcon name="tag" :size="13" />
-            <span>备注</span>
-            <span v-if="hasRemarkOrTag" class="remark-dot" />
-          </button>
-
           <button
             v-if="detail.asset.indexStatus === 'missing_source'"
             type="button"
@@ -55,36 +43,73 @@
             <LineIcon name="wrench" :size="14" />
             <span>重定位</span>
           </button>
-          <template v-else>
+          <button
+            v-else
+            type="button"
+            class="btn btn-sm"
+            :class="{ 'btn-primary': detail.asset.openMode === 'external_app' && !stageFullscreen }"
+            @click="$emit('open-asset', detail.asset.id)"
+          >
+            <LineIcon name="external" :size="14" />
+            <span>打开</span>
+          </button>
+
+          <!-- 收纳菜单：聚合打开方式、所在文件夹、标签备注与移除 -->
+          <div ref="moreAnchorRef" class="action-more-anchor">
             <button
               type="button"
-              class="btn btn-sm"
-              :class="{ 'btn-primary': detail.asset.openMode === 'external_app' && !stageFullscreen }"
-              @click="$emit('open-asset', detail.asset.id)"
+              class="btn btn-sm remark-trigger-btn"
+              :class="{ 'is-menu-open': moreMenuOpen }"
+              title="更多操作"
+              @click="moreMenuOpen = !moreMenuOpen"
             >
-              <LineIcon name="external" :size="14" />
-              <span>打开</span>
+              <LineIcon name="more" :size="14" />
+              <span>更多</span>
+              <span v-if="hasRemarkOrTag" class="remark-dot" title="已填写备注或标签" />
             </button>
-            <button type="button" class="btn btn-sm" @click="$emit('choose-opener')">
-              <LineIcon name="app-window" :size="14" />
-              <span>打开方式</span>
-            </button>
-            <button type="button" class="btn btn-sm" @click="$emit('reveal-asset', detail.asset.id)">
-              <LineIcon name="folder-open" :size="14" />
-              <span>定位</span>
-            </button>
-          </template>
-          <button type="button" class="btn btn-sm btn-danger" @click="$emit('remove')">
-            <LineIcon name="trash" :size="14" />
-            <span>移除</span>
-          </button>
+
+            <div v-if="moreMenuOpen" class="action-menu-popover" role="menu">
+              <template v-if="detail.asset.indexStatus !== 'missing_source'">
+                <button type="button" class="action-menu-item" @click="runMenuAction(() => $emit('choose-opener'))">
+                  <LineIcon name="app-window" :size="14" />
+                  <span>选择打开方式...</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-menu-item"
+                  @click="runMenuAction(() => $emit('reveal-asset', detail!.asset.id))"
+                >
+                  <LineIcon name="folder-open" :size="14" />
+                  <span>打开所在文件夹</span>
+                </button>
+              </template>
+
+              <button type="button" class="action-menu-item" @click="runMenuAction(() => (remarkModalOpen = true))">
+                <LineIcon name="tag" :size="14" />
+                <span>标签与检索备注</span>
+                <span v-if="hasRemarkOrTag" class="remark-dot" style="margin-left: auto" />
+              </button>
+
+              <div class="action-menu-sep" />
+
+              <button
+                type="button"
+                class="action-menu-item is-danger"
+                @click="runMenuAction(() => $emit('remove'))"
+              >
+                <LineIcon name="trash" :size="14" />
+                <span>移除文件</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- 正文区域 100% 铺满剩余视口高度，不再被底部便签挤占空间 -->
+      <!-- 正文区域 100% 铺满剩余视口高度，并联动全局/页内搜索词做高亮与上下跳转 -->
       <div class="vault-detail-body is-full-stage">
         <VaultPreviewStage
           :detail="detail"
+          :search-query="searchQuery"
           :editing-inline="editingInline"
           :inline-draft="inlineDraft"
           :active-chunk-index="activeChunkIndex"
@@ -142,9 +167,8 @@
 <script setup lang="ts">
 /**
  * 文件台右侧全高阅读面板：
- * - 移除底部常驻占空间的伴生便签卡片，让文档/表格/PDF/代码 100% 铺满视口高度
- * - 支持一键「全屏」隐藏侧栏与列表进入整窗阅读（Esc 快捷退出）
- * - 将标签与备注收纳为顶栏按需弹出的轻量「备注」面板（保留扫描件/图片检索价值且平时零打扰）
+ * - 顶栏精简为「全屏 + 打开 + 更多」三键结构，将打开方式、定位目录、备注与移除收纳进下拉菜单
+ * - 向下透传 `searchQuery` 以支持文档正文实时关键词高亮与上下处定位跳转
  */
 import type { VaultFileDetail } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
@@ -152,16 +176,22 @@ import { getFileCategoryIcon } from "../../utils/i18nLabels.js";
 import LineIcon from "../icons/LineIcon.vue";
 import VaultPreviewStage from "./VaultPreviewStage.vue";
 
-const props = defineProps<{
-  detail: VaultFileDetail | null;
-  stageFullscreen: boolean;
-  editingInline: boolean;
-  inlineDraft: string;
-  companionDraft: string;
-  companionTagsText: string;
-  activeChunkIndex: number | null;
-  activeChunkText: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    detail: VaultFileDetail | null;
+    searchQuery?: string;
+    stageFullscreen: boolean;
+    editingInline: boolean;
+    inlineDraft: string;
+    companionDraft: string;
+    companionTagsText: string;
+    activeChunkIndex: number | null;
+    activeChunkText: string;
+  }>(),
+  {
+    searchQuery: ""
+  }
+);
 
 const emit = defineEmits<{
   (e: "back"): void;
@@ -180,29 +210,52 @@ const emit = defineEmits<{
   (e: "update:companionTagsText", value: string): void;
 }>();
 
+const moreAnchorRef = ref<HTMLElement | null>(null);
+const moreMenuOpen = ref(false);
 const remarkModalOpen = ref(false);
 
 const hasRemarkOrTag = computed(() =>
   Boolean(props.companionDraft.trim() || props.companionTagsText.trim())
 );
 
+function runMenuAction(fn: () => void) {
+  moreMenuOpen.value = false;
+  fn();
+}
+
 function saveAndCloseRemark() {
   emit("save-companion");
   remarkModalOpen.value = false;
 }
 
+function onDocMouseDown(e: MouseEvent) {
+  if (!moreMenuOpen.value) return;
+  const target = e.target as Node | null;
+  if (moreAnchorRef.value && target && !moreAnchorRef.value.contains(target)) {
+    moreMenuOpen.value = false;
+  }
+}
+
 function onKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape" && remarkModalOpen.value) {
+  if (e.key !== "Escape") return;
+  if (moreMenuOpen.value) {
+    e.stopImmediatePropagation();
+    moreMenuOpen.value = false;
+    return;
+  }
+  if (remarkModalOpen.value) {
     e.stopImmediatePropagation();
     remarkModalOpen.value = false;
   }
 }
 
 onMounted(() => {
+  document.addEventListener("mousedown", onDocMouseDown);
   window.addEventListener("keydown", onKeyDown, true);
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener("mousedown", onDocMouseDown);
   window.removeEventListener("keydown", onKeyDown, true);
 });
 </script>

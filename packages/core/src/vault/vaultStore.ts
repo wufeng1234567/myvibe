@@ -828,52 +828,110 @@ export function deleteVaultFile(
   return { deleted: id };
 }
 
-/** 从原始分段文本中快速截取命中关键词前后的可读摘要，彻底规避 SQLite FTS5 `snippet()` 在数 MB 词表上的 O(N^2) 卡死 */
-function extractReadableSnippet(
+function countKeywordOccurrences(text: string, keywords: string[]): number {
+  if (!text || keywords.length === 0) return 0;
+  const lower = text.toLowerCase();
+  let total = 0;
+  for (const kw of keywords) {
+    if (!kw) continue;
+    let pos = 0;
+    while (pos < lower.length) {
+      const idx = lower.indexOf(kw, pos);
+      if (idx === -1) break;
+      total += 1;
+      pos = idx + kw.length;
+      if (total >= 999) return 999;
+    }
+  }
+  return total;
+}
+
+/** 从原始分段文本中快速截取命中关键词前后的可读摘要、统计命中次数并记录所在页码/工作表定位器 */
+function inspectHitDetails(
   db: DatabaseSync,
-  assetId: string,
-  companionPreview: string,
-  fallbackSummary: string,
+  mapped: VaultAsset,
   keywords: string[]
-): string {
+): {
+  snippet: string;
+  matchCount: number;
+  matchedIn: "title" | "content" | "remark";
+  matchedLocator?: string;
+} {
   const findExcerpt = (source: string): string | null => {
     const clean = source.replace(/\s+/g, " ").trim();
     if (!clean) return null;
     const lower = clean.toLowerCase();
     let bestIdx = -1;
     for (const kw of keywords) {
+      if (!kw) continue;
       const idx = lower.indexOf(kw);
       if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
         bestIdx = idx;
       }
     }
     if (bestIdx === -1) return null;
-    const start = Math.max(0, bestIdx - 16);
-    const end = Math.min(clean.length, bestIdx + 68);
+    const start = Math.max(0, bestIdx - 22);
+    const end = Math.min(clean.length, bestIdx + 86);
     return `${start > 0 ? "..." : ""}${clean.slice(start, end)}${end < clean.length ? "..." : ""}`;
   };
 
-  if (companionPreview) {
-    const compHit = findExcerpt(companionPreview);
-    if (compHit) return compHit;
-  }
+  const titleHits = countKeywordOccurrences(`${mapped.title} ${mapped.tags.join(" ")}`, keywords);
+  const remarkHits = countKeywordOccurrences(mapped.companionPreview, keywords);
 
   const samples = db
     .prepare(
-      "SELECT substr(raw_text, 1, 5000) AS sample FROM extracted_chunks WHERE asset_id = ? ORDER BY chunk_index ASC LIMIT 4"
+      "SELECT locator, substr(raw_text, 1, 16000) AS sample FROM extracted_chunks WHERE asset_id = ? ORDER BY chunk_index ASC LIMIT 12"
     )
-    .all(assetId) as Array<{ sample: string }>;
+    .all(mapped.id) as Array<{ locator: string; sample: string }>;
+
+  let bodyHits = 0;
+  let bodySnippet: string | null = null;
+  let matchedLocator: string | undefined;
 
   for (const row of samples) {
-    const hit = findExcerpt(row.sample || "");
-    if (hit) return hit;
+    const txt = row.sample || "";
+    const c = countKeywordOccurrences(txt, keywords);
+    if (c > 0) {
+      bodyHits += c;
+      if (!bodySnippet) {
+        bodySnippet = findExcerpt(txt);
+        matchedLocator = row.locator || undefined;
+      }
+    }
   }
 
-  if (companionPreview) return companionPreview.slice(0, 80);
-  if (samples[0]?.sample) {
-    return samples[0].sample.replace(/\s+/g, " ").trim().slice(0, 80);
+  const totalMatches = Math.max(1, Math.min(999, titleHits + remarkHits + bodyHits));
+
+  if (bodySnippet) {
+    return {
+      snippet: bodySnippet,
+      matchCount: totalMatches,
+      matchedIn: "content",
+      matchedLocator
+    };
   }
-  return fallbackSummary.replace(/\s+/g, " ").trim().slice(0, 80);
+
+  if (mapped.companionPreview) {
+    const compExcerpt = findExcerpt(mapped.companionPreview);
+    if (compExcerpt) {
+      return {
+        snippet: compExcerpt,
+        matchCount: totalMatches,
+        matchedIn: "remark"
+      };
+    }
+  }
+
+  const fallbackText =
+    samples[0]?.sample?.replace(/\s+/g, " ").trim().slice(0, 96) ||
+    mapped.companionPreview.slice(0, 96) ||
+    mapped.summary.replace(/\s+/g, " ").trim().slice(0, 96);
+
+  return {
+    snippet: fallbackText,
+    matchCount: totalMatches,
+    matchedIn: titleHits > 0 ? "title" : "content"
+  };
 }
 
 export function searchVault(
@@ -886,19 +944,21 @@ export function searchVault(
     limit = 20
   }: { query: string; subKind?: VaultSubKind; category?: VaultListFilters["category"]; tag?: string; limit?: number }
 ): VaultSearchHit[] {
-  const { andQuery, orQuery } = buildFtsMatchQueries(query);
-  if (!andQuery && !orQuery) return [];
+  const cleanRaw = String(query || "").trim();
+  if (!cleanRaw) return [];
 
+  const { andQuery, orQuery } = buildFtsMatchQueries(cleanRaw);
   const db = getDatabase(root);
-  const whereParts = ["a.kind = 'file'", "fts_assets MATCH ?"];
+
+  const baseFilters: string[] = ["a.kind = 'file'"];
   const filterParams: SQLInputValue[] = [];
 
   if (subKind) {
-    whereParts.push("a.sub_kind = ?");
+    baseFilters.push("a.sub_kind = ?");
     filterParams.push(subKind);
   }
   if (tag && tag.trim()) {
-    whereParts.push(
+    baseFilters.push(
       `EXISTS (
         SELECT 1 FROM asset_tags atf
         INNER JOIN tags tf ON tf.id = atf.tag_id
@@ -908,36 +968,79 @@ export function searchVault(
     filterParams.push(tag.trim());
   }
 
-  // 注意：严禁在此处调用 `snippet(fts_assets, 4, ...)`！当单行 body_tokens 达数 MB 且含上万处高频词时，
-  // FTS5 AuxSnippet 会退化为 O(N^2) 阻塞主进程数十秒；改为仅跑毫秒级 BM25 排序后按需截取原始可读分段
-  const sql = `
-    SELECT ${ASSET_SELECT_COLUMNS},
-           bm25(fts_assets, 0.0, 5.0, 4.0, 3.0, 1.0) AS rank_score
-    FROM fts_assets
-    INNER JOIN assets a ON a.id = fts_assets.asset_id
-    WHERE ${whereParts.join(" AND ")}
-    ORDER BY rank_score ASC
-    LIMIT ?
-  `;
+  const rowMap = new Map<string, Record<string, unknown>>();
 
-  const stmt = db.prepare(sql);
-  const runMatch = (matchExpr: string) =>
-    stmt.all(matchExpr, ...filterParams, limit) as Array<Record<string, unknown>>;
+  // 阶段 1：毫秒级 FTS5 BM25 词元排序检索（严禁调用 snippet() 扫描大词表）
+  if (andQuery || orQuery) {
+    const ftsWhere = [...baseFilters, "fts_assets MATCH ?"];
+    const ftsSql = `
+      SELECT ${ASSET_SELECT_COLUMNS},
+             bm25(fts_assets, 0.0, 5.0, 4.0, 3.0, 1.0) AS rank_score
+      FROM fts_assets
+      INNER JOIN assets a ON a.id = fts_assets.asset_id
+      WHERE ${ftsWhere.join(" AND ")}
+      ORDER BY rank_score ASC
+      LIMIT ?
+    `;
+    const stmt = db.prepare(ftsSql);
+    const runMatch = (matchExpr: string) =>
+      stmt.all(matchExpr, ...filterParams, limit) as Array<Record<string, unknown>>;
 
-  let rows = runMatch(andQuery);
-  if (rows.length === 0 && orQuery !== andQuery) {
-    rows = runMatch(orQuery);
+    let ftsRows = andQuery ? runMatch(andQuery) : [];
+    if (ftsRows.length === 0 && orQuery && orQuery !== andQuery) {
+      ftsRows = runMatch(orQuery);
+    }
+    for (const r of ftsRows) {
+      rowMap.set(String(r.id), r);
+    }
   }
 
-  const keywords = String(query || "")
-    .toLowerCase()
+  // 阶段 2：精确子串补充检索（覆盖单字、英文局部子串、数字/IP/符号等 FTS 分词盲区）
+  const lowerPhrase = cleanRaw.toLowerCase();
+  if (rowMap.size < limit) {
+    const remain = limit - rowMap.size;
+    const subWhere = [
+      ...baseFilters,
+      `(
+        instr(LOWER(a.title), ?) > 0
+        OR instr(LOWER(a.companion_preview), ?) > 0
+        OR EXISTS (
+          SELECT 1 FROM extracted_chunks ec
+          WHERE ec.asset_id = a.id
+            AND instr(LOWER(substr(ec.raw_text, 1, 60000)), ?) > 0
+        )
+      )`
+    ];
+    const subSql = `
+      SELECT ${ASSET_SELECT_COLUMNS}, -1.2 AS rank_score
+      FROM assets a
+      WHERE ${subWhere.join(" AND ")}
+      ORDER BY (CASE WHEN instr(LOWER(a.title), ?) > 0 THEN 0 ELSE 1 END) ASC, a.updated_at DESC
+      LIMIT ?
+    `;
+    const subRows = db
+      .prepare(subSql)
+      .all(...filterParams, lowerPhrase, lowerPhrase, lowerPhrase, lowerPhrase, remain + 10) as Array<
+      Record<string, unknown>
+    >;
+    for (const r of subRows) {
+      const id = String(r.id);
+      if (!rowMap.has(id)) {
+        rowMap.set(id, r);
+        if (rowMap.size >= limit) break;
+      }
+    }
+  }
+
+  const rawKeywords = lowerPhrase
     .split(/\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
+  const keywords = rawKeywords.length > 0 ? rawKeywords : [lowerPhrase];
 
-  const hits = rows.map((r) => {
+  const hits = [...rowMap.values()].map((r) => {
     const mapped = mapBatchedRowToVaultAsset(root, r);
-    const snip = extractReadableHitSnippet(db, mapped, keywords);
+    const info = inspectHitDetails(db, mapped, keywords);
     return {
       id: mapped.id,
       title: mapped.title,
@@ -952,7 +1055,10 @@ export function searchVault(
       tags: mapped.tags,
       fileSize: mapped.fileSize,
       fileMtimeMs: mapped.fileMtimeMs,
-      snippet: snip,
+      snippet: info.snippet,
+      matchCount: info.matchCount,
+      matchedIn: info.matchedIn,
+      matchedLocator: info.matchedLocator,
       companionPreview: mapped.companionPreview,
       chunkCount: mapped.chunkCount,
       score: Number((-Number(r.rank_score || 0)).toFixed(4)),
@@ -961,10 +1067,6 @@ export function searchVault(
   });
 
   return category ? hits.filter((h) => h.category === category) : hits;
-}
-
-function extractReadableHitSnippet(db: DatabaseSync, mapped: VaultAsset, keywords: string[]): string {
-  return extractReadableSnippet(db, mapped.id, mapped.companionPreview, mapped.summary, keywords);
 }
 
 export function readFileChunk(

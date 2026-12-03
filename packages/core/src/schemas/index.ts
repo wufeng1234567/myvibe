@@ -142,6 +142,9 @@ export interface VaultSearchHit {
   fileSize: number;
   fileMtimeMs: number;
   snippet: string;
+  matchCount?: number;
+  matchedIn?: "title" | "content" | "remark";
+  matchedLocator?: string;
   companionPreview: string;
   chunkCount: number;
   score: number;

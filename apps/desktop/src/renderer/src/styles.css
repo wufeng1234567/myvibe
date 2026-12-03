@@ -1876,3 +1876,232 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ==========================================================================
+   详情顶栏「更多」收纳菜单、列表正文高亮摘要与页内查找定位控件
+   ========================================================================== */
+.search-box .input.has-clear {
+  padding-right: 28px;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 7px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.search-clear-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.action-more-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.btn.is-menu-open {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+}
+
+.action-menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 176px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(18, 23, 33, 0.13);
+  padding: 5px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.action-menu-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.action-menu-item:hover {
+  background: var(--bg-subtle);
+}
+
+.action-menu-item.is-danger {
+  color: var(--danger-text);
+}
+
+.action-menu-item.is-danger:hover {
+  background: var(--danger-bg);
+}
+
+.action-menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 3px 4px;
+}
+
+/* 醒目低噪的搜索关键词高亮标记 */
+mark.hl-mark {
+  background: #fef08a;
+  color: #121721;
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: 600;
+}
+
+mark.hl-mark.is-current {
+  background: #f59e0b;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28);
+}
+
+.compact-file-row.has-hit-snippet {
+  align-items: flex-start;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.compact-file-row.has-hit-snippet .file-type-icon {
+  margin-top: 2px;
+}
+
+.hit-count-pill {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  color: #854d0e;
+  background: #fef9c3;
+  border: 1px solid #fde047;
+  padding: 0 5px;
+  border-radius: 999px;
+  line-height: 1.5;
+}
+
+.hit-locator-tag {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.search-hit-snippet {
+  margin-top: 4px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: rgba(22, 29, 41, 0.035);
+  border-left: 2px solid #eab308;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.pdf-hit-jump-pill {
+  border: 1px solid #fde047;
+  background: #fef9c3;
+  color: #854d0e;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.pdf-hit-jump-pill:hover {
+  background: #fef08a;
+}
+
+.stage-find-bar {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-list);
+  color: var(--text-3);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.stage-find-bar:focus-within {
+  border-color: var(--btn-ink);
+  background: var(--bg-canvas);
+  color: var(--text-2);
+}
+
+.stage-find-input {
+  width: 124px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--text-1);
+}
+
+.stage-find-input::placeholder {
+  color: var(--text-3);
+}
+
+.stage-find-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 0 3px;
+  white-space: nowrap;
+}
+
+.stage-find-count.is-zero {
+  color: var(--danger-text);
+}
+
+.stage-find-nav {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.stage-find-nav:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.stage-find-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

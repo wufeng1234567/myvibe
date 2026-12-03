@@ -43,19 +43,29 @@
         </button>
       </div>
 
-      <!-- 搜索框 -->
+      <!-- 搜索框（支持一键清空） -->
       <div class="search-row">
         <div class="search-box">
           <span class="search-icon"><LineIcon name="search" :size="14" /></span>
           <input
             :value="searchQuery"
             class="input"
-            placeholder="搜索标题、标签或正文..."
+            :class="{ 'has-clear': Boolean(searchQuery) }"
+            placeholder="搜索文件名、标签或文档正文内容..."
             @compositionstart="isComposing = true"
             @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onQueryInput(($event.target as HTMLInputElement).value)"
             @keydown.enter="onEnterReload"
           />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="search-clear-btn"
+            title="清空搜索"
+            @click="clearSearchInput"
+          >
+            <LineIcon name="x" :size="12" />
+          </button>
         </div>
       </div>
 
@@ -112,7 +122,7 @@
           :badge-tone="grp.isManaged ? 'solid' : 'muted'"
           :expanded="isGroupExpanded(grp.key)"
           :constrain-height="grp.items.length > 7"
-          :max-body-height="288"
+          :max-body-height="isSearchActive ? 360 : 288"
           @toggle="toggleGroupCollapse(grp.key)"
         >
           <template #icon>
@@ -123,7 +133,7 @@
             v-for="entry in grp.items"
             :key="entry.item.id"
             class="compact-file-row"
-            :class="{ selected: selectedId === entry.item.id }"
+            :class="{ selected: selectedId === entry.item.id, 'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) }"
             :title="entry.item.resolvedPath"
             @click="$emit('select-item', entry.item.id)"
           >
@@ -132,7 +142,16 @@
             </span>
             <div class="compact-file-main">
               <div class="compact-file-top">
-                <span class="compact-file-name">{{ entry.shortName }}</span>
+                <span
+                  class="compact-file-name"
+                  v-html="highlightPlainTextToHtml(entry.shortName, searchQuery)"
+                />
+                <span
+                  v-if="isSearchActive && entry.item.matchCount"
+                  class="hit-count-pill"
+                >
+                  {{ entry.item.matchCount }} 处
+                </span>
                 <span
                   v-if="entry.item.indexStatus === 'missing_source'"
                   class="badge danger"
@@ -146,8 +165,16 @@
                 <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
                   · {{ formatFileSize(entry.item.fileSize) }}
                 </span>
-                <span v-if="entry.item.snippet"> · {{ entry.item.snippet }}</span>
+                <span v-if="isSearchActive && entry.item.matchedLocator" class="hit-locator-tag">
+                  · {{ entry.item.matchedLocator }}
+                </span>
               </div>
+              <!-- 搜索激活时清晰展示高亮的正文匹配片段（双行可读，不再被挤在一行末尾截断） -->
+              <div
+                v-if="isSearchActive && entry.item.snippet"
+                class="search-hit-snippet"
+                v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
+              />
             </div>
           </div>
         </CollapsibleFolderSection>
@@ -159,7 +186,7 @@
           v-for="entry in flatDecoratedItems"
           :key="entry.item.id"
           class="compact-file-row flat-row"
-          :class="{ selected: selectedId === entry.item.id }"
+          :class="{ selected: selectedId === entry.item.id, 'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) }"
           :title="entry.item.resolvedPath"
           @click="$emit('select-item', entry.item.id)"
         >
@@ -168,7 +195,16 @@
           </span>
           <div class="compact-file-main">
             <div class="compact-file-top">
-              <span class="compact-file-name">{{ entry.shortName }}</span>
+              <span
+                class="compact-file-name"
+                v-html="highlightPlainTextToHtml(entry.shortName, searchQuery)"
+              />
+              <span
+                v-if="isSearchActive && entry.item.matchCount"
+                class="hit-count-pill"
+              >
+                {{ entry.item.matchCount }} 处
+              </span>
               <span
                 class="source-tag"
                 :class="[
@@ -194,7 +230,15 @@
                 · {{ formatFileSize(entry.item.fileSize) }}
               </span>
               <span> · {{ entry.folder.label }}</span>
+              <span v-if="isSearchActive && entry.item.matchedLocator" class="hit-locator-tag">
+                · {{ entry.item.matchedLocator }}
+              </span>
             </div>
+            <div
+              v-if="isSearchActive && entry.item.snippet"
+              class="search-hit-snippet"
+              v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
+            />
           </div>
         </div>
       </template>
@@ -210,6 +254,7 @@
  */
 import type { FileCategory, VaultAsset, VaultSearchHit } from "@myvibe/core";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { highlightPlainTextToHtml } from "../../utils/highlight.js";
 import {
   formatFileCategory,
   formatFileSize,
@@ -224,7 +269,12 @@ import type {
 } from "../common/facetFilterTypes.js";
 import LineIcon from "../icons/LineIcon.vue";
 
-export type VaultDisplayItem = (VaultAsset | VaultSearchHit) & { snippet?: string };
+export type VaultDisplayItem = (VaultAsset | VaultSearchHit) & {
+  snippet?: string;
+  matchCount?: number;
+  matchedIn?: "title" | "content" | "remark";
+  matchedLocator?: string;
+};
 
 interface FolderIdentity {
   key: string;
@@ -472,12 +522,14 @@ const folderGroups = computed<FolderGroupBucket[]>(() => {
   });
 });
 
+const isSearchActive = computed(() => Boolean(props.searchQuery.trim()));
+
 const hasAnyFilterActive = computed(
   () =>
     activeScope.value !== "all" ||
     (selectedFacets.value.format?.length || 0) > 0 ||
     (selectedFacets.value.folder?.length || 0) > 0 ||
-    Boolean(props.searchQuery.trim())
+    isSearchActive.value
 );
 
 watch(
@@ -596,6 +648,13 @@ function onCompositionEnd(val: string) {
   isComposing.value = false;
   emit("update:searchQuery", val);
   scheduleReload();
+}
+
+function clearSearchInput() {
+  if (searchDebounce) window.clearTimeout(searchDebounce);
+  isComposing.value = false;
+  emit("update:searchQuery", "");
+  emit("reload");
 }
 
 function onEnterReload() {

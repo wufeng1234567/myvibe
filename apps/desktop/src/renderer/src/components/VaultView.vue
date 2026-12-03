@@ -19,6 +19,7 @@
 
     <VaultDetailPane
       :detail="detail"
+      :search-query="searchQuery"
       :stage-fullscreen="stageFullscreen"
       :editing-inline="editingInline"
       :inline-draft="inlineDraft"
