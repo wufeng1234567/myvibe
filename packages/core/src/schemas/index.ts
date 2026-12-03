@@ -181,11 +181,26 @@ export interface VaultChunkSummary {
   preview: string;
 }
 
+export interface SpreadsheetCellMerge {
+  r: number;
+  c: number;
+  rowspan: number;
+  colspan: number;
+}
+
+export interface SpreadsheetChartPreview {
+  title: string;
+  chartType: "bar" | "hbar" | "line" | "area" | "pie" | "doughnut" | "scatter";
+  svg: string;
+}
+
 export interface SpreadsheetSheetPreview {
   name: string;
   totalRows: number;
   totalCols: number;
   rows: string[][];
+  merges?: SpreadsheetCellMerge[];
+  charts?: SpreadsheetChartPreview[];
 }
 
 export interface ArchiveEntrySummary {

@@ -7,6 +7,7 @@
 import zlib from "node:zlib";
 import { parseDocument } from "htmlparser2";
 import { buildZipBuffer } from "./archiveParser.js";
+import { extractDocxChartSvgByRelId } from "./chartParser.js";
 
 interface XmlNode {
   type?: string;
@@ -366,7 +367,7 @@ function rewriteDocxDocumentXml(
 
     if (name === "word/document.xml") {
       const xml = uncompressed.toString("utf8");
-      if (!xml.includes("oMath")) {
+      if (!xml.includes("oMath") && !xml.includes(":chart") && !xml.includes("<chart")) {
         return docxBuf;
       }
       const nextXml = transformXml(xml);
@@ -382,43 +383,74 @@ function rewriteDocxDocumentXml(
 }
 
 /**
- * 纯文本检索用预处理：将 `word/document.xml` 中的 `oMath` 节点转换为可读线性表达式 `<w:r>`。
+ * 纯文本检索用预处理：将 `word/document.xml` 中的 `oMath` 公式与原生图表标题转换为可读 `<w:r>` 节点。
  */
 export function preprocessDocxOmmlBuffer(docxBuf: Buffer): Buffer {
-  return rewriteDocxDocumentXml(docxBuf, patchDocumentXmlOmml);
+  const chartMap = extractDocxChartSvgByRelId(docxBuf);
+  return rewriteDocxDocumentXml(docxBuf, (xml) => {
+    let next = patchDocumentXmlOmml(xml);
+    if (chartMap.size > 0) {
+      next = next.replace(
+        /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
+        (full, rId: string) => {
+          const chart = chartMap.get(rId);
+          if (!chart) return full;
+          return `<w:r><w:t xml:space="preserve">[统计图表: ${escapeXml(chart.title)}]</w:t></w:r>`;
+        }
+      );
+    }
+    return next;
+  });
 }
 
 /**
- * HTML 富预览专用预处理：用唯一占位令牌替换 `oMathPara` / `oMath` 以穿透 `mammoth`，
- * 并在 `mammoth.convertToHtml` 净化完成后回填原生 `<math>` MathML 节点。
+ * HTML 富预览专用预处理：用唯一占位令牌替换 `oMathPara` / `oMath` 与 `<w:drawing><c:chart>` 以穿透 `mammoth`，
+ * 并在 `mammoth.convertToHtml` 净化完成后回填原生 `<math>` MathML 与矢量 `<svg>` 统计图表节点。
  */
 export function preprocessDocxOmmlForHtml(docxBuf: Buffer): {
   buffer: Buffer;
   mathMap: Map<string, string>;
 } {
   const mathMap = new Map<string, string>();
+  const chartMap = extractDocxChartSvgByRelId(docxBuf);
   let seq = 0;
 
   const buffer = rewriteDocxDocumentXml(docxBuf, (xml) => {
-    if (!xml.includes("oMath")) return xml;
+    let patched = xml;
 
-    let patched = xml.replace(/<m:oMathPara\b[\s\S]*?<\/m:oMathPara>/g, (match) => {
-      const mathMl = convertOmmlFragmentToMathMl(match, "block");
-      if (!mathMl) return "";
-      const token = `@@MYVIBE_OMML_${seq}@@`;
-      seq += 1;
-      mathMap.set(token, mathMl);
-      return `<w:r><w:t xml:space="preserve">${token}</w:t></w:r>`;
-    });
+    if (chartMap.size > 0) {
+      patched = patched.replace(
+        /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
+        (full, rId: string) => {
+          const chart = chartMap.get(rId);
+          if (!chart) return full;
+          const token = `@@MYVIBE_OMML_${seq}@@`;
+          seq += 1;
+          mathMap.set(token, `<figure class="doc-chart-figure">${chart.svg}</figure>`);
+          return `<w:r><w:t xml:space="preserve">${token}</w:t></w:r>`;
+        }
+      );
+    }
 
-    patched = patched.replace(/<m:oMath\b[\s\S]*?<\/m:oMath>/g, (match) => {
-      const mathMl = convertOmmlFragmentToMathMl(match, "inline");
-      if (!mathMl) return "";
-      const token = `@@MYVIBE_OMML_${seq}@@`;
-      seq += 1;
-      mathMap.set(token, mathMl);
-      return `<w:r><w:t xml:space="preserve"> ${token} </w:t></w:r>`;
-    });
+    if (patched.includes("oMath")) {
+      patched = patched.replace(/<m:oMathPara\b[\s\S]*?<\/m:oMathPara>/g, (match) => {
+        const mathMl = convertOmmlFragmentToMathMl(match, "block");
+        if (!mathMl) return "";
+        const token = `@@MYVIBE_OMML_${seq}@@`;
+        seq += 1;
+        mathMap.set(token, mathMl);
+        return `<w:r><w:t xml:space="preserve">${token}</w:t></w:r>`;
+      });
+
+      patched = patched.replace(/<m:oMath\b[\s\S]*?<\/m:oMath>/g, (match) => {
+        const mathMl = convertOmmlFragmentToMathMl(match, "inline");
+        if (!mathMl) return "";
+        const token = `@@MYVIBE_OMML_${seq}@@`;
+        seq += 1;
+        mathMap.set(token, mathMl);
+        return `<w:r><w:t xml:space="preserve"> ${token} </w:t></w:r>`;
+      });
+    }
 
     return patched;
   });

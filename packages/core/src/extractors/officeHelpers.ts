@@ -8,7 +8,8 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import mammoth from "mammoth";
 import * as XLSX from "xlsx";
-import type { SpreadsheetSheetPreview } from "../schemas/index.js";
+import type { SpreadsheetCellMerge, SpreadsheetSheetPreview } from "../schemas/index.js";
+import { type CellRangeResolver, extractXlsxChartsBySheetName } from "./chartParser.js";
 import { preprocessDocxOmmlForHtml } from "./ommlParser.js";
 
 const requireCjs = createRequire(import.meta.url);
@@ -144,7 +145,202 @@ export async function renderDocxPreviewHtml(filePath: string): Promise<string> {
   return cleanHtml;
 }
 
-/** 解析 `.xlsx` / `.xls` / `.csv` 工作簿为多 Sheet 预览矩阵与全文检索文本 */
+/** 安全无 eval 的算术表达式求值器（仅解析数字、括号与 + - * /，用于回填 openpyxl 等生成的无缓存公式单元格） */
+function evalSimpleArithmetic(expr: string): number | null {
+  const tokens = expr.replace(/\s+/g, "").match(/\d+(?:\.\d+)?|[()+\-*/]/g);
+  if (!tokens || tokens.join("") !== expr.replace(/\s+/g, "")) return null;
+  let pos = 0;
+
+  function parseAddSub(): number {
+    let left = parseMulDiv();
+    while (pos < tokens!.length && (tokens![pos] === "+" || tokens![pos] === "-")) {
+      const op = tokens![pos++];
+      const right = parseMulDiv();
+      left = op === "+" ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function parseMulDiv(): number {
+    let left = parseUnary();
+    while (pos < tokens!.length && (tokens![pos] === "*" || tokens![pos] === "/")) {
+      const op = tokens![pos++];
+      const right = parseUnary();
+      if (op === "/" && right === 0) return NaN;
+      left = op === "*" ? left * right : left / right;
+    }
+    return left;
+  }
+
+  function parseUnary(): number {
+    if (tokens![pos] === "-") {
+      pos += 1;
+      return -parsePrimary();
+    }
+    if (tokens![pos] === "+") {
+      pos += 1;
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary(): number {
+    const tok = tokens![pos];
+    if (tok === "(") {
+      pos += 1;
+      const val = parseAddSub();
+      if (tokens![pos] !== ")") return NaN;
+      pos += 1;
+      return val;
+    }
+    pos += 1;
+    return Number(tok);
+  }
+
+  const res = parseAddSub();
+  return pos === tokens.length && Number.isFinite(res) ? res : null;
+}
+
+function stripSheetQuotes(raw: string): string {
+  return raw.trim().replace(/^'+|'+$/g, "");
+}
+
+function expandRangeValues(
+  workbook: XLSX.WorkBook,
+  defaultSheet: string,
+  rangeExpr: string,
+  resolveCellNum: (sheetName: string, addr: string) => number | null
+): number[] {
+  let targetSheet = defaultSheet;
+  let addrPart = rangeExpr.trim();
+  const bangIdx = addrPart.lastIndexOf("!");
+  if (bangIdx > 0) {
+    targetSheet = stripSheetQuotes(addrPart.slice(0, bangIdx));
+    addrPart = addrPart.slice(bangIdx + 1);
+  }
+  const cleanAddr = addrPart.replace(/\$/g, "");
+  if (!cleanAddr.includes(":")) {
+    const single = resolveCellNum(targetSheet, cleanAddr);
+    return single === null ? [] : [single];
+  }
+  const decoded = XLSX.utils.decode_range(cleanAddr);
+  const out: number[] = [];
+  for (let r = decoded.s.r; r <= decoded.e.r; r += 1) {
+    for (let c = decoded.s.c; c <= decoded.e.c; c += 1) {
+      const cellRef = XLSX.utils.encode_cell({ r, c });
+      const val = resolveCellNum(targetSheet, cellRef);
+      if (val !== null) out.push(val);
+    }
+  }
+  return out;
+}
+
+/** 为未写入缓存值的公式单元格（如 openpyxl 产出的 SUM / AVERAGE / 四则运算）在线求值回填 */
+function hydrateUncachedWorkbookFormulas(workbook: XLSX.WorkBook): void {
+  const visiting = new Set<string>();
+
+  const resolveCellNum = (sheetName: string, rawAddr: string): number | null => {
+    const ws = workbook.Sheets[sheetName];
+    if (!ws) return null;
+    const addr = rawAddr.replace(/\$/g, "").toUpperCase();
+    const cell = ws[addr] as XLSX.CellObject | undefined;
+    if (!cell) return 0;
+    if (typeof cell.v === "number" && Number.isFinite(cell.v)) return cell.v;
+    if (typeof cell.v === "string" && cell.v.trim() !== "" && !Number.isNaN(Number(cell.v))) {
+      return Number(cell.v);
+    }
+    if (!cell.f) return null;
+
+    const visitKey = `${sheetName}!${addr}`;
+    if (visiting.has(visitKey)) return null;
+    visiting.add(visitKey);
+    try {
+      const f = cell.f.trim().replace(/^=/, "");
+      const fnMatch = f.match(/^(SUM|AVERAGE|AVG|MIN|MAX|COUNT)\(([^()]+)\)$/i);
+      let computed: number | null = null;
+      if (fnMatch) {
+        const fnName = fnMatch[1].toUpperCase();
+        const nums = fnMatch[2]
+          .split(",")
+          .flatMap((part) => expandRangeValues(workbook, sheetName, part, resolveCellNum));
+        if (fnName === "COUNT") computed = nums.length;
+        else if (nums.length > 0) {
+          if (fnName === "SUM") computed = nums.reduce((a, b) => a + b, 0);
+          else if (fnName === "AVERAGE" || fnName === "AVG") {
+            computed = nums.reduce((a, b) => a + b, 0) / nums.length;
+          } else if (fnName === "MIN") computed = Math.min(...nums);
+          else if (fnName === "MAX") computed = Math.max(...nums);
+        }
+      } else {
+        const replaced = f.replace(
+          /(?:'[^']+'!|[A-Za-z0-9_\u4e00-\u9fa5]+!)?\$?[A-Za-z]{1,3}\$?\d+/g,
+          (refToken) => {
+            let sh = sheetName;
+            let cellPart = refToken;
+            const bIdx = refToken.lastIndexOf("!");
+            if (bIdx > 0) {
+              sh = stripSheetQuotes(refToken.slice(0, bIdx));
+              cellPart = refToken.slice(bIdx + 1);
+            }
+            const v = resolveCellNum(sh, cellPart);
+            return v === null ? "NaN" : String(v);
+          }
+        );
+        computed = evalSimpleArithmetic(replaced);
+      }
+
+      if (computed !== null && Number.isFinite(computed)) {
+        const rounded = Math.round(computed * 1e6) / 1e6;
+        cell.v = rounded;
+        cell.t = "n";
+        delete cell.w;
+        return rounded;
+      }
+      return null;
+    } finally {
+      visiting.delete(visitKey);
+    }
+  };
+
+  for (const name of workbook.SheetNames) {
+    const ws = workbook.Sheets[name];
+    if (!ws) continue;
+    for (const key of Object.keys(ws)) {
+      if (key.startsWith("!")) continue;
+      const cell = ws[key] as XLSX.CellObject | undefined;
+      if (cell?.f && (cell.v === undefined || cell.v === "")) {
+        resolveCellNum(name, key);
+      }
+    }
+  }
+}
+
+function createWorkbookRangeResolver(workbook: XLSX.WorkBook): CellRangeResolver {
+  return (formulaRef: string): string[] => {
+    const trimmed = formulaRef.trim().replace(/^=/, "");
+    const bangIdx = trimmed.lastIndexOf("!");
+    const sheetName =
+      bangIdx > 0 ? stripSheetQuotes(trimmed.slice(0, bangIdx)) : workbook.SheetNames[0] || "";
+    const ws = workbook.Sheets[sheetName];
+    if (!ws) return [];
+
+    const addrPart = (bangIdx > 0 ? trimmed.slice(bangIdx + 1) : trimmed).replace(/\$/g, "");
+    if (!addrPart.includes(":")) {
+      const c = ws[addrPart] as XLSX.CellObject | undefined;
+      return c && c.v != null ? [String(c.w ?? c.v)] : [];
+    }
+    const decoded = XLSX.utils.decode_range(addrPart);
+    const vals: string[] = [];
+    for (let r = decoded.s.r; r <= decoded.e.r; r += 1) {
+      for (let c = decoded.s.c; c <= decoded.e.c; c += 1) {
+        const cell = ws[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
+        vals.push(cell && cell.v != null ? String(cell.w ?? cell.v) : "");
+      }
+    }
+    return vals;
+  };
+}
+
+/** 解析 `.xlsx` / `.xls` / `.csv` 工作簿为多 Sheet 预览矩阵（含合并单元格、内嵌统计图表与未缓存公式求值） */
 export function parseSpreadsheetFile(
   filePath: string,
   { maxRows = 160, maxCols = 36 }: { maxRows?: number; maxCols?: number } = {}
@@ -153,10 +349,20 @@ export function parseSpreadsheetFile(
   sheetTexts: Array<{ sheetName: string; text: string }>;
 } {
   const buf = fs.readFileSync(filePath);
-  const isCsv = filePath.toLowerCase().endsWith(".csv");
+  const lower = filePath.toLowerCase();
+  const isCsv = lower.endsWith(".csv");
+  const isXlsx = lower.endsWith(".xlsx");
   const workbook = isCsv
     ? XLSX.read(buf.toString("utf8").replace(/^\uFEFF/, ""), { type: "string" })
     : XLSX.read(buf, { type: "buffer", cellDates: true });
+
+  if (!isCsv) {
+    hydrateUncachedWorkbookFormulas(workbook);
+  }
+
+  const chartsBySheet = isXlsx
+    ? extractXlsxChartsBySheetName(buf, createWorkbookRangeResolver(workbook))
+    : new Map();
 
   const sheets: SpreadsheetSheetPreview[] = [];
   const sheetTexts: Array<{ sheetName: string; text: string }> = [];
@@ -189,11 +395,28 @@ export function parseSpreadsheetFile(
       return normalized;
     });
 
+    const rawMerges = ws["!merges"] || [];
+    const merges: SpreadsheetCellMerge[] = [];
+    for (const m of rawMerges) {
+      if (m.s.r >= maxRows || m.s.c >= cappedCols) continue;
+      const endR = Math.min(m.e.r, maxRows - 1);
+      const endC = Math.min(m.e.c, cappedCols - 1);
+      const rowspan = endR - m.s.r + 1;
+      const colspan = endC - m.s.c + 1;
+      if (rowspan > 1 || colspan > 1) {
+        merges.push({ r: m.s.r, c: m.s.c, rowspan, colspan });
+      }
+    }
+
+    const sheetCharts = chartsBySheet.get(name);
+
     sheets.push({
       name,
       totalRows,
       totalCols,
-      rows: previewRows
+      rows: previewRows,
+      ...(merges.length > 0 ? { merges } : {}),
+      ...(sheetCharts && sheetCharts.length > 0 ? { charts: sheetCharts } : {})
     });
 
     const textLines = matrix
@@ -205,6 +428,12 @@ export function parseSpreadsheetFile(
           .join(" | ")
       )
       .filter(Boolean);
+
+    if (sheetCharts && sheetCharts.length > 0) {
+      for (const ch of sheetCharts) {
+        textLines.push(`[统计图表] ${ch.title}`);
+      }
+    }
 
     if (textLines.length > 0) {
       sheetTexts.push({

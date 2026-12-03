@@ -59,6 +59,16 @@ export {
 export { describeFileType, isLightTextExtension, type FileTypeDescriptor } from "./extractors/fileTypes.js";
 export { buildRar5StoreBuffer, buildZipBuffer, computeCrc32, listArchiveEntries } from "./extractors/archiveParser.js";
 export {
+  extractDocxChartSvgByRelId,
+  extractXlsxChartsBySheetName,
+  parseOoxmlChartXml,
+  renderStatisticalChartSvg,
+  type RenderedChartItem,
+  type StatisticalChartKind,
+  type StatisticalChartSeries,
+  type StatisticalChartSpec
+} from "./extractors/chartParser.js";
+export {
   convertOmmlFragmentToMathMl,
   convertOmmlFragmentToText,
   preprocessDocxOmmlBuffer,
@@ -81,6 +91,7 @@ export {
 export {
   deleteVaultFile,
   expandVaultInputPaths,
+  createVaultTextFile,
   getBlobsDir,
   getCompanionNote,
   getCompanionNotesDir,
