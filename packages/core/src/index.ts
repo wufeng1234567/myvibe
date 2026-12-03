@@ -68,6 +68,7 @@ export {
   type StatisticalChartSeries,
   type StatisticalChartSpec
 } from "./extractors/chartParser.js";
+export { convertLatexToMathMl } from "./extractors/latexToMathMl.js";
 export {
   convertOmmlFragmentToMathMl,
   convertOmmlFragmentToText,

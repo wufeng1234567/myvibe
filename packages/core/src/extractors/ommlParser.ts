@@ -256,6 +256,26 @@ function renderOmmlToMathMl(node: XmlNode | undefined): string {
       const base = renderOmmlToMathMl(findChild(node, "e"));
       return `<mover><mrow>${base}</mrow><mo>&#x00AF;</mo></mover>`;
     }
+    case "sPre": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      const sub = renderOmmlToMathMl(findChild(node, "sub"));
+      const sup = renderOmmlToMathMl(findChild(node, "sup"));
+      return `<mmultiscripts><mrow>${base}</mrow><mprescripts/><mrow>${sub}</mrow><mrow>${sup}</mrow></mmultiscripts>`;
+    }
+    case "groupChr": {
+      const pr = findChild(node, "groupChrPr");
+      const chr = getAttrVal(pr ? findChild(pr, "chr") : undefined) || "⏟";
+      const pos = getAttrVal(pr ? findChild(pr, "pos") : undefined) || "bot";
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      return pos === "top"
+        ? `<mover><mrow>${base}</mrow><mo>${escapeXml(chr)}</mo></mover>`
+        : `<munder><mrow>${base}</mrow><mo>${escapeXml(chr)}</mo></munder>`;
+    }
+    case "borderBox":
+    case "box": {
+      const base = renderOmmlToMathMl(findChild(node, "e"));
+      return `<menclose notation="box"><mrow>${base}</mrow></menclose>`;
+    }
     case "m": {
       const rows = findChildren(node, "mr")
         .map((mr) => {
