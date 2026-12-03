@@ -953,6 +953,27 @@ describe("@myvibe/core v0.1.0", () => {
       });
       assert.equal((lastChatBody as Record<string, unknown> | null)?.reasoning_effort, undefined);
 
+      // 多轮图文历史追问应完整透传首轮 image_url 与后续纯文本轮次
+      const multiTurnRes = await invokeGatewayChat(root, {
+        model: "workbuddy/glm-5v-turbo",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "看图提取表格" },
+              { type: "image_url", dataUrl: "data:image/png;base64,iVBORw0KGgo=", detail: "high" }
+            ]
+          },
+          { role: "assistant", content: "表格共 5 行" },
+          { role: "user", content: "11" }
+        ]
+      });
+      assert.ok(multiTurnRes.content.length > 0);
+      const sentMsgs = ((lastChatBody as Record<string, unknown> | null)?.messages || []) as Array<Record<string, unknown>>;
+      assert.equal(sentMsgs.length, 3);
+      assert.ok(Array.isArray(sentMsgs[0]?.content));
+      assert.equal(sentMsgs[2]?.content, "11");
+
       // 向纯文本模型传入图片必须被多模态门禁拦下
       await assert.rejects(
         () =>

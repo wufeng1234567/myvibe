@@ -287,7 +287,7 @@
               </div>
 
               <!-- 多轮对话历史流 -->
-              <div v-if="chatHistory.length > 0" class="gateway-chat-thread">
+              <div v-if="chatHistory.length > 0" ref="chatThreadRef" class="gateway-chat-thread">
                 <div
                   v-for="(turn, idx) in chatHistory"
                   :key="idx"
@@ -404,8 +404,9 @@ import type {
   GatewayModelInfo,
   GatewayModelPricing
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRaw, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
+import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
 import LineIcon from "./icons/LineIcon.vue";
 
@@ -472,7 +473,8 @@ const testPdfName = ref("");
 const reasoningEffort = ref("");
 const testPrompt = ref("请用一句话简要介绍你自己，并说明你当前支持哪些输入模态。");
 const sendingTest = ref(false);
-const chatHistory = ref<ChatTurnItem[]>([]);
+const chatThreadRef = ref<HTMLElement | null>(null);
+const chatHistory = shallowRef<ChatTurnItem[]>([]);
 let activeChatSeq = 0;
 
 const models = computed(() => catalog.value?.models || []);
@@ -714,6 +716,53 @@ function clearChatHistory() {
   chatHistory.value = [];
 }
 
+function scrollChatToBottom() {
+  void nextTick(() => {
+    if (chatThreadRef.value) {
+      chatThreadRef.value.scrollTop = chatThreadRef.value.scrollHeight;
+    }
+  });
+}
+
+function serializeHistoryContent(
+  turn: ChatTurnItem,
+  model: GatewayModelInfo
+): string | GatewayContentPart[] {
+  const parts = turn.contentParts ? toRaw(turn.contentParts) : undefined;
+  if (!parts || parts.length === 0) {
+    return String(turn.text);
+  }
+
+  const allModalitiesSupported = parts.every((part) => {
+    const rawPart = toRaw(part);
+    if (rawPart.type === "image_url") return model.isMultimodal && model.supportsImage;
+    if (rawPart.type === "pdf_data") return model.isMultimodal && model.supportsPdf;
+    return true;
+  });
+  if (!allModalitiesSupported) {
+    return turn.attachmentLabel ? `[历史附件：${turn.attachmentLabel}]\n${turn.text}` : String(turn.text);
+  }
+
+  return parts.map((part) => {
+    const rawPart = toRaw(part);
+    if (rawPart.type === "image_url") {
+      return {
+        type: "image_url" as const,
+        dataUrl: String(rawPart.dataUrl),
+        ...(rawPart.detail ? { detail: rawPart.detail } : {})
+      };
+    }
+    if (rawPart.type === "pdf_data") {
+      return {
+        type: "pdf_data" as const,
+        filename: String(rawPart.filename),
+        dataUrl: String(rawPart.dataUrl)
+      };
+    }
+    return { type: "text" as const, text: String(rawPart.text) };
+  });
+}
+
 async function copyReplyText(idx: number, text: string) {
   try {
     await navigator.clipboard.writeText(text);
@@ -763,17 +812,18 @@ async function runChatTest() {
     contentParts: Array.isArray(content) ? content : undefined
   };
 
+  const targetModel = selectedModel.value;
   const recentHistory = chatHistory.value.slice(-18);
   const messages: GatewayChatMessage[] = [
     ...recentHistory.map((t) => ({
       role: t.role,
-      content: t.contentParts || t.text
+      content: serializeHistoryContent(t, targetModel)
     })),
     { role: "user", content }
   ];
 
   const seq = ++activeChatSeq;
-  const targetModelId = selectedModel.value.id;
+  const targetModelId = targetModel.id;
   const prevHistoryLen = chatHistory.value.length;
   const backupPrompt = testPrompt.value;
   const backupImgUrl = testImageDataUrl.value;
@@ -783,17 +833,19 @@ async function runChatTest() {
 
   sendingTest.value = true;
   chatHistory.value = [...chatHistory.value, userTurn];
+  scrollChatToBottom();
   testPrompt.value = "";
   clearAttachments();
 
   try {
+    const requestPayload = toIpcPlain({
+      model: targetModelId,
+      messages,
+      temperature: 0.3,
+      ...(reasoningEffort.value ? { reasoningEffort: reasoningEffort.value } : {})
+    });
     const res = await runWithErrorToast(notify, () =>
-      window.myvibe.chatWithGateway({
-        model: targetModelId,
-        messages,
-        temperature: 0.3,
-        ...(reasoningEffort.value ? { reasoningEffort: reasoningEffort.value } : {})
-      })
+      window.myvibe.chatWithGateway(requestPayload)
     );
     if (seq !== activeChatSeq || selectedModelId.value !== targetModelId) {
       return;
@@ -810,6 +862,7 @@ async function runChatTest() {
           totalTokens: res.usage?.totalTokens
         }
       ];
+      scrollChatToBottom();
     } else {
       // 请求失败时回滚孤立提问记录并恢复用户输入，避免数据丢失
       chatHistory.value = chatHistory.value.slice(0, prevHistoryLen);

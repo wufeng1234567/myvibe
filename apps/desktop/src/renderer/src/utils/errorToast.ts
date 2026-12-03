@@ -12,7 +12,8 @@ const ERROR_TRANSLATIONS: Array<[RegExp, string]> = [
   [/content must be a non-empty Markdown string/i, "请填写笔记 Markdown 正文"],
   [/files must be a non-empty array/i, "请至少保留一个源码文件"],
   [/Invalid relative file path/i, "源码相对路径不合法（禁止绝对路径或 .. 上级目录）"],
-  [/Duplicate relative file path/i, "存在重复的源码文件路径"]
+  [/Duplicate relative file path/i, "存在重复的源码文件路径"],
+  [/object could not be cloned/i, "跨进程参数序列化失败（包含不可克隆的代理对象）"]
 ];
 
 export function formatIpcError(err: unknown): string {
