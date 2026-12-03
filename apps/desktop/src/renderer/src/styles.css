@@ -2021,6 +2021,33 @@ body,
   margin: 3px 4px;
 }
 
+/* 目录汇总栏右侧操作组（新建文件/新建文件夹/全部展开） */
+.summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 右键气泡菜单 */
+.ctx-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+.ctx-menu {
+  position: fixed;
+  min-width: 176px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(18, 23, 33, 0.13);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 91;
+}
+
 /* 文件「打开」分体按钮：主按钮直接打开（图标=实际调用的应用），右侧箭头切换其他打开方式 */
 .open-split {
   position: relative;

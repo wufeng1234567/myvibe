@@ -9,6 +9,7 @@
       :title="hint || title"
       :style="{ paddingLeft: 6 + (depth || 0) * 14 + 'px' }"
       @click="$emit('toggle')"
+      @contextmenu.prevent="$emit('contextmenu', $event)"
       @keydown.enter.prevent="$emit('toggle')"
       @keydown.space.prevent="$emit('toggle')"
     >
@@ -111,6 +112,7 @@ defineEmits<{
   (e: "toggle"): void;
   (e: "create"): void;
   (e: "create-folder"): void;
+  (e: "contextmenu", ev: MouseEvent): void;
 }>();
 </script>
 

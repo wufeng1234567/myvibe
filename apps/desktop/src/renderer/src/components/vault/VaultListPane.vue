@@ -25,12 +25,6 @@
     <div class="list-toolbar">
       <!-- 顶部导入操作行（去掉 Ctrl+V 提示按钮，保留静默全局 Ctrl+V 监听） -->
       <div class="list-actions-row">
-        <button type="button" class="btn btn-sm btn-icon-only" title="新建文本文件" @click="onMenuNewText">
-          <LineIcon name="file-text" :size="15" />
-        </button>
-        <button type="button" class="btn btn-sm btn-icon-only" title="新建文件夹" @click="onMenuNewFolder">
-          <LineIcon name="folder-plus" :size="15" />
-        </button>
         <div ref="newEntryRef" class="new-entry-anchor">
           <button type="button" class="btn btn-sm btn-icon-only" title="添加文件或文件夹" @click="newMenuOpen = !newMenuOpen">
             <LineIcon name="upload" :size="15" />
@@ -48,9 +42,6 @@
         </div>
         <button type="button" class="btn btn-sm btn-icon-only" title="刷新与断链巡检" @click="$emit('refresh-health')">
           <LineIcon name="refresh" :size="15" />
-        </button>
-        <button type="button" class="btn btn-sm btn-icon-only" title="全部收起 / 展开" @click="toggleAllGroups">
-          <LineIcon name="list-tree" :size="15" />
         </button>
       </div>
 
@@ -100,7 +91,7 @@
       </FacetFilterBar>
     </div>
 
-    <div class="list-scroll">
+    <div class="list-scroll" @contextmenu.prevent.self="openCtxRoot($event)">
       <div v-if="filteredItems.length === 0" class="empty-state">
         <div class="empty-icon-well"><LineIcon name="folder" :size="22" /></div>
         <div>{{ items.length === 0 && !searchQuery.trim() ? '暂无文件' : '无匹配文件' }}</div>
@@ -116,11 +107,19 @@
 
       <!-- 模式 A：无边框融合 + 悬浮吸顶收起/展开 + 内部限高细滚动条 -->
       <template v-else-if="groupedView">
-        <div v-if="folderGroups.length > 1" class="group-summary-bar">
+        <div class="group-summary-bar">
           <span>{{ folderGroups.length }} 个目录 · {{ filteredItems.length }} 项</span>
-          <button type="button" class="link-action-btn" @click="toggleAllGroups">
-            {{ allGroupsExpanded ? '全部收起' : '全部展开' }}
-          </button>
+          <div class="summary-actions">
+            <button type="button" class="btn btn-sm btn-icon-only" title="新建文本文件" @click="onMenuNewText">
+              <LineIcon name="file-text" :size="14" />
+            </button>
+            <button type="button" class="btn btn-sm btn-icon-only" title="新建文件夹" @click="onMenuNewFolder">
+              <LineIcon name="folder-plus" :size="14" />
+            </button>
+            <button type="button" class="link-action-btn" @click="toggleAllGroups">
+              {{ allGroupsExpanded ? '全部收起' : '全部展开' }}
+            </button>
+          </div>
         </div>
 
         <CollapsibleFolderSection
@@ -134,12 +133,10 @@
           :expanded="isGroupExpanded(grp.key)"
           :constrain-height="grp.items.length > 7"
           :max-body-height="isSearchActive ? 360 : 288"
-          :creatable="true"
           :depth="grp.depth"
           :selected="selectedFolderKey === grp.key"
           @toggle="onFolderHeaderToggle(grp)"
-          @create="onCreateTextInFolder(grp)"
-          @create-folder="onCreateFolderInFolder(grp)"
+          @contextmenu="openCtxForFolder($event, grp)"
         >
           <template #icon>
             <LineIcon :name="grp.isManaged ? 'blocks' : 'folder'" :size="13" />
@@ -155,6 +152,7 @@
             }"
             :title="entry.item.resolvedPath"
             @click="$emit('select-item', entry.item.id)"
+            @contextmenu.prevent="openCtxForFile($event, entry)"
           >
             <span class="file-type-icon">
               <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
@@ -260,6 +258,19 @@
         </div>
       </template>
     </div>
+    <!-- 右键气泡菜单：在目标文件夹/文件同级处新建 -->
+    <div v-if="ctxMenu" class="ctx-overlay" @mousedown.self="ctxMenu = null" @contextmenu.prevent>
+      <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
+        <button type="button" class="action-menu-item" @click="ctxNewText">
+          <LineIcon name="file-text" :size="14" />
+          <span>新建文本文件</span>
+        </button>
+        <button type="button" class="action-menu-item" @click="ctxNewFolder">
+          <LineIcon name="folder-plus" :size="14" />
+          <span>新建文件夹</span>
+        </button>
+      </div>
+    </div>
   </aside>
 </template>
 
@@ -355,6 +366,9 @@ const emit = defineEmits<{
 const dragging = ref(false);
 const createdFolders = ref<CreatedFolder[]>([]);
 const selectedFolderKey = ref<string | null>(null);
+
+type CtxCreateTarget = { isManaged: boolean; dirPath: string; label: string };
+const ctxMenu = ref<{ x: number; y: number; target: CtxCreateTarget } | null>(null);
 const newMenuOpen = ref(false);
 const newEntryRef = ref<HTMLElement | null>(null);
 const groupedView = ref(true);
@@ -717,6 +731,41 @@ function onCreateFolderInFolder(grp: FolderGroupBucket) {
 function onFolderHeaderToggle(grp: FolderGroupBucket) {
   selectedFolderKey.value = grp.key;
   toggleGroupCollapse(grp.key);
+}
+
+function openCtxForFolder(e: MouseEvent, grp: FolderGroupBucket) {
+  e.preventDefault();
+  ctxMenu.value = {
+    x: e.clientX,
+    y: e.clientY,
+    target: { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label }
+  };
+}
+
+function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
+  e.preventDefault();
+  ctxMenu.value = {
+    x: e.clientX,
+    y: e.clientY,
+    target: { isManaged: entry.folder.isManaged, dirPath: entry.folder.dirPath, label: entry.folder.label }
+  };
+}
+
+function openCtxRoot(e: MouseEvent) {
+  e.preventDefault();
+  ctxMenu.value = { x: e.clientX, y: e.clientY, target: { isManaged: true, dirPath: "", label: "本地托管库" } };
+}
+
+function ctxNewText() {
+  const target = ctxMenu.value?.target;
+  ctxMenu.value = null;
+  if (target) emit("create-text", target);
+}
+
+function ctxNewFolder() {
+  const target = ctxMenu.value?.target;
+  ctxMenu.value = null;
+  if (target) emit("new-folder", target);
 }
 
 async function loadCreatedFolders() {
