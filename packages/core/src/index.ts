@@ -101,6 +101,7 @@ export {
 export {
   createVaultCustomFolder,
   createVaultTextFile,
+  deleteVaultCustomFolder,
   deleteVaultFile,
   expandVaultInputPaths,
   getBlobsDir,

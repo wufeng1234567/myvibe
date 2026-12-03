@@ -18,6 +18,12 @@
       @select-item="selectItem"
       @create-text="openNewTextFile"
       @new-folder="openNewFolder"
+      @open-item="openInSystem"
+      @reveal-item="locateInFolder"
+      @delete-item="removeAssetById"
+      @open-dir="openDirectoryInSystem"
+      @delete-folder="removeEmptyFolder"
+      @notify="notify"
     />
 
     <VaultDetailPane
@@ -634,15 +640,31 @@ async function confirmWebRelocate() {
   await executeSmartRelocate(detail.value.asset.id, targetPath);
 }
 
-async function removeCurrent() {
-  if (!detail.value) return;
-  const id = detail.value.asset.id;
+async function removeAssetById(id: string) {
   const deleted = await runWithErrorToast(notify, () => window.myvibe.deleteVaultFile(id));
   if (!deleted) return;
-  clearSelection();
+  if (selectedId.value === id) {
+    clearSelection();
+  }
   await reloadList();
   emit("refresh-status");
-  notify("已移除");
+  notify("已移除文件");
+}
+
+async function removeCurrent() {
+  if (!detail.value) return;
+  await removeAssetById(detail.value.asset.id);
+}
+
+async function openDirectoryInSystem(dirPath: string) {
+  await runWithErrorToast(notify, () => window.myvibe.openDirectory(dirPath));
+}
+
+async function removeEmptyFolder(key: string) {
+  const res = await runWithErrorToast(notify, () => window.myvibe.deleteFolder(key));
+  if (!res) return;
+  foldersVersion.value += 1;
+  notify(res.deleted ? "已移除空文件夹" : "未找到该空文件夹记录");
 }
 
 function onWindowKeyDown(e: KeyboardEvent) {

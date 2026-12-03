@@ -1508,6 +1508,80 @@ export function createVaultCustomFolder(
 }
 
 /**
+ * 移除已登记的空自定义文件夹（托管虚目录或空白外链子目录）：
+ * - 若文件夹下仍存在任何已入库文件，则拒绝移除以防误操作
+ * - 对物理存在的空外链目录顺便安全清理空壳文件夹（绝不递归删除非空目录）
+ */
+export function deleteVaultCustomFolder(
+  root: string,
+  key: string
+): { deleted: boolean; removedCount: number } {
+  const resolvedRoot = path.resolve(root);
+  const targetKey = String(key || "").trim().toLowerCase();
+  if (!targetKey) return { deleted: false, removedCount: 0 };
+
+  const list = listVaultCustomFolders(resolvedRoot);
+  const target = list.find((f) => f.key.toLowerCase() === targetKey);
+  if (!target) return { deleted: false, removedCount: 0 };
+
+  const db = getDatabase(resolvedRoot);
+  const normDir = (d: string) => d.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+
+  let toRemove: CreatedVaultFolder[];
+  if (target.sourceMode === "managed") {
+    const targetSub = normDir(target.dirPath);
+    const cntRow = db
+      .prepare("SELECT COUNT(*) AS cnt FROM assets WHERE kind = 'file' AND source_mode = 'managed' AND LOWER(title) LIKE ?")
+      .get(`${targetSub}/%`) as { cnt: number } | undefined;
+    if ((cntRow?.cnt || 0) > 0) {
+      throw new Error("该文件夹非空，请先移除内部文件");
+    }
+    toRemove = list.filter((f) => {
+      if (f.sourceMode !== "managed") return false;
+      const sub = normDir(f.dirPath);
+      return sub === targetSub || sub.startsWith(`${targetSub}/`);
+    });
+  } else {
+    const normAbs = (p: string) => path.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const targetAbsLow = normAbs(target.dirPath);
+    const linkedAssets = db
+      .prepare("SELECT file_path FROM assets WHERE kind = 'file' AND source_mode = 'linked'")
+      .all() as Array<{ file_path: string }>;
+    const hasChildAsset = linkedAssets.some((row) => {
+      const parentLow = normAbs(path.dirname(String(row.file_path || "")));
+      return parentLow === targetAbsLow || parentLow.startsWith(`${targetAbsLow}/`);
+    });
+    if (hasChildAsset) {
+      throw new Error("该文件夹非空，请先移除内部文件");
+    }
+    toRemove = list.filter((f) => {
+      if (f.sourceMode !== "linked") return false;
+      const fLow = normAbs(f.dirPath);
+      return fLow === targetAbsLow || fLow.startsWith(`${targetAbsLow}/`);
+    });
+
+    // 仅清理严格为空的物理外链目录（深层优先）
+    const orderedDirs = [...toRemove].sort((a, b) => b.dirPath.length - a.dirPath.length);
+    for (const f of orderedDirs) {
+      try {
+        if (fs.existsSync(f.dirPath) && fs.statSync(f.dirPath).isDirectory()) {
+          if (fs.readdirSync(f.dirPath).length === 0) {
+            fs.rmdirSync(f.dirPath);
+          }
+        }
+      } catch {
+        // 物理目录若被占用或权限不足，仅移除侧栏登记条目
+      }
+    }
+  }
+
+  const removeKeys = new Set(toRemove.map((f) => f.key.toLowerCase()));
+  const nextList = list.filter((f) => !removeKeys.has(f.key.toLowerCase()));
+  fs.writeFileSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(nextList), "utf8");
+  return { deleted: toRemove.length > 0, removedCount: toRemove.length };
+}
+
+/**
  * 使用系统原生离线 OCR 引擎对单个扫描件 PDF 或光栅图片提取文字，
  * 写入 `extracted_chunks` 并同步刷新 `fts_assets` 全文索引。
  */

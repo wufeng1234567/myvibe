@@ -63,6 +63,7 @@ export function ensureBrowserBridge(): void {
     getPendingOcrCount: () => postBridge(IPC_CHANNELS.VAULT_PENDING_OCR_COUNT),
     listFolders: () => postBridge(IPC_CHANNELS.FOLDERS_LIST),
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),
+    deleteFolder: (key) => postBridge(IPC_CHANNELS.FOLDERS_DELETE, key),
 
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),
@@ -105,6 +106,7 @@ export function ensureBrowserBridge(): void {
       postBridge(IPC_CHANNELS.SHELL_OPEN_WITH_APP, assetId, appPath),
     openAssetWithDialog: (assetId) => postBridge(IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG, assetId),
     revealAsset: (assetId) => postBridge(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
+    openDirectory: (dirPath) => postBridge(IPC_CHANNELS.SHELL_OPEN_DIR, dirPath),
     openDataDir: () => postBridge(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
     popupMenu: (menuKey, x, y) => postBridge(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
     pickFiles: () => postBridge(IPC_CHANNELS.DIALOG_PICK_FILES),

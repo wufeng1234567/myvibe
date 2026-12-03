@@ -77,6 +77,7 @@ const api = {
   listFolders: () => invokeIpc(IPC_CHANNELS.FOLDERS_LIST),
   createFolder: (...args: IpcContract[typeof IPC_CHANNELS.FOLDERS_CREATE]["args"]) =>
     invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),
+  deleteFolder: (key: string) => invokeIpc(IPC_CHANNELS.FOLDERS_DELETE, key),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
@@ -116,6 +117,7 @@ const api = {
   openAssetWithDialog: (assetId: string) =>
     invokeIpc(IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG, assetId),
   revealAsset: (assetId: string) => invokeIpc(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
+  openDirectory: (dirPath: string) => invokeIpc(IPC_CHANNELS.SHELL_OPEN_DIR, dirPath),
   openDataDir: () => invokeIpc(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
   popupMenu: (menuKey: AppMenuKey, x?: number, y?: number) =>
     invokeIpc(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),

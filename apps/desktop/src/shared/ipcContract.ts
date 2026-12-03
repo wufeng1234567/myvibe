@@ -54,6 +54,7 @@ export const IPC_CHANNELS = {
   VAULT_PENDING_OCR_COUNT: "vault:pendingOcrCount",
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
+  FOLDERS_DELETE: "folders:delete",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -76,6 +77,7 @@ export const IPC_CHANNELS = {
   SHELL_OPEN_WITH_APP: "shell:openWithApp",
   SHELL_OPEN_WITH_DIALOG: "shell:openWithDialog",
   SHELL_REVEAL_ASSET: "shell:revealAsset",
+  SHELL_OPEN_DIR: "shell:openDir",
   SHELL_OPEN_DATA_DIR: "shell:openDataDir",
   WINDOW_POPUP_MENU: "window:popupMenu",
   DIALOG_PICK_FILES: "dialog:pickFiles",
@@ -252,6 +254,10 @@ export interface IpcContract {
     args: [payload: { sourceMode: "managed" | "linked"; parentDirPath?: string; name: string }];
     result: CreatedFolder;
   };
+  [IPC_CHANNELS.FOLDERS_DELETE]: {
+    args: [key: string];
+    result: { deleted: boolean; removedCount: number };
+  };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];
     result: string[];
@@ -338,6 +344,10 @@ export interface IpcContract {
   };
   [IPC_CHANNELS.SHELL_REVEAL_ASSET]: {
     args: [assetId: string];
+    result: boolean;
+  };
+  [IPC_CHANNELS.SHELL_OPEN_DIR]: {
+    args: [dirPath: string];
     result: boolean;
   };
   [IPC_CHANNELS.SHELL_OPEN_DATA_DIR]: {

@@ -178,6 +178,7 @@ export function myvibeDevApiPlugin(): Plugin {
             }),
             [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),
             [IPC_CHANNELS.FOLDERS_CREATE]: (payload) => core.createVaultCustomFolder(root, payload),
+            [IPC_CHANNELS.FOLDERS_DELETE]: (key) => core.deleteVaultCustomFolder(root, key),
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,
@@ -243,6 +244,17 @@ export function myvibeDevApiPlugin(): Plugin {
                 return true;
               }
               throw new Error("请在桌面客户端中定位文件");
+            },
+            [IPC_CHANNELS.SHELL_OPEN_DIR]: (dirPath: string) => {
+              const abs = path.resolve(String(dirPath || ""));
+              if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+                throw new Error(`目标文件夹不存在或不可访问：${abs || "(未指定)"}`);
+              }
+              if (process.platform === "win32") {
+                spawn("explorer.exe", [abs], { detached: true, stdio: "ignore" }).unref();
+                return true;
+              }
+              throw new Error("请在桌面客户端中打开文件夹");
             },
             [IPC_CHANNELS.SHELL_OPEN_DATA_DIR]: () => {
               if (process.platform === "win32") {

@@ -29,6 +29,7 @@ import {
   createVaultTextFile,
   deleteBrick,
   deleteNote,
+  deleteVaultCustomFolder,
   deleteVaultFile,
   ensureNotesInitialized,
   ensureRepoInitialized,
@@ -708,6 +709,7 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.VAULT_PENDING_OCR_COUNT, () => ({ count: listPendingOcrVaultFiles(MYVIBE_HOME).length }));
   handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload) => createVaultCustomFolder(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.FOLDERS_DELETE, (key) => deleteVaultCustomFolder(MYVIBE_HOME, key));
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());
@@ -924,6 +926,18 @@ function registerIpcHandlers(): void {
       throw new Error(`原文件不存在或已移动：${info.resolvedPath}`);
     }
     shell.showItemInFolder(info.resolvedPath);
+    return true;
+  });
+
+  handleIpc(IPC_CHANNELS.SHELL_OPEN_DIR, async (dirPath) => {
+    const abs = path.resolve(String(dirPath || ""));
+    if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+      throw new Error(`目标文件夹不存在或不可访问：${abs || "(未指定)"}`);
+    }
+    const err = await shell.openPath(abs);
+    if (err) {
+      throw new Error(`无法打开文件夹：${err}`);
+    }
     return true;
   });
 

@@ -49,7 +49,7 @@
         :style="{ paddingLeft: `${26 + (node.depth + 1) * 16}px` }"
         :title="entry.item.resolvedPath"
         @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
-        @contextmenu.prevent="$emit('contextmenu-file', $event, entry)"
+        @contextmenu.prevent.stop="$emit('contextmenu-file', $event, entry)"
       >
         <span class="file-type-icon">
           <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />

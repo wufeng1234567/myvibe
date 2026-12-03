@@ -12,6 +12,10 @@ import {
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
   closeAllDatabases,
+  createVaultCustomFolder,
+  createVaultTextFile,
+  deleteVaultCustomFolder,
+  deleteVaultFile,
   exportMyVibeBundle,
   extractFileInBackground,
   generateFormattedFile,
@@ -777,5 +781,41 @@ describe("@myvibe/core v0.1.0", () => {
     assert.equal(hits.length, 1);
     assert.equal(hits[0].id, scanAsset.id);
     assert.equal(hits[0].matchedLocator, "Page 1 (OCR)");
+  });
+
+  it("creates and deletes empty custom folders while blocking removal when files still exist inside", async () => {
+    const root = makeTempDir("myvibe-custom-folders-");
+    const linkedParent = makeTempDir("myvibe-linked-folder-");
+
+    const emptyManaged = createVaultCustomFolder(root, {
+      sourceMode: "managed",
+      name: "临时空目录"
+    });
+    const emptyLinked = createVaultCustomFolder(root, {
+      sourceMode: "linked",
+      parentDirPath: linkedParent,
+      name: "空外链目录"
+    });
+    assert.equal(fs.existsSync(emptyLinked.dirPath), true);
+
+    const fileInManaged = await createVaultTextFile(root, {
+      sourceMode: "managed",
+      dirPath: emptyManaged.dirPath,
+      name: "notes.txt",
+      content: "inside folder"
+    });
+
+    // 非空托管文件夹不允许直接移除
+    assert.throws(() => deleteVaultCustomFolder(root, emptyManaged.key), /非空/);
+
+    // 移除内部文件后可以干净删除自定义空目录记录
+    deleteVaultFile(root, fileInManaged.id);
+    const delManaged = deleteVaultCustomFolder(root, emptyManaged.key);
+    assert.equal(delManaged.deleted, true);
+
+    // 空白外链目录应同时从磁盘移除空壳并清除登记
+    const delLinked = deleteVaultCustomFolder(root, emptyLinked.key);
+    assert.equal(delLinked.deleted, true);
+    assert.equal(fs.existsSync(emptyLinked.dirPath), false);
   });
 });

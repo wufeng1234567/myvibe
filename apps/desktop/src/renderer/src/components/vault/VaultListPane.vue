@@ -31,7 +31,7 @@
             :value="searchQuery"
             class="input"
             :class="{ 'has-clear': Boolean(searchQuery) }"
-            placeholder="搜索文件名、标签或文档正文内容..."
+            placeholder="搜索文件名、标签或正文..."
             @compositionstart="isComposing = true"
             @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onQueryInput(($event.target as HTMLInputElement).value)"
@@ -208,18 +208,79 @@
         </div>
       </template>
     </div>
-    <!-- 右键气泡菜单：挂载至 body 并限制视口边界，防止窄栏裁剪与底部溢出 -->
+    <!-- 右键气泡菜单：挂载至 body 并限制视口边界，按文件/文件夹/空白区分上下文操作 -->
     <Teleport to="body">
       <div v-if="ctxMenu" class="ctx-overlay" @mousedown.self="ctxMenu = null" @contextmenu.prevent>
         <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
-          <button type="button" class="action-menu-item" @click="ctxNewText">
-            <LineIcon name="file-text" :size="14" />
-            <span>新建文本文件</span>
-          </button>
-          <button type="button" class="action-menu-item" @click="ctxNewFolder">
-            <LineIcon name="folder-plus" :size="14" />
-            <span>新建文件夹</span>
-          </button>
+          <template v-if="ctxMenu.kind === 'file'">
+            <template v-if="ctxMenu.file.indexStatus !== 'missing_source'">
+              <button type="button" class="action-menu-item" @click="ctxOpenFile">
+                <LineIcon name="external" :size="14" />
+                <span>默认程序打开</span>
+              </button>
+              <button type="button" class="action-menu-item" @click="ctxRevealFile">
+                <LineIcon name="folder-open" :size="14" />
+                <span>打开所在文件夹</span>
+              </button>
+            </template>
+            <button type="button" class="action-menu-item" @click="ctxCopyPath(ctxMenu.file.resolvedPath, '已复制文件路径')">
+              <LineIcon name="clipboard" :size="14" />
+              <span>复制文件路径</span>
+            </button>
+            <div class="action-menu-sep" />
+            <button type="button" class="action-menu-item" @click="ctxNewText">
+              <LineIcon name="file-text" :size="14" />
+              <span>在此目录新建文本</span>
+            </button>
+            <button type="button" class="action-menu-item" @click="ctxNewFolder">
+              <LineIcon name="folder-plus" :size="14" />
+              <span>在此目录新建文件夹</span>
+            </button>
+            <div class="action-menu-sep" />
+            <button type="button" class="action-menu-item is-danger" @click="ctxDeleteFile">
+              <LineIcon name="trash" :size="14" />
+              <span>移除文件</span>
+            </button>
+          </template>
+
+          <template v-else-if="ctxMenu.kind === 'folder'">
+            <button type="button" class="action-menu-item" @click="ctxNewText">
+              <LineIcon name="file-text" :size="14" />
+              <span>新建文本文件</span>
+            </button>
+            <button type="button" class="action-menu-item" @click="ctxNewFolder">
+              <LineIcon name="folder-plus" :size="14" />
+              <span>新建文件夹</span>
+            </button>
+            <template v-if="!ctxMenu.target.isManaged && ctxMenu.target.dirPath">
+              <button type="button" class="action-menu-item" @click="ctxOpenDir">
+                <LineIcon name="folder-open" :size="14" />
+                <span>在资源管理器中打开</span>
+              </button>
+              <button type="button" class="action-menu-item" @click="ctxCopyPath(ctxMenu.target.dirPath, '已复制目录路径')">
+                <LineIcon name="clipboard" :size="14" />
+                <span>复制目录路径</span>
+              </button>
+            </template>
+            <template v-if="ctxMenu.canDeleteEmpty">
+              <div class="action-menu-sep" />
+              <button type="button" class="action-menu-item is-danger" @click="ctxDeleteEmptyFolder">
+                <LineIcon name="trash" :size="14" />
+                <span>移除此空文件夹</span>
+              </button>
+            </template>
+          </template>
+
+          <template v-else>
+            <button type="button" class="action-menu-item" @click="ctxNewText">
+              <LineIcon name="file-text" :size="14" />
+              <span>新建文本文件</span>
+            </button>
+            <button type="button" class="action-menu-item" @click="ctxNewFolder">
+              <LineIcon name="folder-plus" :size="14" />
+              <span>新建文件夹</span>
+            </button>
+          </template>
         </div>
       </div>
     </Teleport>
@@ -294,14 +355,43 @@ const emit = defineEmits<{
   (e: "upload-browser-files", files: File[]): void;
   (e: "select-item", id: string, matchedLocator?: string): void;
   (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
+  (e: "open-item", id: string): void;
+  (e: "reveal-item", id: string): void;
+  (e: "delete-item", id: string): void;
+  (e: "open-dir", dirPath: string): void;
+  (e: "delete-folder", key: string): void;
+  (e: "notify", msg: string, isError?: boolean): void;
 }>();
 
 const dragging = ref(false);
 const createdFolders = ref<CreatedFolder[]>([]);
+const createdFolderKeySet = computed(() => new Set(createdFolders.value.map((f) => f.key.toLowerCase())));
 const selectedFolderKey = ref<string | null>(null);
 
 type CtxCreateTarget = { isManaged: boolean; dirPath: string; label: string };
-const ctxMenu = ref<{ x: number; y: number; target: CtxCreateTarget } | null>(null);
+type CtxMenuState =
+  | {
+      x: number;
+      y: number;
+      kind: "file";
+      target: CtxCreateTarget;
+      file: { id: string; resolvedPath: string; indexStatus: VaultAsset["indexStatus"] };
+    }
+  | {
+      x: number;
+      y: number;
+      kind: "folder";
+      target: CtxCreateTarget;
+      folderKey: string;
+      canDeleteEmpty: boolean;
+    }
+  | {
+      x: number;
+      y: number;
+      kind: "root";
+      target: CtxCreateTarget;
+    };
+const ctxMenu = ref<CtxMenuState | null>(null);
 const newMenuOpen = ref(false);
 const newEntryRef = ref<HTMLElement | null>(null);
 const groupedView = ref(true);
@@ -860,39 +950,55 @@ function onFolderHeaderToggle(grp: FolderTreeNode) {
   toggleGroupCollapse(grp);
 }
 
-function clampCtxPos(clientX: number, clientY: number): { x: number; y: number } {
+function clampCtxPos(clientX: number, clientY: number, menuHeight = 140): { x: number; y: number } {
   const w = typeof window !== "undefined" ? window.innerWidth : 1280;
   const h = typeof window !== "undefined" ? window.innerHeight : 800;
   return {
-    x: Math.max(8, Math.min(clientX, w - 188)),
-    y: Math.max(8, Math.min(clientY, h - 92))
+    x: Math.max(8, Math.min(clientX, w - 196)),
+    y: Math.max(8, Math.min(clientY, h - menuHeight))
   };
 }
 
 function openCtxForFolder(e: MouseEvent, grp: FolderTreeNode) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY);
+  const canDeleteEmpty = grp.totalCount === 0 && createdFolderKeySet.value.has(grp.key.toLowerCase());
+  const estHeight = 96 + (!grp.isManaged && grp.dirPath ? 68 : 0) + (canDeleteEmpty ? 42 : 0);
+  const pos = clampCtxPos(e.clientX, e.clientY, estHeight);
   ctxMenu.value = {
     x: pos.x,
     y: pos.y,
-    target: { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label }
+    kind: "folder",
+    target: { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label },
+    folderKey: grp.key,
+    canDeleteEmpty
   };
 }
 
 function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY);
+  const pos = clampCtxPos(e.clientX, e.clientY, 248);
   ctxMenu.value = {
     x: pos.x,
     y: pos.y,
-    target: { isManaged: entry.folder.isManaged, dirPath: entry.folder.dirPath, label: entry.folder.label }
+    kind: "file",
+    target: { isManaged: entry.folder.isManaged, dirPath: entry.folder.dirPath, label: entry.folder.label },
+    file: {
+      id: entry.item.id,
+      resolvedPath: entry.item.resolvedPath,
+      indexStatus: entry.item.indexStatus
+    }
   };
 }
 
 function openCtxRoot(e: MouseEvent) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY);
-  ctxMenu.value = { x: pos.x, y: pos.y, target: { isManaged: true, dirPath: "", label: "本地托管库" } };
+  const pos = clampCtxPos(e.clientX, e.clientY, 96);
+  ctxMenu.value = {
+    x: pos.x,
+    y: pos.y,
+    kind: "root",
+    target: { isManaged: true, dirPath: "", label: "本地托管库" }
+  };
 }
 
 function ctxNewText() {
@@ -905,6 +1011,46 @@ function ctxNewFolder() {
   const target = ctxMenu.value?.target;
   ctxMenu.value = null;
   if (target) emit("new-folder", target);
+}
+
+function ctxOpenFile() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "file") emit("open-item", m.file.id);
+}
+
+function ctxRevealFile() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "file") emit("reveal-item", m.file.id);
+}
+
+function ctxDeleteFile() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "file") emit("delete-item", m.file.id);
+}
+
+function ctxOpenDir() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "folder" && m.target.dirPath) emit("open-dir", m.target.dirPath);
+}
+
+function ctxDeleteEmptyFolder() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "folder") emit("delete-folder", m.folderKey);
+}
+
+async function ctxCopyPath(text: string, okMsg: string) {
+  ctxMenu.value = null;
+  try {
+    await navigator.clipboard.writeText(text);
+    emit("notify", okMsg);
+  } catch {
+    emit("notify", "剪贴板写入失败", true);
+  }
 }
 
 async function loadCreatedFolders() {
