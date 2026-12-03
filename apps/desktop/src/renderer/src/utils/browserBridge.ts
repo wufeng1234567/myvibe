@@ -61,6 +61,7 @@ export function ensureBrowserBridge(): void {
     pickOpenerApp: (ext, setDefault = false) =>
       postBridge(IPC_CHANNELS.OPENERS_PICK_APP, ext, setDefault),
     setDefaultOpener: (appPath, ext) => postBridge(IPC_CHANNELS.OPENERS_SET_DEFAULT, appPath, ext),
+    quickDefaultOpener: async () => ({ ext: "", appName: "系统默认打开", isCustom: false }),
     resolveOpenWith: async (assetId) => {
       // 纯浏览器调试环境无原生文件图标能力，仅提供「系统默认关联」兜底候选
       const systemOnly = {

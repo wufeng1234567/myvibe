@@ -48,6 +48,7 @@ export const IPC_CHANNELS = {
   OPENERS_PICK_APP: "openers:pickApp",
   OPENERS_SET_DEFAULT: "openers:setDefault",
   OPENERS_RESOLVE: "openers:resolve",
+  OPENERS_QUICK_DEFAULT: "openers:quickDefault",
   BRICKS_LIST: "bricks:list",
   BRICKS_GET: "bricks:get",
   BRICKS_PUBLISH: "bricks:publish",
@@ -96,6 +97,14 @@ export interface OpenWithResolveResult {
   ext: string;
   default: OpenerOption;
   options: OpenerOption[];
+}
+
+/** 轻量默认打开方式（不触发注册表枚举，仅用于主按钮图标/名称的快速回显） */
+export interface QuickDefaultOpener {
+  ext: string;
+  appName: string;
+  iconDataUrl?: string;
+  isCustom: boolean;
 }
 
 export interface IpcContract {
@@ -194,6 +203,10 @@ export interface IpcContract {
   [IPC_CHANNELS.OPENERS_RESOLVE]: {
     args: [assetId: string];
     result: OpenWithResolveResult;
+  };
+  [IPC_CHANNELS.OPENERS_QUICK_DEFAULT]: {
+    args: [assetId: string];
+    result: QuickDefaultOpener;
   };
   [IPC_CHANNELS.BRICKS_LIST]: {
     args: [opts?: { query?: string; category?: string }];

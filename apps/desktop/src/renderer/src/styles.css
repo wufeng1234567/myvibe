@@ -2074,6 +2074,27 @@ body,
   padding: 1px 5px;
   border-radius: 999px;
 }
+.open-split-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  font-size: 12px;
+  color: var(--text-3, #8c929f);
+}
+.open-split-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(22, 29, 41, 0.18);
+  border-top-color: var(--text-2, #585e6a);
+  animation: open-split-spin 0.7s linear infinite;
+}
+@keyframes open-split-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 
 /* 醒目低噪的搜索关键词高亮标记 */
 mark.hl-mark {

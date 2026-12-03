@@ -47,6 +47,7 @@
             v-else
             :asset-id="detail.asset.id"
             :ext="detail.asset.ext"
+            :fallback-icon="getFileCategoryIcon(detail.asset.category)"
             @open-default="$emit('open-asset', detail.asset.id)"
             @open-with-app="$emit('open-with-app', $event)"
             @pick-custom="$emit('pick-custom-app')"

@@ -65,7 +65,8 @@ import {
   type IpcChannel,
   type IpcContract,
   type OpenerOption,
-  type OpenWithResolveResult
+  type OpenWithResolveResult,
+  type QuickDefaultOpener
 } from "../shared/ipcContract.js";
 import {
   launchFileWithApplication,
@@ -348,7 +349,7 @@ interface SystemOpenerApp {
 }
 
 const systemOpenersCache = new Map<string, { ts: number; list: SystemOpenerApp[] }>();
-const SYSTEM_OPENERS_TTL_MS = 30_000;
+const SYSTEM_OPENERS_TTL_MS = 300_000;
 
 /**
  * 枚举 Windows 上「能打开某后缀」的应用（等价于资源管理器「打开方式」列表）：
@@ -618,6 +619,22 @@ function registerIpcHandlers(): void {
     options.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
     const defaultOption = options.find((opt) => opt.isDefault) || options[0];
     return { ext: info.ext, default: defaultOption, options };
+  });
+  // 轻量默认打开方式：只用「用户首选程序」或「文件关联图标」，不触发注册表枚举与 PowerShell，避免选中文件即卡顿
+  handleIpc(IPC_CHANNELS.OPENERS_QUICK_DEFAULT, async (assetId): Promise<QuickDefaultOpener> => {
+    const info = getVaultAssetPath(MYVIBE_HOME, assetId);
+    const ext = (info.ext || "").toLowerCase();
+    const preferred = getPreferredOpenerForExt(MYVIBE_HOME, ext);
+    if (preferred) {
+      return {
+        ext: info.ext,
+        appName: preferred.appName,
+        iconDataUrl: await getFileIconDataUrl(preferred.appPath),
+        isCustom: true
+      };
+    }
+    const icon = info.exists ? await getFileIconDataUrl(info.resolvedPath) : undefined;
+    return { ext: info.ext, appName: "系统默认打开", iconDataUrl: icon, isCustom: false };
   });
 
   // --- 模块一：代码轮子与四层笔记 ---
