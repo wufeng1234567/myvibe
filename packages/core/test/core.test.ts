@@ -961,6 +961,17 @@ describe("@myvibe/core v0.1.0", () => {
       });
       assert.equal((lastChatBody as Record<string, unknown> | null)?.reasoning_effort, undefined);
 
+      // 按模型持久化保留的思考强度应在未显式传参时自动生效，且支持传空字符串清除
+      saveAiGatewayConfig(root, { modelReasoningEfforts: { "auto/glm-5.1": "high" } });
+      assert.equal(getAiGatewayConfig(root).modelReasoningEfforts?.["auto/glm-5.1"], "high");
+      await invokeGatewayChat(root, {
+        model: "auto/glm-5.1",
+        messages: [{ role: "user", content: "test-saved-effort" }]
+      });
+      assert.equal((lastChatBody as Record<string, unknown> | null)?.reasoning_effort, "high");
+      saveAiGatewayConfig(root, { modelReasoningEfforts: { "auto/glm-5.1": "" } });
+      assert.equal(getAiGatewayConfig(root).modelReasoningEfforts?.["auto/glm-5.1"], undefined);
+
       // 多轮图文历史追问应完整透传首轮 image_url 与后续纯文本轮次
       const multiTurnRes = await invokeGatewayChat(root, {
         model: "workbuddy/glm-5v-turbo",

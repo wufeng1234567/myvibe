@@ -34,6 +34,17 @@ export function getGatewayConfigPath(root: string): string {
   return path.join(path.resolve(root), GATEWAY_CONFIG_FILENAME);
 }
 
+function parseReasoningEffortsMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = String(k || "").trim();
+    const val = typeof v === "string" ? v.trim() : "";
+    if (key && val) out[key] = val;
+  }
+  return out;
+}
+
 export function getAiGatewayConfig(root: string): AiGatewayConfig {
   const envBase = process.env.MYVIBE_AI_BASE_URL || process.env.OPENAI_BASE_URL || DEFAULT_MAGPIE_BASE_URL;
   const envKey = process.env.MYVIBE_AI_API_KEY || process.env.OPENAI_API_KEY || DEFAULT_MAGPIE_API_KEY;
@@ -43,6 +54,7 @@ export function getAiGatewayConfig(root: string): AiGatewayConfig {
     apiKey: envKey,
     defaultTextModel: DEFAULT_MAGPIE_MODEL,
     defaultVisionModel: DEFAULT_MAGPIE_MODEL,
+    modelReasoningEfforts: {},
     timeoutMs: 90_000,
     updatedAt: ""
   };
@@ -64,6 +76,7 @@ export function getAiGatewayConfig(root: string): AiGatewayConfig {
         typeof parsed.defaultVisionModel === "string" && parsed.defaultVisionModel.trim()
           ? parsed.defaultVisionModel.trim()
           : defaults.defaultVisionModel,
+      modelReasoningEfforts: parseReasoningEffortsMap(parsed.modelReasoningEfforts),
       timeoutMs:
         typeof parsed.timeoutMs === "number" && Number.isFinite(parsed.timeoutMs)
           ? Math.min(300_000, Math.max(5_000, Math.round(parsed.timeoutMs)))
@@ -80,6 +93,16 @@ export function saveAiGatewayConfig(root: string, patch: Partial<AiGatewayConfig
   fs.mkdirSync(resolvedRoot, { recursive: true });
   const prev = getAiGatewayConfig(resolvedRoot);
   const nextBase = patch.baseUrl !== undefined ? normalizeGatewayBaseUrl(patch.baseUrl) : prev.baseUrl;
+  const mergedEfforts: Record<string, string> = { ...(prev.modelReasoningEfforts || {}) };
+  if (patch.modelReasoningEfforts && typeof patch.modelReasoningEfforts === "object") {
+    for (const [k, v] of Object.entries(patch.modelReasoningEfforts)) {
+      const key = String(k || "").trim();
+      if (!key) continue;
+      const val = typeof v === "string" ? v.trim() : "";
+      if (val) mergedEfforts[key] = val;
+      else delete mergedEfforts[key];
+    }
+  }
   const next: AiGatewayConfig = {
     preset: patch.preset ?? (nextBase.includes(":3425") ? "magpie" : prev.preset),
     baseUrl: nextBase,
@@ -95,6 +118,7 @@ export function saveAiGatewayConfig(root: string, patch: Partial<AiGatewayConfig
       patch.defaultVisionModel !== undefined
         ? patch.defaultVisionModel.trim() || prev.defaultVisionModel
         : prev.defaultVisionModel,
+    modelReasoningEfforts: mergedEfforts,
     timeoutMs:
       patch.timeoutMs !== undefined && Number.isFinite(patch.timeoutMs)
         ? Math.min(300_000, Math.max(5_000, Math.round(patch.timeoutMs)))

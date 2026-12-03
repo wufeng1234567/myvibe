@@ -27,12 +27,27 @@
         <select
           :value="overview?.config.reflectionModel || ''"
           class="vision-model-select"
-          title="后台睡眠反刍专用网关模型"
+          title="选择用于后台睡眠反刍分析用户画像的模型"
           @change="changeReflectionModel(($event.target as HTMLSelectElement).value)"
         >
-          <option value="">提炼模型：跟随默认文本模型</option>
+          <option value="">
+            画像模型：跟随默认文本 ({{ aiConfig?.defaultTextModel || '未设置' }})
+          </option>
           <option v-for="m in textModels" :key="m.id" :value="m.id">
-            {{ m.displayName }} ({{ m.id }})
+            画像模型：{{ m.displayName }} ({{ m.id }})
+          </option>
+        </select>
+
+        <select
+          v-if="activePersonaModelObj && activePersonaModelObj.reasoningLevels.length > 0"
+          :value="activePersonaEffort"
+          class="vision-model-select"
+          title="配置并保留当前画像分析模型的思考强度"
+          @change="changePersonaEffort(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">默认思考强度</option>
+          <option v-for="lv in activePersonaModelObj.reasoningLevels" :key="lv" :value="lv">
+            思考：{{ lv }}
           </option>
         </select>
       </div>
@@ -286,13 +301,14 @@
  * - 展示待反刍队列、网关报错排障告警与白盒 Markdown（PROFILE.md / OBSERVATIONS.md）直编
  */
 import type {
+  AiGatewayConfig,
   GatewayModelInfo,
   PersonaDimension,
   PersonaGatewayErrorCode,
   PersonaOverview,
   PersonaSignalKind
 } from "@myvibe/core";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
@@ -309,7 +325,21 @@ const emit = defineEmits<{
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const overview = ref<PersonaOverview | null>(null);
+const aiConfig = ref<AiGatewayConfig | null>(null);
 const textModels = ref<GatewayModelInfo[]>([]);
+
+const effectivePersonaModelId = computed(
+  () => overview.value?.config.reflectionModel || aiConfig.value?.defaultTextModel || ""
+);
+const activePersonaModelObj = computed(
+  () => textModels.value.find((m) => m.id === effectivePersonaModelId.value) || null
+);
+const activePersonaEffort = computed(() => {
+  const id = activePersonaModelObj.value?.id;
+  if (!id) return "";
+  const saved = aiConfig.value?.modelReasoningEfforts?.[id] || "";
+  return activePersonaModelObj.value?.reasoningLevels.includes(saved) ? saved : "";
+});
 const leftTab = ref<"candidates" | "inbox" | "excluded">("candidates");
 const profileRawEdit = ref(false);
 const obsRawEdit = ref(false);
@@ -364,10 +394,14 @@ function formatGatewayErrorCode(code: PersonaGatewayErrorCode): string {
 }
 
 async function reload() {
-  const ov = await runWithErrorToast(notify, () => window.myvibe.getPersonaOverview());
+  const [ov, cfg] = await Promise.all([
+    runWithErrorToast(notify, () => window.myvibe.getPersonaOverview()),
+    window.myvibe.getAiConfig().catch(() => null)
+  ]);
   if (ov) syncDrafts(ov);
+  if (cfg) aiConfig.value = cfg;
   void window.myvibe
-    .listGatewayModels({ forceRefresh: false, timeoutMs: 2000 })
+    .listGatewayModels({ forceRefresh: false, timeoutMs: 8000 })
     .then((cat) => {
       if (cat?.ok) textModels.value = cat.models;
     })
@@ -399,8 +433,20 @@ async function changeCaptureMode(mode: "auto" | "review") {
 async function changeReflectionModel(modelId: string) {
   await patchConfig(
     { reflectionModel: modelId },
-    modelId ? `已绑定画像反刍模型：${modelId}` : "已切换为跟随默认文本模型"
+    modelId ? `已绑定画像分析模型：${modelId}` : "已切换为跟随默认文本模型"
   );
+}
+
+async function changePersonaEffort(level: string) {
+  const modelId = activePersonaModelObj.value?.id;
+  if (!modelId) return;
+  const saved = await runWithErrorToast(notify, () =>
+    window.myvibe.saveAiConfig(toIpcPlain({ modelReasoningEfforts: { [modelId]: level } }))
+  );
+  if (saved) {
+    aiConfig.value = saved;
+    notify(level ? `已保留画像模型思考强度：${level}` : "已恢复默认思考强度");
+  }
 }
 
 async function triggerReflectNow() {

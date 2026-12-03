@@ -1377,7 +1377,12 @@ body,
 .btn-icon-only {
   flex: none !important;
   width: 30px;
+  height: 30px;
   padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
 }
 
 .input-compact {
@@ -2743,9 +2748,9 @@ mark.hl-mark.is-current {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
+  padding: 5px 6px 5px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--bg-canvas);
 }
 
@@ -2803,8 +2808,14 @@ mark.hl-mark.is-current {
 .gateway-status-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex: none;
+}
+
+.gateway-status-actions .btn-icon-only {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
 }
 
 .gateway-config-drawer {

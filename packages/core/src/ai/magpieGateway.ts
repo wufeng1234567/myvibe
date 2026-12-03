@@ -358,7 +358,8 @@ export async function invokeGatewayChat(
     }
   }
 
-  let effectiveReasoningEffort = req.reasoningEffort?.trim() || undefined;
+  let effectiveReasoningEffort =
+    req.reasoningEffort?.trim() || cfg.modelReasoningEfforts?.[modelId]?.trim() || undefined;
   if (effectiveReasoningEffort && matchedModel) {
     if (matchedModel.reasoningLevels.length === 0) {
       // 该模型未声明可调推理档位时自动忽略 reasoning_effort，防止上游报 HTTP 400

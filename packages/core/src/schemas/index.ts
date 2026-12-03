@@ -283,6 +283,8 @@ export interface AiGatewayConfig {
   apiKey: string;
   defaultTextModel: string;
   defaultVisionModel: string;
+  /** 按模型 ID 持久化保留的思考强度（reasoning_effort），空字符串或缺失表示使用模型默认 */
+  modelReasoningEfforts?: Record<string, string>;
   timeoutMs: number;
   updatedAt: string;
 }

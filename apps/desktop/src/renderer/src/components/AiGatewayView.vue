@@ -18,7 +18,7 @@
               title="网关接入配置"
               @click="configExpanded = !configExpanded"
             >
-              <LineIcon name="wrench" :size="14" />
+              <LineIcon name="wrench" :size="16" />
             </button>
             <button
               type="button"
@@ -27,7 +27,7 @@
               title="从网关同步模型列表"
               @click="loadCatalog(true)"
             >
-              <LineIcon name="refresh" :size="14" />
+              <LineIcon name="refresh" :size="16" />
             </button>
           </div>
         </div>
@@ -59,7 +59,7 @@
                 :title="showApiKey ? '隐藏密钥' : '显示密钥'"
                 @click="showApiKey = !showApiKey"
               >
-                <LineIcon name="eye" :size="14" />
+                <LineIcon name="eye" :size="16" />
               </button>
             </div>
           </div>
@@ -166,10 +166,13 @@
             <span v-if="m.supportsImage" class="capability-tag is-vision">图</span>
             <span v-if="m.supportsVideo" class="capability-tag is-video">视频</span>
             <span v-if="m.supportsPdf" class="capability-tag is-pdf">PDF</span>
-            <span v-if="m.supportsReasoning" class="capability-tag">推理</span>
+            <span v-if="m.supportsReasoning" class="capability-tag">
+              {{ config.modelReasoningEfforts?.[m.id] ? `推理:${config.modelReasoningEfforts[m.id]}` : '推理' }}
+            </span>
             <span v-if="m.contextWindow" class="capability-tag">{{ formatCtx(m.contextWindow) }}</span>
             <span v-if="config.defaultVisionModel === m.id" class="capability-tag is-default">默认多模态</span>
             <span v-if="config.defaultTextModel === m.id" class="capability-tag is-default">默认文本</span>
+            <span v-if="effectivePersonaModelId === m.id" class="capability-tag is-default">画像分析</span>
           </div>
         </div>
       </div>
@@ -218,6 +221,14 @@
               @click="bindDefaultModel('text', selectedModel.id)"
             >
               <span>{{ config.defaultTextModel === selectedModel.id ? '当前默认文本' : '设为默认文本' }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :disabled="personaReflectionModel === selectedModel.id"
+              @click="bindPersonaModel(selectedModel.id)"
+            >
+              <span>{{ effectivePersonaModelId === selectedModel.id ? '当前画像分析' : '设为画像分析' }}</span>
             </button>
           </div>
         </div>
@@ -268,7 +279,8 @@
                     v-if="selectedModel.reasoningLevels.length > 0"
                     v-model="reasoningEffort"
                     class="vision-model-select"
-                    title="选择推理强度 (reasoning_effort)"
+                    title="选择并持久化保留该模型的思考强度 (reasoning_effort)"
+                    @change="onReasoningEffortChange"
                   >
                     <option value="">默认推理</option>
                     <option v-for="lv in selectedModel.reasoningLevels" :key="lv" :value="lv">
@@ -440,9 +452,14 @@ const config = ref<AiGatewayConfig>({
   apiKey: "magpie",
   defaultTextModel: "workbuddy/deepseek-v4.1-flash",
   defaultVisionModel: "workbuddy/deepseek-v4.1-flash",
+  modelReasoningEfforts: {},
   timeoutMs: 90_000,
   updatedAt: ""
 });
+const personaReflectionModel = ref("");
+const effectivePersonaModelId = computed(
+  () => personaReflectionModel.value || config.value.defaultTextModel
+);
 const configDraft = reactive({
   baseUrl: "http://127.0.0.1:3425/v1",
   apiKey: "magpie"
@@ -546,13 +563,24 @@ function onCompositionEnd(val: string) {
   activeQuery.value = val;
 }
 
+function syncReasoningEffortForModel(id: string | null) {
+  if (!id) {
+    reasoningEffort.value = "";
+    return;
+  }
+  const saved = config.value.modelReasoningEfforts?.[id] || "";
+  const modelObj = models.value.find((m) => m.id === id);
+  reasoningEffort.value =
+    saved && (!modelObj || modelObj.reasoningLevels.includes(saved)) ? saved : "";
+}
+
 function selectModel(id: string) {
   if (selectedModelId.value !== id) {
     activeChatSeq += 1;
     sendingTest.value = false;
     selectedModelId.value = id;
     chatHistory.value = [];
-    reasoningEffort.value = "";
+    syncReasoningEffortForModel(id);
     clearAttachments();
   }
 }
@@ -589,7 +617,14 @@ async function loadConfig() {
     config.value = cfg;
     configDraft.baseUrl = cfg.baseUrl;
     configDraft.apiKey = cfg.apiKey;
+    syncReasoningEffortForModel(selectedModelId.value);
   }
+  void window.myvibe
+    .getPersonaOverview()
+    .then((ov) => {
+      personaReflectionModel.value = ov.config.reflectionModel || "";
+    })
+    .catch(() => {});
 }
 
 async function loadCatalog(forceRefresh = false) {
@@ -608,6 +643,7 @@ async function loadCatalog(forceRefresh = false) {
       const preferred =
         res.models.find((m) => m.id === config.value.defaultVisionModel) || res.models[0];
       selectedModelId.value = preferred.id;
+      syncReasoningEffortForModel(preferred.id);
     }
     if (forceRefresh && res.ok) {
       notify(`已同步 ${res.totalCount} 个模型（多模态 ${res.multimodalCount} · 纯文本 ${res.textOnlyCount}）`);
@@ -643,10 +679,33 @@ async function saveAndSyncConfig() {
 
 async function bindDefaultModel(kind: "vision" | "text", modelId: string) {
   const patch = kind === "vision" ? { defaultVisionModel: modelId } : { defaultTextModel: modelId };
-  const saved = await runWithErrorToast(notify, () => window.myvibe.saveAiConfig(patch));
+  const saved = await runWithErrorToast(notify, () => window.myvibe.saveAiConfig(toIpcPlain(patch)));
   if (saved) {
     config.value = saved;
     notify(kind === "vision" ? `已设为默认多模态模型：${modelId}` : `已设为默认文本模型：${modelId}`);
+  }
+}
+
+async function bindPersonaModel(modelId: string) {
+  const ov = await runWithErrorToast(notify, () =>
+    window.myvibe.savePersonaConfig(toIpcPlain({ reflectionModel: modelId }))
+  );
+  if (ov) {
+    personaReflectionModel.value = ov.config.reflectionModel || modelId;
+    notify(`已设为开发画像分析模型：${modelId}`);
+  }
+}
+
+async function onReasoningEffortChange() {
+  if (!selectedModel.value) return;
+  const modelId = selectedModel.value.id;
+  const nextLevel = reasoningEffort.value;
+  const saved = await runWithErrorToast(notify, () =>
+    window.myvibe.saveAiConfig(toIpcPlain({ modelReasoningEfforts: { [modelId]: nextLevel } }))
+  );
+  if (saved) {
+    config.value = saved;
+    notify(nextLevel ? `已保留思考强度：${nextLevel}` : "已恢复默认思考强度");
   }
 }
 
