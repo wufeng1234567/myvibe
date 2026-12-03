@@ -15,6 +15,7 @@
       @submit-paths="inspectAndQueuePaths"
       @upload-browser-files="ingestBrowserFiles"
       @select-item="selectItem"
+      @create-text="openNewTextFile"
     />
 
     <VaultDetailPane
@@ -64,6 +65,13 @@
       @open-system-default="openCurrentWithSystemDefault"
       @toggle-default="setPreferredAppForExt"
     />
+
+    <NewTextFileModal
+      :visible="newFileOpen"
+      :target-label="newFileTarget?.label || ''"
+      @close="newFileOpen = false"
+      @confirm="doCreateNewTextFile"
+    />
   </div>
 </template>
 
@@ -80,6 +88,7 @@ import VaultDetailPane from "./vault/VaultDetailPane.vue";
 import VaultIngestModal from "./vault/VaultIngestModal.vue";
 import VaultListPane, { type VaultDisplayItem } from "./vault/VaultListPane.vue";
 import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
+import NewTextFileModal from "./vault/NewTextFileModal.vue";
 
 const emit = defineEmits<{
   (e: "refresh-status"): void;
@@ -107,6 +116,8 @@ const pendingFolderCount = ref(0);
 
 const openerModalVisible = ref(false);
 const customOpeners = ref<CustomOpenerApp[]>([]);
+const newFileOpen = ref(false);
+const newFileTarget = ref<{ isManaged: boolean; dirPath: string; label: string } | null>(null);
 let reloadSeq = 0;
 
 function clearSelection() {
@@ -149,8 +160,31 @@ async function selectItem(id: string) {
   companionTagsText.value = (res.asset.tags || []).join(", ");
 }
 
-async function inspectAndQueuePaths(rawPaths: string[]) {
-  const cleaned = rawPaths.map((s) => s.trim()).filter(Boolean);
+function openNewTextFile(target: { isManaged: boolean; dirPath: string; label: string }) {
+  newFileTarget.value = target;
+  newFileOpen.value = true;
+}
+
+async function doCreateNewTextFile(name: string) {
+  const target = newFileTarget.value;
+  if (!target) return;
+  const asset = await runWithErrorToast(notify, () =>
+    window.myvibe.createVaultTextFile({
+      sourceMode: target.isManaged ? "managed" : "linked",
+      dirPath: target.dirPath,
+      name
+    })
+  );
+  if (!asset) return;
+  newFileOpen.value = false;
+  await reloadList();
+  emit("refresh-status");
+  await selectItem(asset.id);
+  editingInline.value = true;
+  notify(`已新建：${asset.title}`);
+}
+
+async function inspectAndQueuePaths(rawPaths: string[]) {  const cleaned = rawPaths.map((s) => s.trim()).filter(Boolean);
   if (cleaned.length === 0) return;
 
   const summary = await runWithErrorToast(notify, () => window.myvibe.inspectPaths(cleaned));

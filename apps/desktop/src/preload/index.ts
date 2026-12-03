@@ -51,6 +51,8 @@ const api = {
     invokeIpc(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
   relocateVaultFile: (id: string, newPath: string) => invokeIpc(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
   deleteVaultFile: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DELETE, id),
+  createVaultTextFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_CREATE_TEXT]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),

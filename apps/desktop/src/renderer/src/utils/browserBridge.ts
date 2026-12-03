@@ -55,6 +55,7 @@ export function ensureBrowserBridge(): void {
       postBridge(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
     relocateVaultFile: (id, newPath) => postBridge(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
     deleteVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_DELETE, id),
+    createVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
 
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),

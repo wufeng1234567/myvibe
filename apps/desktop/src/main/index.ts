@@ -23,6 +23,7 @@ import {
   CORE_VERSION,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
+  createVaultTextFile,
   closeAllDatabases,
   deleteBrick,
   deleteNote,
@@ -681,6 +682,7 @@ function registerIpcHandlers(): void {
   );
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE, (id, newPath) => relocateVaultFile(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createVaultTextFile(MYVIBE_HOME, payload));
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());

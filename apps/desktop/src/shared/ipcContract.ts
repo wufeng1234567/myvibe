@@ -43,6 +43,7 @@ export const IPC_CHANNELS = {
   VAULT_SAVE_COMPANION: "vault:saveCompanion",
   VAULT_RELOCATE: "vault:relocate",
   VAULT_DELETE: "vault:delete",
+  VAULT_CREATE_TEXT: "vault:createText",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -192,6 +193,17 @@ export interface IpcContract {
   [IPC_CHANNELS.VAULT_DELETE]: {
     args: [id: string];
     result: { deleted: string };
+  };
+  [IPC_CHANNELS.VAULT_CREATE_TEXT]: {
+    args: [
+      payload: {
+        sourceMode: SourceMode;
+        dirPath?: string;
+        name: string;
+        content?: string;
+      }
+    ];
+    result: VaultAsset;
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];

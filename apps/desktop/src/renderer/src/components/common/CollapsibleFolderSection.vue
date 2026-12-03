@@ -1,11 +1,14 @@
 <template>
   <section class="cfs-section" :class="{ 'is-expanded': expanded }">
     <!-- 悬浮吸顶公共折叠头（向下滚动时始终吸附于视口顶部，一眼可见「收起 / 展开」控件） -->
-    <button
-      type="button"
+    <div
       class="cfs-header"
+      role="button"
+      tabindex="0"
       :title="hint || title"
       @click="$emit('toggle')"
+      @keydown.enter.prevent="$emit('toggle')"
+      @keydown.space.prevent="$emit('toggle')"
     >
       <span class="cfs-chevron" aria-hidden="true">
         <svg
@@ -28,8 +31,19 @@
       <span class="cfs-title">{{ title }}</span>
       <span v-if="badgeText" class="cfs-badge" :class="`tone-${badgeTone}`">{{ badgeText }}</span>
       <span v-if="typeof count === 'number'" class="cfs-count">{{ count }}</span>
+      <button
+        v-if="creatable"
+        type="button"
+        class="cfs-create"
+        title="在此文件夹新建文本文件"
+        @click.stop="$emit('create')"
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </button>
       <span class="cfs-toggle-pill">{{ expanded ? '收起' : '展开' }}</span>
-    </button>
+    </div>
 
     <!-- 内部文件列表容器：多文件时限制最大高度并启用隐形悬停细滚动条 -->
     <div
@@ -60,6 +74,7 @@ withDefaults(
     expanded: boolean;
     constrainHeight?: boolean;
     maxBodyHeight?: number;
+    creatable?: boolean;
   }>(),
   {
     hint: "",
@@ -67,12 +82,14 @@ withDefaults(
     badgeText: "",
     badgeTone: "muted",
     constrainHeight: false,
-    maxBodyHeight: 288
+    maxBodyHeight: 288,
+    creatable: false
   }
 );
 
 defineEmits<{
   (e: "toggle"): void;
+  (e: "create"): void;
 }>();
 </script>
 
@@ -155,6 +172,26 @@ defineEmits<{
   font-size: 11px;
   font-weight: 500;
   color: var(--text-3, #8c929f);
+}
+
+.cfs-create {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3, #8c929f);
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.cfs-create:hover {
+  background: rgba(22, 29, 41, 0.08);
+  color: var(--text-1, #121721);
 }
 
 .cfs-toggle-pill {

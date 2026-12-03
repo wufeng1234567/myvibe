@@ -123,7 +123,9 @@
           :expanded="isGroupExpanded(grp.key)"
           :constrain-height="grp.items.length > 7"
           :max-body-height="isSearchActive ? 360 : 288"
+          :creatable="true"
           @toggle="toggleGroupCollapse(grp.key)"
+          @create="$emit('create-text', { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label })"
         >
           <template #icon>
             <LineIcon :name="grp.isManaged ? 'blocks' : 'folder'" :size="13" />
@@ -283,6 +285,8 @@ interface FolderIdentity {
   leafDirName: string;
   fullHint: string;
   isManaged: boolean;
+  /** 新建文件时的目标目录：linked 为真实绝对目录，managed 为虚拟子目录（根为空串） */
+  dirPath: string;
 }
 
 interface DecoratedEntry {
@@ -326,6 +330,7 @@ const emit = defineEmits<{
   (e: "submit-paths", paths: string[]): void;
   (e: "upload-browser-files", files: File[]): void;
   (e: "select-item", id: string): void;
+  (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
 }>();
 
 const dragging = ref(false);
@@ -354,7 +359,8 @@ function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
           label: subDir,
           leafDirName: subDir.split("/").pop() || subDir,
           fullHint: `本地托管库 / ${subDir}`,
-          isManaged: true
+          isManaged: true,
+          dirPath: subDir
         }
       };
     }
@@ -366,7 +372,8 @@ function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
         label: "本地托管库",
         leafDirName: "",
         fullHint: "拾叶本地托管目录（已保存独立副本）",
-        isManaged: true
+        isManaged: true,
+        dirPath: ""
       }
     };
   }
@@ -395,7 +402,8 @@ function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
       label: compactLabel || "外部目录",
       leafDirName,
       fullHint: `外部目录：${(item.resolvedPath || "").replace(/[^\\/]+$/, "")}`,
-      isManaged: false
+      isManaged: false,
+      dirPath: parentDir
     }
   };
 }

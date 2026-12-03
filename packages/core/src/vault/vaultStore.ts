@@ -6,6 +6,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
@@ -658,6 +659,85 @@ export function getVaultAssetPath(
     resolvedPath,
     exists: fs.existsSync(resolvedPath)
   };
+}
+
+/** 生成「名称 (2).txt」式的重名副本文件名 */
+function insertSuffixToName(fileName: string, index: number): string {
+  const ext = path.extname(fileName);
+  const base = ext ? fileName.slice(0, -ext.length) : fileName;
+  return `${base} (${index})${ext}`;
+}
+
+/** 清洗用户输入的文件名：去掉非法字符、Windows 保留名与尾部点/空格，缺省补 .txt */
+function sanitizeNewFileName(rawName: string): string {
+  let name = String(rawName || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim();
+  if (!name) throw new Error("文件名不能为空或只包含非法字符");
+  if (!path.extname(name)) name += ".txt";
+  const ext = path.extname(name);
+  let base = name.slice(0, name.length - ext.length).replace(/[ .]+$/, "");
+  if (!base) throw new Error("文件名无效");
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(base)) base = `_${base}`;
+  if (base.length > 180) base = base.slice(0, 180);
+  return `${base}${ext}`;
+}
+
+/**
+ * 在指定文件夹内新建一个纯文本文件并入库：
+ * - `managed`：写入本地托管库（虚拟目录 dirPath 仅用于展示分组），自动处理标题重名
+ * - `linked`：在外部真实目录 dirPath 内落盘（需目录存在且可写），自动处理物理重名
+ * 返回新入库的 VaultAsset，便于调用方立即选中并进入编辑。
+ */
+export async function createVaultTextFile(
+  root: string,
+  payload: { sourceMode: SourceMode; dirPath?: string; name: string; content?: string }
+): Promise<VaultAsset> {
+  const fileName = sanitizeNewFileName(payload.name);
+  const content = payload.content ?? "";
+
+  if (payload.sourceMode === "managed") {
+    const subDir = String(payload.dirPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const db = getDatabase(root);
+    const existingRows = db
+      .prepare("SELECT title FROM assets WHERE kind = 'file' AND source_mode = 'managed'")
+      .all() as Array<{ title: string }>;
+    const existing = new Set(existingRows.map((r) => String(r.title).toLowerCase()));
+    const withDir = (n: string) => (subDir ? `${subDir}/${n}` : n);
+    let candidate = fileName;
+    for (let i = 2; existing.has(withDir(candidate).toLowerCase()); i += 1) {
+      candidate = insertSuffixToName(fileName, i);
+    }
+    const tmpPath = path.join(
+      os.tmpdir(),
+      `myvibe_new_${Date.now()}_${randomBytes(3).toString("hex")}${path.extname(fileName)}`
+    );
+    try {
+      fs.writeFileSync(tmpPath, content, "utf8");
+      return await ingestVaultFile(root, {
+        sourcePath: tmpPath,
+        sourceMode: "managed",
+        title: withDir(candidate)
+      });
+    } finally {
+      fs.rmSync(tmpPath, { force: true });
+    }
+  }
+
+  // linked：直接写入外部真实目录
+  const dir = path.resolve(String(payload.dirPath || ""));
+  if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+    throw new Error(`目标文件夹不存在或不可访问：${dir || "(未指定)"}`);
+  }
+  let candidate = fileName;
+  for (let i = 2; fs.existsSync(path.join(dir, candidate)); i += 1) {
+    candidate = insertSuffixToName(fileName, i);
+  }
+  const target = path.join(dir, candidate);
+  fs.writeFileSync(target, content, "utf8");
+  return await ingestVaultFile(root, {
+    sourcePath: target,
+    sourceMode: "linked",
+    title: candidate
+  });
 }
 
 export async function saveLightTextContent(
