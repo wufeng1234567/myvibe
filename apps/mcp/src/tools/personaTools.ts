@@ -175,6 +175,11 @@ export function registerPersonaTools(server: McpServer, root: string): void {
           .optional()
           .default(false)
           .describe("Whether the user attached screenshots or files in this turn"),
+        attachmentPaths: z
+          .array(z.string())
+          .max(6)
+          .optional()
+          .describe("Optional local screenshot image paths attached by the user"),
         cwd: z
           .string()
           .optional()
@@ -189,6 +194,7 @@ export function registerPersonaTools(server: McpServer, root: string): void {
         }
         const sessionId = args.sessionId.trim().slice(0, 36);
         const turnId = `${sessionId}#mcp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const candidatePaths = [...cleaned.attachmentPaths, ...(args.attachmentPaths || [])];
         const res = ingestDialogueTurn(
           root,
           {
@@ -197,12 +203,14 @@ export function registerPersonaTools(server: McpServer, root: string): void {
             createdAt: new Date().toISOString(),
             workspaceLabel: args.cwd ? path.basename(path.resolve(args.cwd)) : undefined,
             workspaceStack: detectWorkspaceStack(args.cwd),
-            ...(args.hasAttachment || cleaned.hasAttachment ? { hasAttachment: true } : {}),
+            ...(args.hasAttachment || cleaned.hasAttachment || candidatePaths.length > 0
+              ? { hasAttachment: true }
+              : {}),
             userQuery: cleaned.text,
             assistantSummary: slimAssistantReplyForTransport(args.assistantReply || ""),
             reflected: false
           },
-          { cwd: args.cwd }
+          { cwd: args.cwd, attachmentPaths: candidatePaths }
         );
         return okJson(res);
       } catch (err) {

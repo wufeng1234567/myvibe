@@ -31,6 +31,8 @@ const api = {
   },
   getAssetStreamUrl: (id: string, mtimeMs = 0): string =>
     `myvibe-asset://file/${encodeURIComponent(id)}?v=${mtimeMs}`,
+  getPersonaAttachmentUrl: (fileName: string): string =>
+    `myvibe-asset://persona-attachment/${encodeURIComponent(fileName)}`,
   getStatus: () => invokeIpc(IPC_CHANNELS.STATUS_GET),
   checkOutboundSecurity: (includeVaultCompanionNotes = true) =>
     invokeIpc(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, includeVaultCompanionNotes),

@@ -74,6 +74,7 @@ import {
   relocateVaultFile,
   relocateVaultFileSmart,
   removeWatchedFolder,
+  resolvePersonaAttachmentFile,
   runPersonaReflection,
   saveAiGatewayConfig,
   saveCompanionNote,
@@ -398,10 +399,29 @@ function createWindow(): void {
 }
 
 function registerAssetProtocol(): void {
-  // 仅允许通过已入库 assetId 反查真实原件流，并显式写入准确 MIME（确保 .svg 在 <img> 中获得 image/svg+xml）
+  // 仅允许通过已入库 assetId 或受控画像附件文件名反查真实原件流，并显式写入准确 MIME
   protocol.handle("myvibe-asset", (request) => {
     try {
       const parsed = new URL(request.url);
+      if (parsed.hostname === "persona-attachment") {
+        const name = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+        const att = resolvePersonaAttachmentFile(MYVIBE_HOME, name);
+        if (!att.exists) {
+          return new Response("Persona attachment missing", { status: 404 });
+        }
+        const stat = fs.statSync(att.resolvedPath);
+        const webStream = Readable.toWeb(fs.createReadStream(att.resolvedPath)) as ReadableStream;
+        return new Response(webStream, {
+          status: 200,
+          headers: {
+            "Content-Type": att.mimeType,
+            "Content-Length": String(stat.size),
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff"
+          }
+        });
+      }
+
       const id = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
       if (!id) return new Response("Missing asset ID", { status: 400 });
       const info = getVaultAssetPath(MYVIBE_HOME, id);

@@ -194,7 +194,17 @@
                 <div class="persona-item-top">
                   <span class="tag-pill">对话问答流</span>
                   <span v-if="turn.workspaceLabel" class="badge">{{ turn.workspaceLabel }}</span>
-                  <span v-if="turn.hasAttachment" class="badge">含截图/附件</span>
+                  <button
+                    v-if="turn.attachments && turn.attachments.length > 0"
+                    type="button"
+                    class="badge badge-clickable"
+                    title="点击查看截图附件"
+                    @click="openAttachmentPreview(turn.attachments, 0)"
+                  >
+                    <LineIcon name="file-image" :size="11" />
+                    <span>查看截图{{ turn.attachments.length > 1 ? ` (${turn.attachments.length})` : '' }}</span>
+                  </button>
+                  <span v-else-if="turn.hasAttachment" class="badge" title="旧记录未保存原图副本">含截图/附件</span>
                   <button
                     type="button"
                     class="btn btn-sm btn-icon-only"
@@ -206,6 +216,18 @@
                   </button>
                 </div>
                 <div class="persona-item-rule">{{ turn.userQuery }}</div>
+                <div v-if="turn.attachments && turn.attachments.length > 0" class="persona-turn-thumbs">
+                  <button
+                    v-for="(att, idx) in turn.attachments"
+                    :key="att"
+                    type="button"
+                    class="persona-thumb-btn"
+                    title="点击放大查看截图"
+                    @click="openAttachmentPreview(turn.attachments, idx)"
+                  >
+                    <img :src="getAttachmentUrl(att)" alt="对话截图附件" loading="lazy" />
+                  </button>
+                </div>
                 <div v-if="turn.assistantSummary" class="meta-line" style="margin-top: 4px">
                   AI 背景：{{ turn.assistantSummary }}
                 </div>
@@ -309,6 +331,58 @@
         </div>
       </section>
     </div>
+
+    <!-- 截图附件大图预览灯箱 -->
+    <Teleport to="body">
+      <div
+        v-if="previewModal"
+        class="persona-lightbox-backdrop"
+        role="dialog"
+        aria-modal="true"
+        @click.self="closeAttachmentPreview"
+      >
+        <div class="persona-lightbox-stage">
+          <button
+            type="button"
+            class="persona-lightbox-close"
+            title="关闭预览 (Esc)"
+            @click="closeAttachmentPreview"
+          >
+            <LineIcon name="x" :size="16" />
+          </button>
+
+          <button
+            v-if="previewModal.urls.length > 1"
+            type="button"
+            class="persona-lightbox-nav is-prev"
+            title="上一张"
+            @click="stepPreview(-1)"
+          >
+            <LineIcon name="arrow-left" :size="16" />
+          </button>
+
+          <img
+            :src="previewModal.urls[previewModal.index]"
+            alt="截图附件大图预览"
+            class="persona-lightbox-img"
+          />
+
+          <button
+            v-if="previewModal.urls.length > 1"
+            type="button"
+            class="persona-lightbox-nav is-next"
+            title="下一张"
+            @click="stepPreview(1)"
+          >
+            <LineIcon name="chevron-right" :size="16" />
+          </button>
+
+          <div v-if="previewModal.urls.length > 1" class="persona-lightbox-counter">
+            {{ previewModal.index + 1 }} / {{ previewModal.urls.length }}
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -382,6 +456,40 @@ const scanningGit = ref(false);
 const excludePathDraft = ref("");
 const webGitInputOpen = ref(false);
 const webGitPathDraft = ref("");
+const previewModal = ref<{ urls: string[]; index: number } | null>(null);
+
+function getAttachmentUrl(fileName: string): string {
+  return window.myvibe.getPersonaAttachmentUrl(fileName);
+}
+
+function openAttachmentPreview(names: string[], startIndex = 0) {
+  if (!names || names.length === 0) return;
+  const urls = names.map((name) => getAttachmentUrl(name));
+  const safeIdx = Math.max(0, Math.min(startIndex, urls.length - 1));
+  previewModal.value = { urls, index: safeIdx };
+}
+
+function closeAttachmentPreview() {
+  previewModal.value = null;
+}
+
+function stepPreview(delta: number) {
+  const modal = previewModal.value;
+  if (!modal || modal.urls.length <= 1) return;
+  const nextIndex = (modal.index + delta + modal.urls.length) % modal.urls.length;
+  previewModal.value = { ...modal, index: nextIndex };
+}
+
+function handleLightboxKeydown(e: KeyboardEvent) {
+  if (!previewModal.value) return;
+  if (e.key === "Escape") {
+    closeAttachmentPreview();
+  } else if (e.key === "ArrowLeft") {
+    stepPreview(-1);
+  } else if (e.key === "ArrowRight") {
+    stepPreview(1);
+  }
+}
 
 function syncDrafts(ov: PersonaOverview) {
   overview.value = ov;
@@ -657,6 +765,7 @@ async function openDataFolder() {
 let stopPersonaWatch: (() => void) | undefined;
 
 onMounted(() => {
+  window.addEventListener("keydown", handleLightboxKeydown);
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
     if (!profileRawEdit.value && !obsRawEdit.value) {
       void reload();
@@ -666,6 +775,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", handleLightboxKeydown);
   stopPersonaWatch?.();
 });
 </script>

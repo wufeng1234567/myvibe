@@ -134,6 +134,29 @@ export function myvibeDevApiPlugin(): Plugin {
         if (!verifyDevRequestSecurity(req, res, { requireJson: false })) return;
         try {
           const rawId = (req.url || "").split("?")[0].replace(/^\/+/, "");
+          if (rawId.startsWith("persona-attachment/")) {
+            const name = decodeURIComponent(rawId.slice("persona-attachment/".length));
+            const att = core.resolvePersonaAttachmentFile(root, name);
+            if (!att.exists) {
+              res.statusCode = 404;
+              res.end("Not Found");
+              return;
+            }
+            const stat = fs.statSync(att.resolvedPath);
+            res.statusCode = 200;
+            res.setHeader("Content-Type", att.mimeType);
+            res.setHeader("Content-Length", String(stat.size));
+            res.setHeader("Content-Disposition", "inline");
+            res.setHeader("Cache-Control", "private, max-age=86400");
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            if (req.method === "HEAD") {
+              res.end();
+              return;
+            }
+            fs.createReadStream(att.resolvedPath).pipe(res);
+            return;
+          }
+
           const id = decodeURIComponent(rawId);
           const info = core.getVaultAssetPath(root, id);
           if (!info.exists) {

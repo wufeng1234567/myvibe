@@ -46,14 +46,17 @@ import {
   relocateVaultFile,
   relocateVaultFileSmart,
   buildCompactPersonaPromptBlock,
+  deletePendingDialogueTurn,
   extractLatestTurnFromHookPayload,
   extractTurnsFromTranscriptTail,
+  getPersonaAttachmentsDir,
   getPersonaOverview,
   ingestDialogueTurn,
   listPendingDialogueBatches,
   logPersonaEditDiff,
   logPersonaObservation,
   promoteCandidateToProfile,
+  resolvePersonaAttachmentFile,
   runPersonaReflection,
   saveAiGatewayConfig,
   saveCompanionNote,
@@ -1430,5 +1433,67 @@ describe("@myvibe/core v0.1.0", () => {
       gwServer.close();
       clearGatewayCatalogCache();
     }
+  });
+
+  it("stages screenshot attachments from transcript metadata/media, serves safely, and prunes orphans", () => {
+    const root = makeTempDir("myvibe-persona-att-root-");
+    const hostMediaDir = makeTempDir("myvibe-host-media-");
+    savePersonaConfig(root, { enabled: true, mode: "auto", autoReflectThreshold: 5 });
+
+    // 构造真实 PNG 二进制（故意命名为 .jpg 模拟部分宿主扩展名与魔数不一致的场景）
+    const fakeJpgPath = path.join(hostMediaDir, "media_demo.jpg");
+    const minPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    fs.writeFileSync(fakeJpgPath, minPng);
+
+    const jsonl = [
+      JSON.stringify({
+        step_index: 5,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        created_at: "2026-12-03T16:10:00Z",
+        content: `<USER_REQUEST>\n截图附件需要可以点击查看\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe user has uploaded 1 image(s):\n- ${fakeJpgPath}\n</ADDITIONAL_METADATA>`,
+        media: [{ mime_type: "image/png", uri: fakeJpgPath }]
+      }),
+      JSON.stringify({
+        step_index: 6,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        content: "已安排安全暂存与点击预览。"
+      })
+    ].join("\n");
+
+    const extracted = extractTurnsFromTranscriptTail(jsonl, { sessionId: "conv-att-1" });
+    assert.equal(extracted.length, 1);
+    assert.equal(extracted[0].hasAttachment, true);
+    assert.deepEqual(extracted[0].attachments, [fakeJpgPath]);
+
+    const res = ingestDialogueTurn(root, extracted[0]);
+    assert.equal(res.recorded, true);
+
+    const ov = getPersonaOverview(root);
+    assert.equal(ov.dialogueTurns.length, 1);
+    const savedNames = ov.dialogueTurns[0].attachments || [];
+    assert.equal(savedNames.length, 1);
+    assert.match(savedNames[0], /^[a-f0-9]{16}\.png$/);
+    assert.ok(!savedNames[0].includes(hostMediaDir));
+
+    // 删除原始宿主机临时文件后，拾叶暂存副本依然可被安全读取
+    fs.rmSync(fakeJpgPath, { force: true });
+    const resolved = resolvePersonaAttachmentFile(root, savedNames[0]);
+    assert.equal(resolved.exists, true);
+    assert.equal(resolved.mimeType, "image/png");
+
+    // 严格拦截路径穿越与非受控文件名
+    assert.equal(resolvePersonaAttachmentFile(root, "../persona-config.json").exists, false);
+    assert.equal(resolvePersonaAttachmentFile(root, "..\\persona-config.json").exists, false);
+    assert.equal(resolvePersonaAttachmentFile(root, "not-a-hex-hash.png").exists, false);
+
+    // 移除该轮对话后自动清理孤儿图片附件
+    deletePendingDialogueTurn(root, ov.dialogueTurns[0].turnId);
+    assert.equal(resolvePersonaAttachmentFile(root, savedNames[0]).exists, false);
+    assert.equal(fs.readdirSync(getPersonaAttachmentsDir(root)).length, 0);
   });
 });

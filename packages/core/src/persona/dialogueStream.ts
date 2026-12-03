@@ -3,8 +3,10 @@
  * - 从宿主只读轨迹末尾抽取干净的 `(完整提问 Q, 瘦身正式回复 A)`，剔除 95% 工具调用与思考过程噪音
  * - 按会话持久化存储至 `persona-streams/<session>.json`，反刍后保留最近 2 轮作上下文衔接锚点
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { detectWorkspaceStack } from "../bricks/recall.js";
 import { ensureDataRepoGitignore } from "../bricks/repoCommon.js";
 import type { PersonaDialogueTurn } from "../schemas/index.js";
@@ -18,8 +20,12 @@ import {
 } from "./personaConfig.js";
 
 const STREAMS_DIR_NAME = "persona-streams";
+const ATTACHMENTS_DIR_NAME = "attachments";
 const MAX_OVERLAP_REFLECTED_TURNS = 2;
 const MAX_PENDING_TURNS_PER_SESSION = 18;
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+const MAX_ATTACHMENTS_PER_TURN = 6;
+const SAFE_ATTACHMENT_NAME_RE = /^[a-f0-9]{12,40}\.(png|jpg|webp|gif|bmp)$/i;
 const TRANSCRIPT_TAIL_BYTES = 192 * 1024;
 
 export interface SessionDialogueBatch {
@@ -30,6 +36,74 @@ export interface SessionDialogueBatch {
 
 export function getPersonaStreamsDir(root: string): string {
   return path.join(path.resolve(root), STREAMS_DIR_NAME);
+}
+
+export function getPersonaAttachmentsDir(root: string): string {
+  return path.join(getPersonaStreamsDir(root), ATTACHMENTS_DIR_NAME);
+}
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".bmp": "image/bmp"
+};
+
+function detectImageMagic(buf: Buffer): { ext: string; mimeType: string } | null {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { ext: ".png", mimeType: "image/png" };
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: ".jpg", mimeType: "image/jpeg" };
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return { ext: ".webp", mimeType: "image/webp" };
+  }
+  if (
+    buf.length >= 6 &&
+    (buf.subarray(0, 6).toString("ascii") === "GIF87a" || buf.subarray(0, 6).toString("ascii") === "GIF89a")
+  ) {
+    return { ext: ".gif", mimeType: "image/gif" };
+  }
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return { ext: ".bmp", mimeType: "image/bmp" };
+  }
+  return null;
+}
+
+/** 严格按 hex-hash basename 解析受控图片附件（防止路径穿越与任意文件读取） */
+export function resolvePersonaAttachmentFile(
+  root: string,
+  fileName: string
+): { exists: boolean; resolvedPath: string; mimeType: string; ext: string } {
+  const clean = String(fileName || "").trim();
+  if (!SAFE_ATTACHMENT_NAME_RE.test(clean)) {
+    return { exists: false, resolvedPath: "", mimeType: "application/octet-stream", ext: "" };
+  }
+  const dir = path.resolve(getPersonaAttachmentsDir(root));
+  const resolvedPath = path.resolve(dir, clean);
+  if (path.dirname(resolvedPath) !== dir) {
+    return { exists: false, resolvedPath: "", mimeType: "application/octet-stream", ext: "" };
+  }
+  try {
+    if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+      return { exists: false, resolvedPath: "", mimeType: "application/octet-stream", ext: "" };
+    }
+  } catch {
+    return { exists: false, resolvedPath: "", mimeType: "application/octet-stream", ext: "" };
+  }
+  const ext = path.extname(clean).toLowerCase();
+  return {
+    exists: true,
+    resolvedPath,
+    mimeType: IMAGE_MIME_BY_EXT[ext] || "application/octet-stream",
+    ext
+  };
 }
 
 function safeSessionFilename(sessionId: string): string {
@@ -55,19 +129,62 @@ function countInboxLinesQuick(root: string): number {
   }
 }
 
+function normalizeCandidateAttachmentPath(raw: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      return fileURLToPath(trimmed);
+    } catch {
+      return decodeURIComponent(trimmed.replace(/^file:\/\/\/?/i, ""));
+    }
+  }
+  return trimmed;
+}
+
+function collectMetadataAttachmentPaths(rawInput: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const addCandidate = (candidate: string) => {
+    const normalized = normalizeCandidateAttachmentPath(candidate);
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    out.push(normalized);
+  };
+
+  const metaBlocks = rawInput.match(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi) || [];
+  for (const block of metaBlocks) {
+    const lineRe = /^\s*-\s+((?:[A-Za-z]:[\\/]|\/)[^\r\n]+?\.(?:png|jpe?g|webp|gif|bmp))\s*$/gim;
+    let m: RegExpExecArray | null;
+    while ((m = lineRe.exec(block)) !== null) {
+      addCandidate(m[1]);
+      if (out.length >= MAX_ATTACHMENTS_PER_TURN) return out;
+    }
+    const fileUrlRe = /file:\/\/\/((?:[A-Za-z]:\/|\/)[^\s)\r\n]+?\.(?:png|jpe?g|webp|gif|bmp))/gi;
+    while ((m = fileUrlRe.exec(block)) !== null) {
+      addCandidate(`file:///${m[1]}`);
+      if (out.length >= MAX_ATTACHMENTS_PER_TURN) return out;
+    }
+  }
+  return out;
+}
+
 /** 清洗用户原始提问，剥离宿主注入标签并折叠大段粘贴代码/报错 */
 export function cleanUserQueryForTransport(rawInput: string): {
   text: string;
   hasAttachment: boolean;
+  attachmentPaths: string[];
 } {
   const raw = String(rawInput || "");
-  if (!raw.trim()) return { text: "", hasAttachment: false };
+  if (!raw.trim()) return { text: "", hasAttachment: false, attachmentPaths: [] };
 
-  const hasAttachment = /uploaded\s+\d+\s+image|path:\s*file:\/\/\/|\.user_uploaded/i.test(raw);
+  const attachmentPaths = collectMetadataAttachmentPaths(raw);
+  const hasAttachment =
+    attachmentPaths.length > 0 || /uploaded\s+\d+\s+image|path:\s*file:\/\/\/|\.user_uploaded/i.test(raw);
 
   // 跳过里程碑压缩注入的系统上下文，不当成用户真实提问
   if (/^#\s*Milestone Continuation\b/i.test(raw.trim()) || /<CONTEXT_SUMMARY>/i.test(raw)) {
-    return { text: "", hasAttachment };
+    return { text: "", hasAttachment, attachmentPaths };
   }
 
   let body = raw;
@@ -88,7 +205,8 @@ export function cleanUserQueryForTransport(rawInput: string): {
 
   return {
     text: redactObservationText(body, 780),
-    hasAttachment
+    hasAttachment,
+    attachmentPaths
   };
 }
 
@@ -166,18 +284,26 @@ export function extractTurnsFromTranscriptTail(
     : sequentialRows;
 
   const turns: PersonaDialogueTurn[] = [];
-  let pendingUser: { stepKey: string; createdAt: string; query: string; hasAttachment: boolean } | null = null;
+  let pendingUser: {
+    stepKey: string;
+    createdAt: string;
+    query: string;
+    hasAttachment: boolean;
+    attachmentPaths: string[];
+  } | null = null;
   let lastFinalReply = "";
 
   const flushTurn = () => {
     if (!pendingUser || !pendingUser.query) return;
+    const hasAttachment = pendingUser.hasAttachment || pendingUser.attachmentPaths.length > 0;
     turns.push({
       turnId: `${sessionId}#${pendingUser.stepKey}`,
       sessionId,
       createdAt: pendingUser.createdAt,
       workspaceLabel,
       workspaceStack,
-      ...(pendingUser.hasAttachment ? { hasAttachment: true } : {}),
+      ...(hasAttachment ? { hasAttachment: true } : {}),
+      ...(pendingUser.attachmentPaths.length > 0 ? { attachments: pendingUser.attachmentPaths } : {}),
       userQuery: pendingUser.query,
       assistantSummary: slimAssistantReplyForTransport(lastFinalReply),
       reflected: false
@@ -205,11 +331,25 @@ export function extractTurnsFromTranscriptTail(
         lastFinalReply = "";
         continue;
       }
+      const mediaPaths: string[] = [...cleaned.attachmentPaths];
+      if (Array.isArray(row.media)) {
+        for (const item of row.media) {
+          if (!item || typeof item !== "object") continue;
+          const m = item as Record<string, unknown>;
+          const candidate =
+            typeof m.uri === "string" ? m.uri : typeof m.path === "string" ? m.path : "";
+          const norm = normalizeCandidateAttachmentPath(candidate);
+          if (norm && !mediaPaths.includes(norm) && mediaPaths.length < MAX_ATTACHMENTS_PER_TURN) {
+            mediaPaths.push(norm);
+          }
+        }
+      }
       pendingUser = {
         stepKey: typeof row.step_index === "number" ? String(row.step_index) : String(i),
         createdAt: String(row.created_at || row.timestamp || new Date().toISOString()),
         query: cleaned.text,
-        hasAttachment: cleaned.hasAttachment
+        hasAttachment: cleaned.hasAttachment || mediaPaths.length > 0,
+        attachmentPaths: mediaPaths
       };
       lastFinalReply = "";
       continue;
@@ -287,13 +427,15 @@ export function extractLatestTurnFromHookPayload(
   const cleaned = cleanUserQueryForTransport(lastInput);
   if (!cleaned.text) return null;
 
+  const hasAttachment = cleaned.hasAttachment || cleaned.attachmentPaths.length > 0;
   return {
     turnId: `${sessionId}#ts-${Date.now()}`,
     sessionId,
     createdAt: new Date().toISOString(),
     workspaceLabel: cwd ? path.basename(path.resolve(cwd)) : undefined,
     workspaceStack: detectWorkspaceStack(cwd),
-    ...(cleaned.hasAttachment ? { hasAttachment: true } : {}),
+    ...(hasAttachment ? { hasAttachment: true } : {}),
+    ...(cleaned.attachmentPaths.length > 0 ? { attachments: cleaned.attachmentPaths } : {}),
     userQuery: cleaned.text,
     assistantSummary: "",
     reflected: false
@@ -332,13 +474,86 @@ export function countAllPendingDialogueTurns(root: string): number {
   return countAllPendingTurnsUnlocked(root);
 }
 
+function stagePersonaAttachmentsUnlocked(root: string, candidates?: string[]): string[] {
+  if (!candidates || candidates.length === 0) return [];
+  const staged: string[] = [];
+  const seenNames = new Set<string>();
+  const attDir = getPersonaAttachmentsDir(root);
+
+  for (const raw of candidates) {
+    if (staged.length >= MAX_ATTACHMENTS_PER_TURN) break;
+    const item = String(raw || "").trim();
+    if (!item) continue;
+
+    if (SAFE_ATTACHMENT_NAME_RE.test(item)) {
+      if (!seenNames.has(item) && resolvePersonaAttachmentFile(root, item).exists) {
+        seenNames.add(item);
+        staged.push(item);
+      }
+      continue;
+    }
+
+    const srcPath = normalizeCandidateAttachmentPath(item);
+    if (!srcPath) continue;
+    try {
+      if (!fs.existsSync(srcPath)) continue;
+      const stat = fs.statSync(srcPath);
+      if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_ATTACHMENT_BYTES) continue;
+      const buf = fs.readFileSync(srcPath);
+      const magic = detectImageMagic(buf);
+      if (!magic) continue;
+
+      const hash = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 16);
+      const safeName = `${hash}${magic.ext}`;
+      fs.mkdirSync(attDir, { recursive: true });
+      const destPath = path.join(attDir, safeName);
+      if (!fs.existsSync(destPath)) {
+        fs.writeFileSync(destPath, buf);
+      }
+      if (!seenNames.has(safeName)) {
+        seenNames.add(safeName);
+        staged.push(safeName);
+      }
+    } catch {
+      // 忽略不可读或已失效的宿主机临时截图路径
+    }
+  }
+  return staged;
+}
+
+function pruneOrphanPersonaAttachmentsUnlocked(root: string): void {
+  const streamsDir = getPersonaStreamsDir(root);
+  const attDir = getPersonaAttachmentsDir(root);
+  if (!fs.existsSync(attDir)) return;
+
+  const referenced = new Set<string>();
+  if (fs.existsSync(streamsDir)) {
+    for (const entry of fs.readdirSync(streamsDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      for (const turn of readStreamFile(path.join(streamsDir, entry.name))) {
+        if (!Array.isArray(turn.attachments)) continue;
+        for (const name of turn.attachments) {
+          if (SAFE_ATTACHMENT_NAME_RE.test(name)) referenced.add(name);
+        }
+      }
+    }
+  }
+
+  for (const entry of fs.readdirSync(attDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    if (!referenced.has(entry.name)) {
+      fs.rmSync(path.join(attDir, entry.name), { force: true });
+    }
+  }
+}
+
 /**
  * 写入一轮已完成对话切片并更新全局总待反刍计数（受跨进程锁保护，同一 turnId 幂等去重）。
  */
 export function ingestDialogueTurn(
   root: string,
   turn: PersonaDialogueTurn,
-  opts: { cwd?: string } = {}
+  opts: { cwd?: string; attachmentPaths?: string[] } = {}
 ): { recorded: boolean; reason?: string; pendingTurnCount: number; totalPendingCount: number } {
   const absRoot = path.resolve(root);
   const cfg = getPersonaConfig(absRoot);
@@ -361,17 +576,52 @@ export function ingestDialogueTurn(
     const streamPath = path.join(getPersonaStreamsDir(absRoot), safeSessionFilename(turn.sessionId));
     const existing = readStreamFile(streamPath);
 
+    const staged = stagePersonaAttachmentsUnlocked(absRoot, [
+      ...(turn.attachments || []),
+      ...(opts.attachmentPaths || [])
+    ]);
+    const sanitizedTurn: PersonaDialogueTurn = {
+      turnId: turn.turnId,
+      sessionId: turn.sessionId,
+      createdAt: turn.createdAt,
+      ...(turn.workspaceLabel ? { workspaceLabel: turn.workspaceLabel } : {}),
+      workspaceStack: Array.isArray(turn.workspaceStack) ? turn.workspaceStack : [],
+      ...(turn.hasAttachment || staged.length > 0 ? { hasAttachment: true } : {}),
+      ...(staged.length > 0 ? { attachments: staged } : {}),
+      userQuery: turn.userQuery,
+      assistantSummary: turn.assistantSummary || "",
+      reflected: false
+    };
+
     const existingIdx = existing.findIndex((t) => t.turnId === turn.turnId);
     if (existingIdx >= 0) {
+      const prev = existing[existingIdx];
+      let patched = false;
+      const nextItem: PersonaDialogueTurn = { ...prev };
+      if (!prev.assistantSummary && sanitizedTurn.assistantSummary) {
+        nextItem.assistantSummary = sanitizedTurn.assistantSummary;
+        patched = true;
+      }
+      if ((!prev.attachments || prev.attachments.length === 0) && staged.length > 0) {
+        nextItem.attachments = staged;
+        nextItem.hasAttachment = true;
+        patched = true;
+      }
+      if (patched) {
+        existing[existingIdx] = nextItem;
+        writeStreamFileAtomic(streamPath, existing);
+        pruneOrphanPersonaAttachmentsUnlocked(absRoot);
+      }
       const pendingTurnCount = countAllPendingTurnsUnlocked(absRoot);
       const totalPendingCount = countInboxLinesQuick(absRoot) + pendingTurnCount;
       return { recorded: false, reason: "duplicate_turn", pendingTurnCount, totalPendingCount };
     }
 
-    const updated = [...existing, { ...turn, reflected: false }];
+    const updated = [...existing, sanitizedTurn];
     const reflected = updated.filter((t) => t.reflected).slice(-MAX_OVERLAP_REFLECTED_TURNS);
     const pending = updated.filter((t) => !t.reflected).slice(-MAX_PENDING_TURNS_PER_SESSION);
     writeStreamFileAtomic(streamPath, [...reflected, ...pending]);
+    pruneOrphanPersonaAttachmentsUnlocked(absRoot);
 
     const pendingTurnCount = countAllPendingTurnsUnlocked(absRoot);
     const totalPendingCount = countInboxLinesQuick(absRoot) + pendingTurnCount;
@@ -434,6 +684,7 @@ export function markDialogueTurnsReflected(root: string, processedTurnIds: Set<s
       const pending = next.filter((t) => !t.reflected);
       writeStreamFileAtomic(fp, [...reflected, ...pending]);
     }
+    pruneOrphanPersonaAttachmentsUnlocked(absRoot);
     return countAllPendingTurnsUnlocked(absRoot);
   });
 }
@@ -453,6 +704,7 @@ export function deletePendingDialogueTurn(root: string, turnId: string): number 
         writeStreamFileAtomic(fp, filtered);
       }
     }
+    pruneOrphanPersonaAttachmentsUnlocked(absRoot);
     const pendingTurns = countAllPendingTurnsUnlocked(absRoot);
     const totalPending = countInboxLinesQuick(absRoot) + pendingTurns;
     savePersonaRuntimeState(absRoot, { pendingCount: totalPending });
@@ -478,5 +730,6 @@ export function clearAllPendingDialogueTurns(root: string): void {
         writeStreamFileAtomic(fp, keptReflected);
       }
     }
+    pruneOrphanPersonaAttachmentsUnlocked(absRoot);
   });
 }

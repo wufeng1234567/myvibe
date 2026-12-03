@@ -183,11 +183,13 @@ export {
   deletePendingDialogueTurn,
   extractLatestTurnFromHookPayload,
   extractTurnsFromTranscriptTail,
+  getPersonaAttachmentsDir,
   getPersonaStreamsDir,
   ingestDialogueTurn,
   listAllPendingDialogueTurns,
   listPendingDialogueBatches,
   markDialogueTurnsReflected,
+  resolvePersonaAttachmentFile,
   slimAssistantReplyForTransport,
   type SessionDialogueBatch
 } from "./persona/dialogueStream.js";

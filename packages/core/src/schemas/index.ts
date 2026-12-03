@@ -525,6 +525,8 @@ export interface PersonaDialogueTurn {
   workspaceLabel?: string;
   workspaceStack: string[];
   hasAttachment?: boolean;
+  /** 本地安全暂存的截图附件文件名列表（仅 hex 哈希 basename，不存储宿主机原始绝对路径） */
+  attachments?: string[];
   userQuery: string;
   assistantSummary: string;
   reflected: boolean;
