@@ -4,6 +4,7 @@
  * 启动期对账 SQLite、配置中文原生菜单以及强类型混合全文/子串检索 IPC 通道。
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
@@ -23,7 +24,6 @@ import {
   CORE_VERSION,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
-  createVaultTextFile,
   closeAllDatabases,
   deleteBrick,
   deleteNote,
@@ -58,7 +58,8 @@ import {
   saveCustomOpener,
   saveLightTextContent,
   saveNote,
-  searchVault
+  searchVault,
+  type VaultAsset
 } from "@myvibe/core";
 import {
   type AppMenuKey,
@@ -624,11 +625,76 @@ $out | ConvertTo-Json -Compress
   return result;
 }
 
+/** 清洗新建文本文件名：去非法字符/Win 保留名/尾部点空格，缺省补 .txt */
+function sanitizeNewTextName(rawName: string): string {
+  let name = String(rawName || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim();
+  if (!name) throw new Error("文件名不能为空或只包含非法字符");
+  if (!path.extname(name)) name += ".txt";
+  const ext = path.extname(name);
+  let base = name.slice(0, name.length - ext.length).replace(/[ .]+$/, "");
+  if (!base) throw new Error("文件名无效");
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(base)) base = `_${base}`;
+  if (base.length > 180) base = base.slice(0, 180);
+  return `${base}${ext}`;
+}
+
+function suffixName(fileName: string, index: number): string {
+  const ext = path.extname(fileName);
+  const base = ext ? fileName.slice(0, -ext.length) : fileName;
+  return `${base} (${index})${ext}`;
+}
+
+/** 在指定目录新建文本文件并入库（用已导入的 core API 实现，避免依赖新导出） */
+async function createTextFileInVault(payload: {
+  sourceMode: "managed" | "linked";
+  dirPath?: string;
+  name: string;
+  content?: string;
+}): Promise<VaultAsset> {
+  const fileName = sanitizeNewTextName(payload.name);
+  const content = payload.content ?? "";
+
+  if (payload.sourceMode === "managed") {
+    const subDir = String(payload.dirPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const existing = new Set(
+      listVaultFiles(MYVIBE_HOME)
+        .items.filter((a) => a.sourceMode === "managed")
+        .map((a) => a.title.toLowerCase())
+    );
+    const withDir = (n: string) => (subDir ? `${subDir}/${n}` : n);
+    let candidate = fileName;
+    for (let i = 2; existing.has(withDir(candidate).toLowerCase()); i += 1) {
+      candidate = suffixName(fileName, i);
+    }
+    const tmp = path.join(
+      os.tmpdir(),
+      `myvibe_new_${Date.now()}_${Math.random().toString(16).slice(2, 8)}${path.extname(fileName)}`
+    );
+    try {
+      fs.writeFileSync(tmp, content, "utf8");
+      return await ingestVaultFile(MYVIBE_HOME, { sourcePath: tmp, sourceMode: "managed", title: withDir(candidate) });
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+
+  const dir = path.resolve(String(payload.dirPath || ""));
+  if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+    throw new Error(`目标文件夹不存在或不可访问：${dir || "(未指定)"}`);
+  }
+  let candidate = fileName;
+  for (let i = 2; fs.existsSync(path.join(dir, candidate)); i += 1) {
+    candidate = suffixName(fileName, i);
+  }
+  const target = path.join(dir, candidate);
+  fs.writeFileSync(target, content, "utf8");
+  return await ingestVaultFile(MYVIBE_HOME, { sourcePath: target, sourceMode: "linked", title: candidate });
+}
+
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
-  reconcileDiskAssetsToDb(MYVIBE_HOME);
-  handleIpc(IPC_CHANNELS.STATUS_GET, () => {
+  reconcileDiskAssetsToDb(MYVIBE_HOME);  handleIpc(IPC_CHANNELS.STATUS_GET, () => {
     const brickStatus = getStatus(MYVIBE_HOME);
     const noteStatus = getNotesStats(MYVIBE_HOME);
     const vaultStatus = listVaultFiles(MYVIBE_HOME);
@@ -682,7 +748,7 @@ function registerIpcHandlers(): void {
   );
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE, (id, newPath) => relocateVaultFile(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
-  handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createVaultTextFile(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createTextFileInVault(payload));
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());
