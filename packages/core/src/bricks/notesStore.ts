@@ -8,6 +8,7 @@ import type { NoteMeta, SensitiveWarning } from "../schemas/index.js";
 import { scanCouplingWarnings, scanSensitivePatterns } from "../security/scanner.js";
 import { rankByQuery } from "./queryUtils.js";
 import {
+  ensureDataRepoGitignore,
   escapeTableCell,
   normalizeStringArray,
   readJsonIfExists,
@@ -46,6 +47,7 @@ export function readAllNotes(root: string): NoteMeta[] {
 }
 
 export function ensureNotesInitialized(root: string): void {
+  ensureDataRepoGitignore(root);
   fs.mkdirSync(getNotesRoot(root), { recursive: true });
   const catalogPath = path.join(root, NOTES_CATALOG_NAME);
   if (!fs.existsSync(catalogPath)) {

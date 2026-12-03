@@ -22,10 +22,24 @@ const md = new MarkdownIt({
 const defaultValidateLink = md.validateLink.bind(md);
 md.validateLink = (url: string): boolean => {
   const trimmed = String(url || "").trim();
-  if (/^data:image\/(?:png|jpe?g|gif|webp|svg\+xml)(?:;base64|,)/i.test(trimmed)) {
+  if (/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(trimmed)) {
     return true;
   }
   return defaultValidateLink(trimmed);
+};
+
+// 仅允许内嵌 <img> 消费安全 base64 位图，禁止 <a> 超链接携带任何 data: 协议
+const defaultLinkOpen =
+  md.renderer.rules.link_open ||
+  ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  const href = String(token.attrGet("href") || "");
+  if (/^\s*data:/i.test(href)) {
+    token.attrSet("href", "#");
+  }
+  return defaultLinkOpen(tokens, idx, options, env, self);
 };
 
 const defaultFence =

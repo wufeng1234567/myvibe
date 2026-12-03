@@ -3,6 +3,7 @@
  * - 本地写入仅做密钥正则软警告 + 放行确认（模块二文件台完全不启用此扫描）
  * - 对外分享打包或推送外部 Git 前通过 checkOutboundRedLight 亮红灯拦截提醒
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { collectFilesRecursive, scanTwoLevelMeta } from "../bricks/repoCommon.js";
@@ -201,6 +202,44 @@ export function checkOutboundRedLight(
           });
         }
       }
+    }
+  }
+
+  // 4. Audit local AI gateway config if accidentally tracked by Git
+  const gatewayFile = path.join(root, "ai-gateway.json");
+  if (fs.existsSync(gatewayFile) && fs.existsSync(path.join(root, ".git"))) {
+    let tracked = false;
+    try {
+      execFileSync("git", ["ls-files", "--error-unmatch", "ai-gateway.json"], {
+        cwd: root,
+        stdio: ["ignore", "ignore", "ignore"]
+      });
+      tracked = true;
+    } catch {
+      tracked = false;
+    }
+    if (tracked) {
+      checkedCount += 1;
+      const raw = fs.readFileSync(gatewayFile, "utf8");
+      const hits = scanSensitivePatterns([{ label: "ai-gateway.json", content: raw }]);
+      const reasons = ["ai-gateway.json: Tracked in Git repository", ...hits.map((h) => `${h.label}: ${h.rule}`)];
+      const samples = [...new Set(hits.map((h) => h.sample))];
+      try {
+        const parsed = JSON.parse(raw) as { apiKey?: unknown };
+        const keyVal = typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : "";
+        if (keyVal && keyVal !== "magpie" && samples.length === 0) {
+          samples.push(redactSecret(keyVal));
+        }
+      } catch {
+        // 忽略 JSON 解析异常，保持 Git 追踪告警
+      }
+      alerts.push({
+        id: "config:ai-gateway",
+        kind: "config",
+        title: "AI 网关配置 (ai-gateway.json)",
+        reasons: [...new Set(reasons)],
+        samples
+      });
     }
   }
 

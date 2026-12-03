@@ -23,6 +23,7 @@ export {
   CORE_VERSION,
   applyBrickToDirectory,
   deleteBrick,
+  ensureDataRepoGitignore,
   ensureRepoInitialized,
   getBrick,
   getBricksRoot,
@@ -85,6 +86,7 @@ export {
   type RawChunk
 } from "./extractors/extractText.js";
 export { buildVaultRichPreview } from "./extractors/renderPreview.js";
+export { sanitizePreviewHtml } from "./extractors/htmlSanitizer.js";
 export { extractFileInBackground, terminateExtractWorker } from "./extractors/workerRunner.js";
 export {
   generateFormattedFile,
@@ -92,6 +94,7 @@ export {
   resolveGenerateFormat
 } from "./generator/fileGenerator.js";
 export {
+  assertAllowedVaultDirectory,
   createVaultCustomFolder,
   createVaultTextFile,
   deleteVaultCustomFolder,

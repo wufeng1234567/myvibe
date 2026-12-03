@@ -39,7 +39,7 @@ export interface SensitiveWarning {
 /** 对外打包分享或外部 Git 推送前触发的出口红灯告警条目 */
 export interface RedLightAlert {
   id: string;
-  kind: AssetKind;
+  kind: AssetKind | "config";
   title: string;
   reasons: string[];
   samples: string[];

@@ -11,6 +11,7 @@ import {
   ASSET_ID_RE,
   collectFilesRecursive,
   CORE_VERSION,
+  ensureDataRepoGitignore,
   escapeTableCell,
   normalizeStringArray,
   readJsonIfExists,
@@ -23,7 +24,14 @@ import {
 } from "./repoCommon.js";
 
 export const BRICK_ID_RE = ASSET_ID_RE;
-export { CORE_VERSION, escapeTableCell, normalizeStringArray, tryAutoCommit, validateRelativeFilePath };
+export {
+  CORE_VERSION,
+  ensureDataRepoGitignore,
+  escapeTableCell,
+  normalizeStringArray,
+  tryAutoCommit,
+  validateRelativeFilePath
+};
 
 const BRICKS_DIR_NAME = "bricks";
 const BRICKS_CATALOG_NAME = "BRICKS_CATALOG.md";
@@ -43,6 +51,7 @@ function resolveBrickDir(root: string, id: string): { brickDir: string; category
 }
 
 export function ensureRepoInitialized(root: string): void {
+  ensureDataRepoGitignore(root);
   fs.mkdirSync(getBricksRoot(root), { recursive: true });
   const catalogPath = path.join(root, BRICKS_CATALOG_NAME);
   if (!fs.existsSync(catalogPath)) {

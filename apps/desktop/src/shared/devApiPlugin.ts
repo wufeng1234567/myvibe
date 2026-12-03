@@ -5,7 +5,7 @@
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { IPC_CHANNELS } from "./ipcContract.js";
@@ -31,11 +31,67 @@ function resolveDevDataRoot(): string {
   return path.resolve(process.cwd(), "../myvibe-data");
 }
 
+const MAX_DEV_BODY_BYTES = 32 * 1024 * 1024;
+
+function isLocalLoopbackHost(hostHeader?: string): boolean {
+  const host = String(hostHeader || "").trim().toLowerCase();
+  return /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host);
+}
+
+function verifyDevRequestSecurity(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { requireJson }: { requireJson: boolean }
+): boolean {
+  if (!isLocalLoopbackHost(req.headers.host)) {
+    res.statusCode = 403;
+    res.end(JSON.stringify({ error: "Forbidden host" }));
+    return false;
+  }
+  if (req.headers["sec-fetch-site"] === "cross-site") {
+    res.statusCode = 403;
+    res.end(JSON.stringify({ error: "Cross-site request blocked" }));
+    return false;
+  }
+  if (req.headers.origin) {
+    try {
+      const originHost = new URL(req.headers.origin).hostname.toLowerCase();
+      if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(originHost)) {
+        res.statusCode = 403;
+        res.end(JSON.stringify({ error: "Cross-origin request blocked" }));
+        return false;
+      }
+    } catch {
+      res.statusCode = 403;
+      res.end(JSON.stringify({ error: "Invalid origin" }));
+      return false;
+    }
+  }
+  if (requireJson && !String(req.headers["content-type"] || "").toLowerCase().includes("application/json")) {
+    res.statusCode = 415;
+    res.end(JSON.stringify({ error: "Expected application/json" }));
+    return false;
+  }
+  return true;
+}
+
 function readJsonBody(req: IncomingMessage): Promise<{ args?: unknown[] }> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    let totalBytes = 0;
+    let rejected = false;
+    req.on("data", (chunk: Buffer) => {
+      if (rejected) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_DEV_BODY_BYTES) {
+        rejected = true;
+        reject(Object.assign(new Error("请求体超出 32MB 上限"), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on("end", () => {
+      if (rejected) return;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) {
         resolve({});
@@ -47,7 +103,9 @@ function readJsonBody(req: IncomingMessage): Promise<{ args?: unknown[] }> {
         reject(err);
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (!rejected) reject(err);
+    });
   });
 }
 
@@ -73,6 +131,7 @@ export function myvibeDevApiPlugin(): Plugin {
           next();
           return;
         }
+        if (!verifyDevRequestSecurity(req, res, { requireJson: false })) return;
         try {
           const rawId = (req.url || "").split("?")[0].replace(/^\/+/, "");
           const id = decodeURIComponent(rawId);
@@ -112,6 +171,7 @@ export function myvibeDevApiPlugin(): Plugin {
         const channel = decodeURIComponent(rawChannel);
 
         res.setHeader("Content-Type", "application/json; charset=utf-8");
+        if (!verifyDevRequestSecurity(req, res, { requireJson: true })) return;
 
         try {
           const body = await readJsonBody(req);
@@ -194,6 +254,11 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,
             [IPC_CHANNELS.OPENERS_SET_DEFAULT]: (appPath: string | null, ext: string) => {
               if (!appPath) return core.clearDefaultOpenerForExt(root, ext);
+              const absApp = path.resolve(String(appPath)).toLowerCase();
+              const registered = core.listCustomOpeners(root).some((o) => o.appPath.toLowerCase() === absApp);
+              if (!registered) {
+                throw new Error("未授权的外部程序路径，请在桌面端通过文件选择器登记");
+              }
               return core.saveCustomOpener(root, { appPath, setDefaultForExt: ext });
             },
             [IPC_CHANNELS.OPENERS_PICK_APP]: () => {
@@ -233,6 +298,11 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.SHELL_OPEN_WITH_APP]: (assetId: string, appPath: string) => {
               const info = core.getVaultAssetPath(root, assetId);
               if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+              const absApp = path.resolve(String(appPath)).toLowerCase();
+              const registered = core.listCustomOpeners(root).some((o) => o.appPath.toLowerCase() === absApp);
+              if (!registered) {
+                throw new Error("未授权的外部程序路径，请在桌面端通过文件选择器登记");
+              }
               core.saveCustomOpener(root, { appPath });
               launchFileWithApplication(info.resolvedPath, appPath);
               return true;
@@ -256,10 +326,7 @@ export function myvibeDevApiPlugin(): Plugin {
               throw new Error("请在桌面客户端中定位文件");
             },
             [IPC_CHANNELS.SHELL_OPEN_DIR]: (dirPath: string) => {
-              const abs = path.resolve(String(dirPath || ""));
-              if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
-                throw new Error(`目标文件夹不存在或不可访问：${abs || "(未指定)"}`);
-              }
+              const abs = core.assertAllowedVaultDirectory(root, dirPath);
               if (process.platform === "win32") {
                 spawn("explorer.exe", [abs], { detached: true, stdio: "ignore" }).unref();
                 return true;
@@ -292,7 +359,11 @@ export function myvibeDevApiPlugin(): Plugin {
           res.statusCode = 200;
           res.end(JSON.stringify({ data }));
         } catch (err) {
-          res.statusCode = 500;
+          const code =
+            err && typeof err === "object" && "statusCode" in err && typeof err.statusCode === "number"
+              ? err.statusCode
+              : 500;
+          res.statusCode = code;
           const message = err instanceof Error ? err.message : String(err);
           res.end(JSON.stringify({ error: message }));
         }

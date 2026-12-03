@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -49,6 +50,7 @@ import {
   saveCustomOpener,
   saveLightTextContent,
   saveNote,
+  sanitizePreviewHtml,
   searchVault,
   summarizeVaultFileWithAi
 } from "../src/index.js";
@@ -994,5 +996,58 @@ describe("@myvibe/core v0.1.0", () => {
       server.close();
       clearGatewayCatalogCache();
     }
+  });
+
+  it("prevents tryAutoCommit from staging ai-gateway.json, flags tracked gateway secrets, and blocks HTML/XSS bypasses via AST sanitizer", () => {
+    const root = makeTempDir("myvibe-security-hardening-");
+    execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@myvibe.local"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "MyVibe Test"], { cwd: root, stdio: "ignore" });
+
+    const mockKey = ["sk", "ant", "1234567890abcdefghij1234"].join("-");
+    saveAiGatewayConfig(root, { apiKey: mockKey });
+    fs.writeFileSync(path.join(root, "openwith-resolved-cache.json"), "{}", "utf8");
+
+    const noteRes = saveNote(root, {
+      id: "refs/git-isolation-test",
+      title: "Git 隔离验证",
+      summary: "确保网关密钥不会被自动提交",
+      content: "# Git 隔离\n正常正文。",
+      allowSensitive: true
+    });
+    assert.equal(noteRes.saved, true);
+    assert.equal(noteRes.gitCommitted, true);
+
+    const trackedList = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" });
+    assert.ok(!trackedList.includes("ai-gateway.json"));
+    assert.ok(!trackedList.includes("openwith-resolved-cache.json"));
+
+    // 若人工强行 git add -f ai-gateway.json，出口红灯扫描必须立即拦截
+    execFileSync("git", ["add", "-f", "ai-gateway.json"], { cwd: root, stdio: "ignore" });
+    const redReport = checkOutboundRedLight(root);
+    assert.equal(redReport.passed, false);
+    assert.ok(redReport.alerts.some((a) => a.id === "config:ai-gateway" && a.kind === "config"));
+
+    // AST 白名单净化器拦截各种正则绕过载荷并保留合法矢量图表与 MathML
+    const dirty = [
+      '<p>安全段落</p>',
+      '<svg/onload=alert(1)></svg>',
+      '<img/src="x"/onerror=alert(1)>',
+      '<script>alert(99)</script>',
+      '<a href=javascript:alert(1)>x</a>',
+      '<a href="javascript&#58;alert(1)">y</a>',
+      '<scr<script>ipt>evil()</script>',
+      '<a href="data:image/svg+xml;base64,PHN2Zz4=">bad</a>',
+      '<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>',
+      '<svg viewBox="0 0 640 310"><rect width="10" height="10" /></svg>',
+      '<table><tr><td colspan="2">汇总</td></tr></table>',
+      '<img src="data:image/png;base64,iVBORw0KGgo=" alt="ok" />'
+    ].join("");
+    const cleaned = sanitizePreviewHtml(dirty);
+    assert.ok(!/onload=|onerror=|javascript:|<script\b|alert\(99\)|svg\+xml/i.test(cleaned), cleaned);
+    assert.ok(cleaned.includes("<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"));
+    assert.ok(cleaned.includes('<svg viewBox="0 0 640 310">'));
+    assert.ok(cleaned.includes('colspan="2"'));
+    assert.ok(cleaned.includes('data:image/png;base64,iVBORw0KGgo='));
   });
 });

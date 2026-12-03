@@ -1577,3 +1577,38 @@ export function deleteVaultCustomFolder(
   fs.writeFileSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(nextList), "utf8");
   return { deleted: toRemove.length > 0, removedCount: toRemove.length };
 }
+
+/** 校验并规范化渲染层请求打开的本地目录，仅放行数据仓、受监听目录及已纳管外链资产所在目录 */
+export function assertAllowedVaultDirectory(root: string, dirPath: string): string {
+  const abs = path.resolve(String(dirPath || ""));
+  if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
+    throw new Error(`目标文件夹不存在或不可访问：${abs || "(未指定)"}`);
+  }
+  // 拒绝直接打开盘符或系统根目录
+  if (path.dirname(abs) === abs) {
+    throw new Error("仅允许打开已纳入文件台或监听列表的子目录");
+  }
+  const withSlash = (p: string) =>
+    `${path.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}/`;
+  const targetSlash = withSlash(abs);
+  const absRoot = path.resolve(root);
+  if (targetSlash.startsWith(withSlash(absRoot))) {
+    return abs;
+  }
+
+  for (const wf of listWatchedFolders(absRoot)) {
+    if (targetSlash.startsWith(withSlash(wf.dirPath))) return abs;
+  }
+  for (const cf of listVaultCustomFolders(absRoot)) {
+    if (cf.sourceMode === "linked" && targetSlash.startsWith(withSlash(cf.dirPath))) return abs;
+  }
+  const linked = listVaultFiles(absRoot, { sourceMode: "linked" }).items;
+  for (const item of linked) {
+    if (!item.resolvedPath) continue;
+    const itemDirSlash = withSlash(path.dirname(item.resolvedPath));
+    if (targetSlash === itemDirSlash || itemDirSlash.startsWith(targetSlash)) {
+      return abs;
+    }
+  }
+  throw new Error("仅允许打开已纳入文件台或监听列表的目录");
+}

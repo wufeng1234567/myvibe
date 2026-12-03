@@ -9,6 +9,54 @@ import path from "node:path";
 export const CORE_VERSION = "0.1.5";
 export const ASSET_ID_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 
+export const LOCAL_MACHINE_IGNORED_FILES = [
+  "ai-gateway.json",
+  "openers.json",
+  "openwith-cache.json",
+  "openwith-resolved-cache.json",
+  "vault-folders.json"
+] as const;
+
+const DEFAULT_DATA_GITIGNORE_ENTRIES = [
+  "blobs/",
+  "*.sqlite",
+  "*.sqlite-wal",
+  "*.sqlite-shm",
+  ".env",
+  ".env.*",
+  "Thumbs.db",
+  "desktop.ini",
+  ".DS_Store",
+  "*.tmp",
+  "*.swp",
+  "*.bak",
+  ".vscode/",
+  ".idea/",
+  ...LOCAL_MACHINE_IGNORED_FILES
+];
+
+/** 幂等确保数据仓 `.gitignore` 忽略本机网关密钥与本地打开器/目录缓存，防止误推送 */
+export function ensureDataRepoGitignore(root: string): void {
+  const absRoot = path.resolve(root);
+  fs.mkdirSync(absRoot, { recursive: true });
+  const gitignorePath = path.join(absRoot, ".gitignore");
+  if (!fs.existsSync(gitignorePath)) {
+    fs.writeFileSync(gitignorePath, `${DEFAULT_DATA_GITIGNORE_ENTRIES.join("\n")}\n`, "utf8");
+    return;
+  }
+  const existingRaw = fs.readFileSync(gitignorePath, "utf8");
+  const lines = existingRaw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const existingSet = new Set(lines);
+  const missing = LOCAL_MACHINE_IGNORED_FILES.filter((entry) => !existingSet.has(entry));
+  if (missing.length > 0) {
+    const prefix = existingRaw.endsWith("\n") || !existingRaw ? "" : "\n";
+    fs.appendFileSync(gitignorePath, `${prefix}${missing.join("\n")}\n`, "utf8");
+  }
+}
+
 /** 校验两段式纯小写 ASCII 资产 ID，确保磁盘目录名跨平台安全 */
 export function validateTwoSegmentId(
   id: string,
@@ -199,12 +247,27 @@ export function tryAutoCommit(root: string, message: string): { gitCommitted: bo
   if (!fs.existsSync(gitDir)) {
     return { gitCommitted: false, gitNote: "git not initialized in data repo" };
   }
+  ensureDataRepoGitignore(root);
   if (process.env.MYVIBE_AUTO_COMMIT === "false" || process.env.BRICKS_AUTO_COMMIT === "false") {
     return { gitCommitted: false, gitNote: "auto-commit disabled" };
   }
   try {
-    execFileSync("git", ["add", "-A"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
-    const status = execFileSync("git", ["status", "--porcelain"], {
+    // 严格限定仅暂存模块一知识资产与目录清单，禁止 git add -A 把 ai-gateway.json 或本机缓存带进提交历史
+    const candidateTargets = ["bricks", "BRICKS_CATALOG.md", "notes", "NOTES_CATALOG.md"];
+    const targets = candidateTargets.filter((rel) => {
+      if (fs.existsSync(path.join(root, rel))) return true;
+      const tracked = execFileSync("git", ["ls-files", "--", rel], {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+      return Boolean(tracked.trim());
+    });
+    if (targets.length === 0) {
+      return { gitCommitted: false, gitNote: "no knowledge asset paths to stage" };
+    }
+    execFileSync("git", ["add", "-A", "--", ...targets], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    const status = execFileSync("git", ["status", "--porcelain", "--", ...targets], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"]
@@ -212,7 +275,7 @@ export function tryAutoCommit(root: string, message: string): { gitCommitted: bo
     if (!status.trim()) {
       return { gitCommitted: false, gitNote: "no git changes to commit" };
     }
-    execFileSync("git", ["commit", "-m", message], {
+    execFileSync("git", ["commit", "-m", message, "--", ...targets], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"]

@@ -10,7 +10,10 @@ import mammoth from "mammoth";
 import * as XLSX from "xlsx";
 import type { SpreadsheetCellMerge, SpreadsheetSheetPreview } from "../schemas/index.js";
 import { type CellRangeResolver, extractXlsxChartsBySheetName } from "./chartParser.js";
+import { sanitizePreviewHtml } from "./htmlSanitizer.js";
 import { preprocessDocxOmmlForHtml } from "./ommlParser.js";
+
+export { sanitizePreviewHtml };
 
 const requireCjs = createRequire(import.meta.url);
 
@@ -32,21 +35,6 @@ function escapeHtml(raw: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-}
-
-/** 白名单净化富文本 HTML（用于 Word 预览），移除 script/iframe/style/on* 事件与 javascript: 链接 */
-export function sanitizePreviewHtml(dirtyHtml: string, { allowStyleTag = false }: { allowStyleTag?: boolean } = {}): string {
-  let cleaned = String(dirtyHtml || "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
-    .replace(/<object[\s\S]*?<\/object>/gi, "")
-    .replace(/<embed[\s\S]*?>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s(href|src)\s*=\s*(["'])\s*javascript:[\s\S]*?\2/gi, "");
-  if (!allowStyleTag) {
-    cleaned = cleaned.replace(/<style[\s\S]*?<\/style>/gi, "");
-  }
-  return cleaned;
 }
 
 function stripRtfToPlainText(rtf: string): string {

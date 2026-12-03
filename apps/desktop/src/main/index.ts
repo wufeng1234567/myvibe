@@ -23,6 +23,7 @@ import {
   CORE_VERSION,
   analyzeVaultFileWithMultimodal,
   applyBrickToDirectory,
+  assertAllowedVaultDirectory,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
   clearGatewayCatalogCache,
@@ -591,6 +592,31 @@ $items | ConvertTo-Json -Compress
   return list;
 }
 
+const EXTRACT_EXE_ICONS_PS = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Drawing
+$raw = $env:MYVIBE_ICON_PATHS_JSON
+if(-not $raw){ '[]'; exit 0 }
+$paths = @($raw | ConvertFrom-Json)
+$out = @()
+foreach($p in $paths){
+  try {
+    $ic = [System.Drawing.Icon]::ExtractAssociatedIcon([string]$p)
+    if($ic){
+      $bmp = $ic.ToBitmap()
+      $ms = New-Object System.IO.MemoryStream
+      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      $out += [pscustomobject]@{ exe = [string]$p; iconBase64 = [Convert]::ToBase64String($ms.ToArray()) }
+      $ms.Dispose()
+      $bmp.Dispose()
+    }
+  } catch {}
+}
+$out | ConvertTo-Json -Compress
+`;
+
+const ENCODED_EXTRACT_ICONS_CMD = Buffer.from(EXTRACT_EXE_ICONS_PS, "utf16le").toString("base64");
+
 /**
  * 用子进程批量提取指定路径（exe 或其他文件）的关联图标（PNG dataURL），全部在独立进程完成，
  * 避免主进程 app.getFileIcon 原生调用阻塞造成的瞬间卡顿。
@@ -600,32 +626,20 @@ async function extractExeIcons(pathsToExtract: string[]): Promise<Map<string, st
   if (process.platform !== "win32") return result;
   const uniq = [...new Set(pathsToExtract.filter((p) => p && fs.existsSync(p)))];
   if (uniq.length === 0) return result;
-  const psList = uniq.map((p) => `'${p.replace(/'/g, "''")}'`).join(",");
-  const ps = String.raw`
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -AssemblyName System.Drawing
-$paths = @(${psList})
-$out = @()
-foreach($p in $paths){
-  try {
-    $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($p)
-    if($ic){
-      $bmp = $ic.ToBitmap()
-      $ms = New-Object System.IO.MemoryStream
-      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-      $out += [pscustomobject]@{ exe = $p; iconBase64 = [Convert]::ToBase64String($ms.ToArray()) }
-      $ms.Dispose()
-      $bmp.Dispose()
-    }
-  } catch {}
-}
-$out | ConvertTo-Json -Compress
-`;
   try {
     const { stdout } = await execFileAsync(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")],
-      { encoding: "utf8", windowsHide: true, timeout: 8000, maxBuffer: 8 * 1024 * 1024 }
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", ENCODED_EXTRACT_ICONS_CMD],
+      {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 8000,
+        maxBuffer: 8 * 1024 * 1024,
+        env: {
+          ...process.env,
+          MYVIBE_ICON_PATHS_JSON: JSON.stringify(uniq)
+        }
+      }
     );
     const text = String(stdout || "").trim();
     if (text) {
@@ -642,6 +656,28 @@ $out | ConvertTo-Json -Compress
     // 忽略，回退通用图标
   }
   return result;
+}
+
+/** 校验待启动或设默认的外部程序路径已通过文件选择器或系统注册表枚举授权 */
+async function assertAllowedOpenerApp(ext: string, appPath: string): Promise<string> {
+  const abs = path.resolve(String(appPath || ""));
+  if (!abs || !fs.existsSync(abs)) {
+    throw new Error(`指定的应用程序不存在：${abs}`);
+  }
+  const key = abs.toLowerCase();
+  const customAllowed = listCustomOpeners(MYVIBE_HOME).some((o) => o.appPath.toLowerCase() === key);
+  if (customAllowed) return abs;
+
+  const curatedAllowed = getCuratedOpeners(ext).some((c) => path.resolve(c.exePath).toLowerCase() === key);
+  if (curatedAllowed) return abs;
+
+  if (ext) {
+    const systemApps = await enumerateWindowsOpeners(ext);
+    if (systemApps.some((a) => path.resolve(a.exePath).toLowerCase() === key)) {
+      return abs;
+    }
+  }
+  throw new Error("未授权的外部程序路径，请通过「选择本地程序」对话框添加");
 }
 
 function registerIpcHandlers(): void {
@@ -766,11 +802,12 @@ function registerIpcHandlers(): void {
     const picked = openers.find((o) => o.appPath.toLowerCase() === path.resolve(chosenPath).toLowerCase()) || null;
     return { picked, openers };
   });
-  handleIpc(IPC_CHANNELS.OPENERS_SET_DEFAULT, (appPath, ext) => {
+  handleIpc(IPC_CHANNELS.OPENERS_SET_DEFAULT, async (appPath, ext) => {
     if (!appPath) {
       return clearDefaultOpenerForExt(MYVIBE_HOME, ext);
     }
-    return saveCustomOpener(MYVIBE_HOME, { appPath, setDefaultForExt: ext });
+    const allowedApp = await assertAllowedOpenerApp(ext, appPath);
+    return saveCustomOpener(MYVIBE_HOME, { appPath: allowedApp, setDefaultForExt: ext });
   });
   // 解析某文件的「打开方式」：Windows 注册表枚举的真实应用 + 用户登记程序，默认项排第一并附带图标
   handleIpc(IPC_CHANNELS.OPENERS_RESOLVE, async (assetId): Promise<OpenWithResolveResult> => {
@@ -929,13 +966,14 @@ function registerIpcHandlers(): void {
     return true;
   });
 
-  handleIpc(IPC_CHANNELS.SHELL_OPEN_WITH_APP, (assetId, appPath) => {
+  handleIpc(IPC_CHANNELS.SHELL_OPEN_WITH_APP, async (assetId, appPath) => {
     const info = getVaultAssetPath(MYVIBE_HOME, assetId);
     if (!info.exists) {
       throw new Error(`原文件不存在或已移动：${info.resolvedPath}`);
     }
-    saveCustomOpener(MYVIBE_HOME, { appPath });
-    launchFileWithApplication(info.resolvedPath, appPath);
+    const allowedApp = await assertAllowedOpenerApp(info.ext, appPath);
+    saveCustomOpener(MYVIBE_HOME, { appPath: allowedApp });
+    launchFileWithApplication(info.resolvedPath, allowedApp);
     return true;
   });
 
@@ -958,10 +996,7 @@ function registerIpcHandlers(): void {
   });
 
   handleIpc(IPC_CHANNELS.SHELL_OPEN_DIR, async (dirPath) => {
-    const abs = path.resolve(String(dirPath || ""));
-    if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) {
-      throw new Error(`目标文件夹不存在或不可访问：${abs || "(未指定)"}`);
-    }
+    const abs = assertAllowedVaultDirectory(MYVIBE_HOME, dirPath);
     const err = await shell.openPath(abs);
     if (err) {
       throw new Error(`无法打开文件夹：${err}`);
