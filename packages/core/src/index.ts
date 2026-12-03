@@ -154,6 +154,7 @@ export {
   clearGatewayCatalogCache,
   fetchGatewayModels,
   invokeGatewayChat,
+  isFlashTierModel,
   parseGatewayModelEntry,
   parseModelPricing
 } from "./ai/magpieGateway.js";

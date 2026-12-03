@@ -213,13 +213,13 @@ export function detectIntentDomains(intent?: string): PersonaDomainTag[] {
   if (/提交|推送|分支|合并|git|commit|push|merge|rebase|cherry-pick|changelog|\bpr\b/i.test(s)) {
     domains.push("git");
   }
-  if (/测试|单测|走查|验收|夹具|脱敏|模拟密钥|fixture|mock|assert|test|qa|e2e/i.test(s)) {
+  if (/测试|单测|走查|验收|夹具|脱敏|模拟密钥|实测|压测|跑分|对比测试|fixture|mock|assert|test|qa|e2e|benchmark/i.test(s)) {
     domains.push("test");
   }
   if (/文档|简历|笔记|导出|word|excel|docx|pdf|xlsx|markdown|ppt/i.test(s)) {
     domains.push("docs");
   }
-  if (/架构|解耦|模块|网关|数据库|迁移|协议|schema|ipc|mcp|sqlite|security/i.test(s)) {
+  if (/架构|解耦|模块|网关|数据库|迁移|协议|模型|大模型|多模态|提炼|选型|成本|计费|蜂群|schema|ipc|mcp|sqlite|security|llm|flash|glm|deepseek|openai|magpie|agent|swarm/i.test(s)) {
     domains.push("arch");
   }
   if (/函数|类型|注释|重构|接口|脚本|代码|typescript|python|java|rust|golang|refactor/i.test(s)) {
@@ -516,9 +516,9 @@ function itemMatchesContext(
       const domKeywords: Record<PersonaDomainTag, RegExp> = {
         ui: /界面|按钮|悬停|微提示|弹窗|展开|吸顶|滚动条|灯箱|截图|目录|表单/,
         git: /git|commit|push|提交|推送|分支/,
-        test: /测试|单测|密钥|mock|sk-|验证|浏览器/,
+        test: /测试|单测|实测|压测|密钥|mock|sk-|验证|浏览器|benchmark/,
         docs: /文档|简历|笔记|docx|pdf|xlsx|链接/,
-        arch: /架构|网关|解耦|协议|配置|持久化|代理|proxy/,
+        arch: /架构|网关|模型|大模型|flash|glm|成本|多模态|提炼|解耦|协议|配置|持久化|代理|proxy/,
         code: /注释|类型|代码|重构|模块/
       };
       if (domKeywords[dom].test(combined)) return true;
@@ -543,7 +543,7 @@ export function compilePersonaPrompt(
   } = {}
 ): CompiledPersonaContext {
   const mode = opts.mode || "l0";
-  const maxTokens = opts.maxTokens ?? (mode === "full" ? 1200 : mode === "contextual" ? 280 : 320);
+  const maxTokens = opts.maxTokens ?? (mode === "full" ? 1200 : mode === "contextual" ? 280 : 360);
   const empty: CompiledPersonaContext = {
     mode,
     promptBlock: "",
@@ -585,12 +585,21 @@ export function compilePersonaPrompt(
 
     const addBucket = (label: string, bucket: PersonaProfileItem[]) => {
       if (bucket.length === 0) return;
-      const line = `- ${label}: ${bucket.map((i) => formatRuleDirective(i, true)).join(" | ")}`;
-      const tok = estimatePersonaTokens(line);
-      if (usedTokens + tok > maxTokens && lines.length > 1) return;
-      lines.push(line);
-      usedTokens += tok;
-      keptCount += bucket.length;
+      const picked: string[] = [];
+      for (const item of bucket) {
+        const candidate = [...picked, formatRuleDirective(item, true)];
+        const candidateLine = `- ${label}: ${candidate.join(" | ")}`;
+        const candidateTok = estimatePersonaTokens(candidateLine);
+        if (usedTokens + candidateTok > maxTokens && (lines.length > 1 || picked.length > 0)) {
+          break;
+        }
+        picked.push(formatRuleDirective(item, true));
+      }
+      if (picked.length === 0) return;
+      const finalLine = `- ${label}: ${picked.join(" | ")}`;
+      lines.push(finalLine);
+      usedTokens += estimatePersonaTokens(finalLine);
+      keptCount += picked.length;
     };
 
     const redLines = l0Candidates.filter((e) => e.dimension === "anti_patterns");

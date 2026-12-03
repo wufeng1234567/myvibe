@@ -26,6 +26,13 @@ const catalogCache = new Map<string, { ts: number; result: GatewayCatalogResult 
 
 const VALID_INPUT_MODALITIES = new Set<ModelInputModality>(["text", "image", "video", "pdf", "audio"]);
 
+/** 判断是否为高性价比轻量 Flash/Lite/Mini 档模型（排除 Pro/Opus/GLM-5.4 等高价旗舰） */
+export function isFlashTierModel(m: Pick<GatewayModelInfo, "id" | "displayName">): boolean {
+  const hay = `${m.id} ${m.displayName}`.toLowerCase();
+  if (/glm-5\.4|\b(pro|opus|ultra)\b/.test(hay) && !hay.includes("flash")) return false;
+  return /flash|\blite\b|\bmini\b/.test(hay);
+}
+
 export function clearGatewayCatalogCache(): void {
   catalogCache.clear();
 }
@@ -229,12 +236,16 @@ export async function fetchGatewayModels(
       const hasText = models.some((m) => m.id === stored.defaultTextModel);
       if (!hasVision || !hasText) {
         const bestVision =
-          multimodalModels.find((m) => m.supportsImage && m.id.includes("flash")) ||
+          multimodalModels.find(
+            (m) => m.supportsImage && isFlashTierModel(m) && m.id.toLowerCase().includes("deepseek")
+          ) ||
+          multimodalModels.find((m) => m.supportsImage && isFlashTierModel(m)) ||
           multimodalModels.find((m) => m.supportsImage) ||
           multimodalModels[0] ||
           models[0];
         const bestText =
-          models.find((m) => m.id.includes("flash")) ||
+          models.find((m) => isFlashTierModel(m) && m.id.toLowerCase().includes("deepseek")) ||
+          models.find((m) => isFlashTierModel(m)) ||
           models.find((m) => m.isMultimodal) ||
           models[0];
         saveAiGatewayConfig(root, {

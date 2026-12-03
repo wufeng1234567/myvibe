@@ -54,6 +54,7 @@ import {
   getPersonaAttachmentsDir,
   getPersonaOverview,
   ingestDialogueTurn,
+  isFlashTierModel,
   listPendingDialogueBatches,
   logPersonaEditDiff,
   logPersonaObservation,
@@ -1860,5 +1861,49 @@ describe("@myvibe/core v0.1.0", () => {
       visionServer.close();
       clearGatewayCatalogCache();
     }
+  });
+
+  it("prioritizes flash-tier models and routes LLM/benchmark intents via domain:arch & incremental L0 buckets", () => {
+    assert.equal(isFlashTierModel({ id: "workbuddy/deepseek-v4.1-flash", displayName: "DeepSeek-V4.1-Flash" }), true);
+    assert.equal(isFlashTierModel({ id: "workbuddy/glm-5.3-flash", displayName: "GLM-5.3-Flash" }), true);
+    assert.equal(isFlashTierModel({ id: "workbuddy/glm-5.4", displayName: "GLM-5.4" }), false);
+    assert.equal(isFlashTierModel({ id: "workbuddy/deepseek-v4-pro", displayName: "DeepSeek-V4-Pro" }), false);
+
+    const root = makeTempDir("myvibe-flash-routing-");
+    savePersonaConfig(root, { enabled: true, mode: "auto" });
+    savePersonaMarkdown(
+      root,
+      "profile",
+      [
+        "# 开发者核心画像（PROFILE）",
+        "",
+        "## 沟通与输出风格",
+        '<!-- persona-rule:{"id":"rule-ui-pin","hits":6,"pinned":true} -->',
+        "- 界面文案保持精简直白",
+        "",
+        "## 工作流与工程习惯",
+        '<!-- persona-rule:{"id":"rule-wf-1","hits":7,"pinned":true} -->',
+        "- 原子提交拆小步并附动机与验证",
+        '<!-- persona-rule:{"id":"rule-wf-2","hits":6,"pinned":true} -->',
+        "- 选型配置本地持久化记忆",
+        "",
+        "## 高频雷区与禁忌",
+        '<!-- persona-rule:{"id":"rule-flash-cost","hits":4,"pinned":true,"when":"选型网关模型或跑批量实测","dont":"禁默认或批量调用 glm-5.4 等高价模型"} -->',
+        "- `[domain:arch]` 【选型网关模型或跑批量实测】日常提炼与批量实测优先用 flash 模型控本（禁：禁默认或批量调用 glm-5.4 等高价模型）"
+      ].join("\n")
+    );
+
+    const l0Tight = compilePersonaPrompt(root, { mode: "l0", maxTokens: 90 });
+    assert.ok(l0Tight.promptBlock.includes("NEVER (Hard Red Lines):"));
+    // 增量装桶不应因某一组稍超限就整桶放弃
+    assert.ok(l0Tight.l0Count >= 2);
+
+    const l1Arch = compilePersonaPrompt(root, {
+      mode: "contextual",
+      intent: "对接网关大模型跑批量实测"
+    });
+    assert.ok(l1Arch.matchedDomains.includes("arch"));
+    assert.ok(l1Arch.matchedDomains.includes("test"));
+    assert.ok(l1Arch.promptBlock.includes("flash 模型控本"));
   });
 });
