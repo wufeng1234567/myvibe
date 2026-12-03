@@ -2027,6 +2027,26 @@ body,
   align-items: center;
   gap: 4px;
 }
+/* 汇总栏按钮改为轻量幽灵图标按钮，避免在 11px 小字行里显得笨重 */
+.summary-actions .btn {
+  height: 22px;
+  width: 22px;
+  min-width: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 5px;
+}
+.summary-actions .btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text-1);
+}
+.summary-actions .btn svg {
+  width: 14px;
+  height: 14px;
+}
 
 /* 右键气泡菜单 */
 .ctx-overlay {
