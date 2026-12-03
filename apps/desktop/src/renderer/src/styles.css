@@ -457,6 +457,14 @@ body,
   flex: none;
 }
 
+/* 与 34px 搜索框同高对齐，避免 30px 小按钮上下错位 */
+.search-row > .new-entry-anchor .btn,
+.search-row > .btn.btn-icon-only {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+
 .search-box {
   position: relative;
   flex: 1;
