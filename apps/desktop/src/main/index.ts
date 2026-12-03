@@ -5,8 +5,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   app,
   BrowserWindow,
@@ -86,6 +88,7 @@ protocol.registerSchemesAsPrivileged([
 
 // 命名避开 electron-vite 打包注入的 ESM shim 常量 __dirname，防止重复声明语法错误
 const MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
+const execFileAsync = promisify(execFile);
 
 function resolveDataRoot(): string {
   if (process.env.MYVIBE_HOME) return path.resolve(process.env.MYVIBE_HOME);
@@ -337,6 +340,133 @@ async function getFileIconDataUrl(targetPath: string): Promise<string | undefine
   return url;
 }
 
+/** 系统枚举出的可打开某后缀的应用（Windows 注册表解析结果） */
+interface SystemOpenerApp {
+  exePath: string;
+  appName: string;
+  isDefault: boolean;
+}
+
+const systemOpenersCache = new Map<string, { ts: number; list: SystemOpenerApp[] }>();
+const SYSTEM_OPENERS_TTL_MS = 30_000;
+
+/**
+ * 枚举 Windows 上「能打开某后缀」的应用（等价于资源管理器「打开方式」列表）：
+ * 汇总 UserChoice 默认程序 + HKCR 默认 ProgID + OpenWithProgids + OpenWithList，
+ * 解析各自 shell/open/command 的 exe，并附带 FileDescription 名称与是否默认。
+ */
+async function enumerateWindowsOpeners(ext: string): Promise<SystemOpenerApp[]> {
+  if (process.platform !== "win32") return [];
+  const cleanExt = String(ext || "").trim().toLowerCase();
+  if (!/^\.[a-z0-9]+$/.test(cleanExt)) return [];
+  const cached = systemOpenersCache.get(cleanExt);
+  if (cached && Date.now() - cached.ts < SYSTEM_OPENERS_TTL_MS) return cached.list;
+
+  const ps = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+$ext = '${cleanExt}'
+$items = New-Object System.Collections.Generic.List[object]
+$seen = @{}
+function NormExe($cmd){
+  if(-not $cmd){ return $null }
+  $cmd = [Environment]::ExpandEnvironmentVariables([string]$cmd)
+  if($cmd -match '^\s*"([^"]+\.exe)"'){ return $matches[1] }
+  if($cmd -match '^\s*([^\s]+\.exe)'){ return $matches[1] }
+  if($cmd -match '"([^"]+\.exe)"'){ return $matches[1] }
+  return $null
+}
+function CmdOf($progid){
+  $k = Get-Item -LiteralPath ('Registry::HKEY_CLASSES_ROOT\' + $progid + '\shell\open\command') -ErrorAction SilentlyContinue
+  if($k){ return $k.GetValue('') }
+  return $null
+}
+function ExeByName($name){
+  if(-not $name){ return $null }
+  $e = NormExe (CmdOf ('Applications\' + $name))
+  if($e){ return $e }
+  $ap = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\' + $name) -ErrorAction SilentlyContinue
+  if($ap){ $v = $ap.GetValue(''); if($v){ return ([Environment]::ExpandEnvironmentVariables([string]$v)).Trim('"') } }
+  return $null
+}
+function AddExe($exe, $isDefault){
+  if(-not $exe){ return }
+  $exe = [Environment]::ExpandEnvironmentVariables([string]$exe)
+  if(-not (Test-Path -LiteralPath $exe)){ return }
+  $key = $exe.ToLower()
+  if($seen.ContainsKey($key)){ if($isDefault){ $seen[$key].isDefault = $true }; return }
+  $desc = $null
+  try {
+    $vi = (Get-Item -LiteralPath $exe).VersionInfo
+    if($vi){ if($vi.FileDescription){ $desc = $vi.FileDescription } elseif($vi.ProductName){ $desc = $vi.ProductName } }
+  } catch {}
+  if(-not $desc){ $desc = [System.IO.Path]::GetFileNameWithoutExtension($exe) }
+  $obj = [pscustomobject]@{ exePath = $exe; appName = $desc; isDefault = [bool]$isDefault }
+  $seen[$key] = $obj
+  $items.Add($obj)
+}
+$defaultProgId = $null
+$uc = Get-Item -LiteralPath ('Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\UserChoice') -ErrorAction SilentlyContinue
+if($uc){ $defaultProgId = $uc.GetValue('ProgId') }
+$baseProgId = $null
+$ek = Get-Item -LiteralPath ('Registry::HKEY_CLASSES_ROOT\' + $ext) -ErrorAction SilentlyContinue
+if($ek){ $baseProgId = $ek.GetValue('') }
+$defaultExe = $null
+if($defaultProgId){ $defaultExe = NormExe (CmdOf $defaultProgId) }
+if(-not $defaultExe -and $baseProgId){ $defaultExe = NormExe (CmdOf $baseProgId) }
+$progids = New-Object System.Collections.Generic.List[string]
+if($defaultProgId){ $progids.Add($defaultProgId) }
+if($baseProgId){ $progids.Add($baseProgId) }
+$owp = Get-Item -LiteralPath ('Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\OpenWithProgids') -ErrorAction SilentlyContinue
+if($owp){ foreach($n in $owp.GetValueNames()){ if($n){ $progids.Add($n) } } }
+foreach($pid in ($progids | Select-Object -Unique)){
+  $exe = NormExe (CmdOf $pid)
+  if($exe){
+    $isDef = [bool]($defaultExe -and ($exe.ToLower() -eq $defaultExe.ToLower()))
+    AddExe $exe $isDef
+  }
+}
+$owl = Get-Item -LiteralPath ('Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\OpenWithList') -ErrorAction SilentlyContinue
+if($owl){
+  foreach($n in $owl.GetValueNames()){
+    if($n -eq 'MRUList'){ continue }
+    $name = $owl.GetValue($n)
+    $exe = ExeByName $name
+    if($exe){
+      $isDef = [bool]($defaultExe -and ($exe.ToLower() -eq $defaultExe.ToLower()))
+      AddExe $exe $isDef
+    }
+  }
+}
+$items | ConvertTo-Json -Compress
+`;
+
+  const encoded = Buffer.from(ps, "utf16le").toString("base64");
+  let list: SystemOpenerApp[] = [];
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+      { encoding: "utf8", windowsHide: true, timeout: 8000, maxBuffer: 2 * 1024 * 1024 }
+    );
+    const text = String(stdout || "").trim();
+    if (text) {
+      const parsed = JSON.parse(text) as unknown;
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      list = arr
+        .filter((x): x is Record<string, unknown> => Boolean(x) && typeof (x as { exePath?: unknown }).exePath === "string")
+        .map((x) => ({
+          exePath: String(x.exePath),
+          appName: String(x.appName || "").trim() || path.basename(String(x.exePath)),
+          isDefault: Boolean(x.isDefault)
+        }));
+    }
+  } catch {
+    list = [];
+  }
+  systemOpenersCache.set(cleanExt, { ts: Date.now(), list });
+  return list;
+}
+
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
@@ -429,40 +559,65 @@ function registerIpcHandlers(): void {
     }
     return saveCustomOpener(MYVIBE_HOME, { appPath, setDefaultForExt: ext });
   });
-  // 解析某文件的「打开方式」候选：系统默认关联 + 已登记本地程序，并附带各应用图标
+  // 解析某文件的「打开方式」：Windows 注册表枚举的真实应用 + 用户登记程序，默认项排第一并附带图标
   handleIpc(IPC_CHANNELS.OPENERS_RESOLVE, async (assetId): Promise<OpenWithResolveResult> => {
     const info = getVaultAssetPath(MYVIBE_HOME, assetId);
     const ext = (info.ext || "").toLowerCase();
     const preferred = getPreferredOpenerForExt(MYVIBE_HOME, ext);
     const custom = listCustomOpeners(MYVIBE_HOME);
-    // 系统默认关联的图标取该文件在资源管理器中的关联图标（通常即默认应用图标）
-    const systemIcon = info.exists ? await getFileIconDataUrl(info.resolvedPath) : undefined;
+    const systemApps = await enumerateWindowsOpeners(ext);
+
+    const seen = new Set<string>();
     const options: OpenerOption[] = [];
-    for (const app of custom) {
-      const isDefault = Boolean(
-        preferred && preferred.appPath.toLowerCase() === app.appPath.toLowerCase()
-      );
+    const preferredKey = preferred ? preferred.appPath.toLowerCase() : "";
+
+    const pushOption = async (
+      exePath: string,
+      appName: string,
+      opts: { forceSystem?: boolean; isDefault?: boolean }
+    ): Promise<void> => {
+      const key = exePath.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      const kind: OpenerOption["kind"] = opts.forceSystem ? "system" : "custom";
       options.push({
-        key: `app:${app.appPath.toLowerCase()}`,
-        kind: "custom",
-        appPath: app.appPath,
-        appName: app.appName,
-        iconDataUrl: await getFileIconDataUrl(app.appPath),
-        isDefault
+        key: kind === "system" ? "system" : `app:${key}`,
+        kind,
+        appPath: kind === "custom" ? exePath : undefined,
+        appName: appName || path.basename(exePath),
+        iconDataUrl: await getFileIconDataUrl(exePath),
+        isDefault: Boolean(opts.isDefault)
+      });
+    };
+
+    // 1) 系统注册表中关联该后缀的真实应用；当前默认应用用 kind=system 表示「系统默认打开」
+    for (const app of systemApps) {
+      const isPreferredDefault = preferredKey === app.exePath.toLowerCase();
+      const isSystemDefault = app.isDefault && !preferred;
+      await pushOption(app.exePath, app.appName, {
+        forceSystem: isSystemDefault,
+        isDefault: isSystemDefault || isPreferredDefault
       });
     }
-    const systemOption: OpenerOption = {
-      key: "system",
-      kind: "system",
-      appName: "系统默认关联",
-      iconDataUrl: systemIcon,
-      isDefault: !preferred
-    };
-    const allOptions = [systemOption, ...options];
-    const defaultOption = preferred
-      ? options.find((opt) => opt.isDefault) || systemOption
-      : systemOption;
-    return { ext: info.ext, default: defaultOption, options: allOptions };
+    // 2) 用户已登记的本地程序（按 exe 去重）
+    for (const app of custom) {
+      const isPreferredDefault = preferredKey === app.appPath.toLowerCase();
+      await pushOption(app.appPath, app.appName, { isDefault: isPreferredDefault });
+    }
+    // 3) 兜底：未枚举到任何系统应用（或非 Windows）时，保留通用「系统默认关联」
+    if (options.every((opt) => opt.kind !== "system")) {
+      const systemIcon = info.exists ? await getFileIconDataUrl(info.resolvedPath) : undefined;
+      options.unshift({
+        key: "system",
+        kind: "system",
+        appName: "系统默认关联",
+        iconDataUrl: systemIcon,
+        isDefault: !preferred
+      });
+    }
+    options.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+    const defaultOption = options.find((opt) => opt.isDefault) || options[0];
+    return { ext: info.ext, default: defaultOption, options };
   });
 
   // --- 模块一：代码轮子与四层笔记 ---
