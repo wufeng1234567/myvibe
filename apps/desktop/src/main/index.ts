@@ -355,6 +355,17 @@ const SYSTEM_OPENERS_DISK_TTL_MS = 24 * 60 * 60 * 1000;
 
 type OpenWithDiskCache = Record<string, { ts: number; list: SystemOpenerApp[] }>;
 
+/** 部分默认程序是 UWP（注册表无 exe）时的常见补充项（如 Win11 记事本），按后缀补一个可执行入口 */
+function getCuratedOpeners(ext: string): Array<{ exePath: string; appName: string }> {
+  const list: Array<{ exePath: string; appName: string }> = [];
+  const winDir = process.env.SystemRoot || "C:\\Windows";
+  if ([".txt", ".log", ".ini", ".conf", ".properties"].includes(ext)) {
+    const notepad = path.join(winDir, "System32", "notepad.exe");
+    if (fs.existsSync(notepad)) list.push({ exePath: notepad, appName: "记事本" });
+  }
+  return list;
+}
+
 function getOpenWithCacheFile(): string {
   return path.join(MYVIBE_HOME, "openwith-cache.json");
 }
@@ -683,8 +694,12 @@ function registerIpcHandlers(): void {
     const preferred = getPreferredOpenerForExt(MYVIBE_HOME, ext);
     const custom = listCustomOpeners(MYVIBE_HOME);
     const systemApps = await enumerateWindowsOpeners(ext);
-    // 用户登记程序的图标：一次性在子进程批量提取（全部离主线程，避免阻塞）
-    const customIcons = await extractExeIcons(custom.map((c) => c.appPath));
+    const curated = getCuratedOpeners(ext);
+    // 用户登记程序 + 常见补充项的图标：一次性在子进程批量提取（全部离主线程，避免阻塞）
+    const customIcons = await extractExeIcons([
+      ...custom.map((c) => c.appPath),
+      ...curated.map((c) => c.exePath)
+    ]);
 
     const seen = new Set<string>();
     const options: OpenerOption[] = [];
@@ -726,14 +741,21 @@ function registerIpcHandlers(): void {
         isDefault: isPreferredDefault
       });
     }
+    // 2.5) 常见补充项（如记事本）
+    for (const item of curated) {
+      pushOption(item.exePath, item.appName, customIcons.get(item.exePath.toLowerCase()), {
+        isDefault: false
+      });
+    }
     // 3) 兜底：未枚举到任何系统应用（或非 Windows）时，保留通用「系统默认关联」
     if (options.every((opt) => opt.kind !== "system")) {
-      // 默认项图标优先用系统应用图标，否则用「文件自身的关联图标」（图片等 UWP 默认程序也能出真实图标）
-      let systemIcon = systemApps.find((a) => a.iconDataUrl)?.iconDataUrl;
-      if (!systemIcon && info.exists) {
+      // 默认项优先使用「文件自身关联图标」（UWP 默认程序如记事本/照片也能显示真实图标），避免误用其他应用图标
+      let systemIcon: string | undefined;
+      if (info.exists) {
         const fileIcons = await extractExeIcons([info.resolvedPath]);
         systemIcon = fileIcons.get(info.resolvedPath.toLowerCase());
       }
+      if (!systemIcon) systemIcon = systemApps.find((a) => a.iconDataUrl)?.iconDataUrl;
       options.unshift({
         key: "system",
         kind: "system",
