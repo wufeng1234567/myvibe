@@ -52,6 +52,9 @@ import {
   listNotes,
   listVaultCustomFolders,
   listVaultFiles,
+  listPendingOcrVaultFiles,
+  ocrPendingVaultFiles,
+  ocrVaultFile,
   publishBrick,
   readFileChunk,
   reconcileDiskAssetsToDb,
@@ -700,6 +703,9 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE_SMART, (id, newPath) => relocateVaultFileSmart(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createVaultTextFile(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_OCR_FILE, (id) => ocrVaultFile(MYVIBE_HOME, id));
+  handleIpc(IPC_CHANNELS.VAULT_OCR_PENDING, (limit) => ocrPendingVaultFiles(MYVIBE_HOME, { limit }));
+  handleIpc(IPC_CHANNELS.VAULT_PENDING_OCR_COUNT, () => ({ count: listPendingOcrVaultFiles(MYVIBE_HOME).length }));
   handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload) => createVaultCustomFolder(MYVIBE_HOME, payload));
 

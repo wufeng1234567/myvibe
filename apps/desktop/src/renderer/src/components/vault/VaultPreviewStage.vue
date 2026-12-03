@@ -143,10 +143,32 @@
               :class="{ active: viewMode === 'chunks' }"
               @click="viewMode = 'chunks'"
             >
-              分段 ({{ detail.chunks.length }})
+              {{ previewKind === 'image' ? `识别文本 (${detail.chunks.length})` : `分段 (${detail.chunks.length})` }}
             </button>
           </div>
         </template>
+
+        <button
+          v-if="canRunOcr"
+          type="button"
+          class="btn btn-sm"
+          :disabled="ocrRunning"
+          title="调用系统原生离线 OCR 识别画面或扫描件文字并加入全文检索"
+          @click="$emit('run-ocr')"
+        >
+          <LineIcon name="eye" :size="13" />
+          <span>
+            {{
+              ocrRunning
+                ? '识别中…'
+                : detail.chunks.length > 0
+                  ? '重新识别'
+                  : previewKind === 'image'
+                    ? '提取图中文字'
+                    : 'OCR 提取文字'
+            }}
+          </span>
+        </button>
 
         <button
           v-if="hasDocToc"
@@ -477,6 +499,7 @@ const props = withDefaults(
     isDirectText?: boolean;
     saveState?: "idle" | "saving" | "saved";
     isDirty?: boolean;
+    ocrRunning?: boolean;
     inlineDraft: string;
     activeChunkIndex: number | null;
     activeChunkText: string;
@@ -486,7 +509,8 @@ const props = withDefaults(
     matchedLocator: "",
     isDirectText: false,
     saveState: "idle",
-    isDirty: false
+    isDirty: false,
+    ocrRunning: false
   }
 );
 
@@ -494,6 +518,7 @@ const emit = defineEmits<{
   (e: "toggle-editing"): void;
   (e: "save-inline"): void;
   (e: "load-chunk", chunkIndex: number): void;
+  (e: "run-ocr"): void;
   (e: "update:inlineDraft", value: string): void;
 }>();
 
@@ -538,11 +563,27 @@ const canInlineEdit = computed(
   () => props.detail.asset.openMode === "inline_edit" && props.detail.asset.indexStatus !== "missing_source"
 );
 
+const canRunOcr = computed(() => {
+  if (props.detail.asset.indexStatus === "missing_source" || props.detail.asset.indexStatus === "error") {
+    return false;
+  }
+  if (previewKind.value === "image" && !isSvgAsset.value) return true;
+  if (previewKind.value === "pdf") {
+    return (
+      props.detail.asset.indexStatus === "scanned_no_text" ||
+      props.detail.chunks.length === 0 ||
+      props.detail.chunks.some((c) => c.locator.includes("(OCR)"))
+    );
+  }
+  return false;
+});
+
 const hasRichAndChunksToggle = computed(
   () =>
     props.detail.asset.indexStatus !== "error" &&
     (previewKind.value === "html" ||
       isSvgAsset.value ||
+      (previewKind.value === "image" && !isSvgAsset.value && props.detail.chunks.length > 0) ||
       (["pdf", "word_html"].includes(previewKind.value) && props.detail.chunks.length > 0))
 );
 
@@ -550,6 +591,7 @@ const richTabLabel = computed(() => {
   if (previewKind.value === "pdf") return "原版视图";
   if (previewKind.value === "html") return "网页预览";
   if (isSvgAsset.value) return "图形视图";
+  if (previewKind.value === "image") return "图片视图";
   return "排版视图";
 });
 
@@ -858,12 +900,20 @@ watch(
 watch(
   () => props.detail.asset.id,
   () => {
-    viewMode.value = "rich";
+    const autoShowOcrChunks =
+      previewKind.value === "image" &&
+      !isSvgAsset.value &&
+      props.detail.chunks.length > 0 &&
+      Boolean(props.searchQuery.trim());
+    viewMode.value = autoShowOcrChunks ? "chunks" : "rich";
     activeSheetIdx.value = 0;
     visibleLineLimit.value = INITIAL_LINE_LIMIT;
     activeTocIdx.value = 0;
     localFindQuery.value = props.searchQuery || "";
     activePdfPage.value = parsePageFromLocator(props.matchedLocator) || pdfHitPages.value[0]?.page || 1;
+    if (autoShowOcrChunks) {
+      emit("load-chunk", 0);
+    }
     void extractDomHeadings();
     void refreshStageHighlights(true);
   },

@@ -85,6 +85,13 @@ export {
   type RawChunk
 } from "./extractors/extractText.js";
 export { buildVaultRichPreview } from "./extractors/renderPreview.js";
+export {
+  OCR_RASTER_IMAGE_EXTS,
+  isLocalOcrSupported,
+  isLocalOcrTargetExt,
+  normalizeOcrCjkSpacing,
+  runLocalOcrOnFile
+} from "./extractors/localOcr.js";
 export { extractFileInBackground, terminateExtractWorker } from "./extractors/workerRunner.js";
 export {
   generateFormattedFile,
@@ -107,8 +114,11 @@ export {
   ingestVaultMixedPaths,
   listVaultCustomFolders,
   listVaultFiles,
+  listPendingOcrVaultFiles,
   listWatchedFolders,
   normalizeCandidatePath,
+  ocrPendingVaultFiles,
+  ocrVaultFile,
   readFileChunk,
   refreshVaultHealth,
   registerWatchedFolder,

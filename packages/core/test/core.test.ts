@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import {
   CURRENT_SCHEMA_VERSION,
   applyBrickToDirectory,
@@ -23,8 +24,12 @@ import {
   ingestVaultBuffers,
   ingestVaultFile,
   ingestVaultMixedPaths,
+  isLocalOcrSupported,
+  listPendingOcrVaultFiles,
   listVaultFiles,
   listWatchedFolders,
+  normalizeOcrCjkSpacing,
+  ocrVaultFile,
   publishBrick,
   readFileChunk,
   recallContext,
@@ -733,5 +738,44 @@ describe("@myvibe/core v0.1.0", () => {
     const r2 = applyBrickToDirectory(root, { id: "utils/hello-widget", targetDir, overwrite: true });
     assert.equal(r2.writtenFiles.length, 2);
     assert.ok(fs.readFileSync(path.join(targetDir, "index.ts"), "utf8").includes("version = 2"));
+  });
+
+  it("normalizes CJK OCR spacing and indexes scanned PDF via native offline OCR", async () => {
+    assert.equal(
+      normalizeOcrCjkSpacing("拾 叶 扫 描 件 ， OCR ENGINE 测试 。"),
+      "拾叶扫描件，OCR ENGINE 测试。"
+    );
+
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const candidatePdf = [
+      path.resolve(here, "../../../fixtures/samples/scans/scan-pure-1p.pdf"),
+      path.resolve(here, "../../../../fixtures/samples/scans/scan-pure-1p.pdf")
+    ].find((p) => fs.existsSync(p));
+
+    if (!isLocalOcrSupported() || !candidatePdf) {
+      return;
+    }
+
+    const root = makeTempDir("myvibe-ocr-test-");
+    const scanAsset = await ingestVaultFile(root, {
+      sourcePath: candidatePdf,
+      sourceMode: "linked"
+    });
+    assert.equal(scanAsset.indexStatus, "scanned_no_text");
+    assert.equal(listPendingOcrVaultFiles(root).length, 1);
+
+    const ocrRes = await ocrVaultFile(root, scanAsset.id);
+    assert.equal(ocrRes.asset.indexStatus, "ready");
+    assert.ok(ocrRes.chunkCount >= 1);
+    assert.ok(ocrRes.charCount > 10);
+    assert.equal(listPendingOcrVaultFiles(root).length, 0);
+
+    const chunk0 = readFileChunk(root, scanAsset.id, 0);
+    assert.equal(chunk0.locator, "Page 1 (OCR)");
+
+    const hits = searchVault(root, { query: "SCANNED" });
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].id, scanAsset.id);
+    assert.equal(hits[0].matchedLocator, "Page 1 (OCR)");
   });
 });

@@ -13,6 +13,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { buildFtsMatchQueries, getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
 import { classifyExtension } from "../extractors/extractText.js";
 import { describeFileType } from "../extractors/fileTypes.js";
+import { isLocalOcrTargetExt, runLocalOcrOnFile } from "../extractors/localOcr.js";
 import { buildVaultRichPreview } from "../extractors/renderPreview.js";
 import { extractFileInBackground } from "../extractors/workerRunner.js";
 import type {
@@ -22,9 +23,11 @@ import type {
   SmartRelocateResult,
   SourceMode,
   VaultAsset,
+  VaultBatchOcrResult,
   VaultFileDetail,
   VaultHealthReport,
   VaultListFilters,
+  VaultOcrFileResult,
   VaultSearchHit,
   VaultSubKind,
   WatchedVaultFolder
@@ -1502,4 +1505,126 @@ export function createVaultCustomFolder(
     fs.writeFileSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(list), "utf8");
   }
   return entry;
+}
+
+/**
+ * 使用系统原生离线 OCR 引擎对单个扫描件 PDF 或光栅图片提取文字，
+ * 写入 `extracted_chunks` 并同步刷新 `fts_assets` 全文索引。
+ */
+export async function ocrVaultFile(root: string, id: string): Promise<VaultOcrFileResult> {
+  const db = getDatabase(root);
+  const row = querySingleBatchedRow(db, id);
+  if (!row) throw new Error(`Vault file "${id}" not found.`);
+
+  const initialAsset = mapBatchedRowToVaultAsset(root, row);
+  const ext = (initialAsset.ext || path.extname(initialAsset.resolvedPath)).toLowerCase();
+  if (!isLocalOcrTargetExt(ext)) {
+    throw new Error(`当前文件格式（${ext || "未知"}）暂不支持离线 OCR，仅支持扫描 PDF 与常见图片。`);
+  }
+
+  if (!fs.existsSync(initialAsset.resolvedPath) || !fs.statSync(initialAsset.resolvedPath).isFile()) {
+    db.prepare("UPDATE assets SET index_status = 'missing_source' WHERE id = ?").run(id);
+    throw new Error(`原文件不存在或已移动：${initialAsset.resolvedPath}`);
+  }
+
+  const ocr = await runLocalOcrOnFile(initialAsset.resolvedPath);
+  if (!ocr.supported) {
+    throw new Error("当前操作系统暂不支持系统原生离线 OCR 识别");
+  }
+
+  const stat = fs.statSync(initialAsset.resolvedPath);
+  const now = new Date().toISOString();
+  const hasText = ocr.pages.length > 0 && ocr.fullText.length > 0;
+  const nextStatus: IndexStatus = hasText ? "ready" : ext === ".pdf" ? "scanned_no_text" : "unsupported_binary";
+  const nextSummary = initialAsset.summary.trim() || (hasText ? ocr.fullText.replace(/\s+/g, " ").trim().slice(0, 140) : "");
+
+  db.prepare("DELETE FROM extracted_chunks WHERE asset_id = ?").run(id);
+  const insertChunk = db.prepare(
+    "INSERT INTO extracted_chunks (asset_id, chunk_index, locator, raw_text, token_estimate) VALUES (?, ?, ?, ?, ?)"
+  );
+  ocr.pages.forEach((page, idx) => {
+    const tokenEst = Math.max(1, Math.ceil(page.text.length / 3));
+    insertChunk.run(id, idx, page.locator, page.text, tokenEst);
+  });
+
+  db.prepare(
+    `UPDATE assets
+     SET summary = ?, file_size = ?, file_mtime_ms = ?, content_hash = ?,
+         index_status = ?, index_error = '', updated_at = ?
+     WHERE id = ?`
+  ).run(nextSummary, stat.size, Math.round(stat.mtimeMs), computeFileHash(initialAsset.resolvedPath, stat), nextStatus, now, id);
+
+  const compText = readCompanionContent(root, initialAsset.companionNotePath);
+  upsertFtsEntry(db, id, {
+    title: initialAsset.title,
+    tags: initialAsset.tags,
+    companion: compText,
+    body: ocr.fullText
+  });
+
+  const updatedRow = querySingleBatchedRow(db, id);
+  if (!updatedRow) throw new Error(`Vault file "${id}" disappeared after OCR.`);
+
+  return {
+    asset: mapBatchedRowToVaultAsset(root, updatedRow),
+    engine: ocr.engine,
+    pageCount: ocr.pages.length,
+    charCount: ocr.fullText.length,
+    chunkCount: ocr.pages.length
+  };
+}
+
+/** 列出当前所有尚未建立文本索引的扫描版 PDF 与未识别图片 */
+export function listPendingOcrVaultFiles(root: string): VaultAsset[] {
+  const db = getDatabase(root);
+  const rows = db
+    .prepare(
+      `SELECT ${ASSET_SELECT_COLUMNS}
+       FROM assets a
+       WHERE a.kind = 'file'
+         AND a.index_status != 'missing_source'
+         AND (
+           a.index_status = 'scanned_no_text'
+           OR (
+             LOWER(a.ext) IN ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.tif', '.tiff')
+             AND NOT EXISTS (SELECT 1 FROM extracted_chunks ec WHERE ec.asset_id = a.id)
+           )
+         )
+       ORDER BY a.updated_at DESC`
+    )
+    .all() as Array<Record<string, unknown>>;
+
+  return rows.map((r) => mapBatchedRowToVaultAsset(root, r));
+}
+
+/** 批量对无文本扫描件与图片执行离线 OCR 提取并入库索引 */
+export async function ocrPendingVaultFiles(
+  root: string,
+  { limit = 15 }: { limit?: number } = {}
+): Promise<VaultBatchOcrResult> {
+  const candidates = listPendingOcrVaultFiles(root);
+  const slice = candidates.slice(0, Math.max(1, limit));
+  let processed = 0;
+  let succeeded = 0;
+  let totalChars = 0;
+
+  for (const item of slice) {
+    processed += 1;
+    try {
+      const res = await ocrVaultFile(root, item.id);
+      if (res.charCount > 0) {
+        succeeded += 1;
+        totalChars += res.charCount;
+      }
+    } catch {
+      // 单张损坏或无法解码的图片跳过，不中断整批提取
+    }
+  }
+
+  return {
+    candidates: candidates.length,
+    processed,
+    succeeded,
+    totalChars
+  };
 }

@@ -275,6 +275,33 @@ export interface ApplyBrickResult {
   skippedFiles: string[];
 }
 
+export interface LocalOcrPage {
+  locator: string;
+  text: string;
+}
+
+export interface LocalOcrResult {
+  supported: boolean;
+  engine: string;
+  pages: LocalOcrPage[];
+  fullText: string;
+}
+
+export interface VaultOcrFileResult {
+  asset: VaultAsset;
+  engine: string;
+  pageCount: number;
+  charCount: number;
+  chunkCount: number;
+}
+
+export interface VaultBatchOcrResult {
+  candidates: number;
+  processed: number;
+  succeeded: number;
+  totalChars: number;
+}
+
 export interface ReconcileReport {
   syncedBricks: number;
   syncedNotes: number;

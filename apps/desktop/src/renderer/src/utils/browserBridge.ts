@@ -58,6 +58,9 @@ export function ensureBrowserBridge(): void {
     deleteVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_DELETE, id),
     onVaultAutoSynced: () => () => {},
     createVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
+    ocrVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_OCR_FILE, id),
+    ocrPendingVaultFiles: (limit) => postBridge(IPC_CHANNELS.VAULT_OCR_PENDING, limit),
+    getPendingOcrCount: () => postBridge(IPC_CHANNELS.VAULT_PENDING_OCR_COUNT),
     listFolders: () => postBridge(IPC_CHANNELS.FOLDERS_LIST),
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),
 

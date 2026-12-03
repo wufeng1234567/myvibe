@@ -111,12 +111,14 @@
           :is-direct-text="isDirectText"
           :save-state="saveState"
           :is-dirty="isDirty"
+          :ocr-running="ocrRunning"
           :inline-draft="inlineDraft"
           :active-chunk-index="activeChunkIndex"
           :active-chunk-text="activeChunkText"
           @toggle-editing="$emit('toggle-editing')"
           @save-inline="$emit('save-inline')"
           @load-chunk="$emit('load-chunk', $event)"
+          @run-ocr="$emit('run-ocr')"
           @update:inline-draft="$emit('update:inlineDraft', $event)"
         />
       </div>
@@ -187,6 +189,7 @@ const props = withDefaults(
     isDirectText?: boolean;
     saveState?: "idle" | "saving" | "saved";
     isDirty?: boolean;
+    ocrRunning?: boolean;
     inlineDraft: string;
     companionDraft: string;
     companionTagsText: string;
@@ -214,6 +217,7 @@ const emit = defineEmits<{
   (e: "save-inline"): void;
   (e: "save-companion"): void;
   (e: "load-chunk", chunkIndex: number): void;
+  (e: "run-ocr"): void;
   (e: "update:inlineDraft", value: string): void;
   (e: "update:companionDraft", value: string): void;
   (e: "update:companionTagsText", value: string): void;

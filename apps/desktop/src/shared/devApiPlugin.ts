@@ -171,6 +171,11 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.VAULT_RELOCATE_SMART]: (id, newPath) => core.relocateVaultFileSmart(root, id, newPath),
             [IPC_CHANNELS.VAULT_DELETE]: (id) => core.deleteVaultFile(root, id),
             [IPC_CHANNELS.VAULT_CREATE_TEXT]: (payload) => core.createVaultTextFile(root, payload),
+            [IPC_CHANNELS.VAULT_OCR_FILE]: (id) => core.ocrVaultFile(root, id),
+            [IPC_CHANNELS.VAULT_OCR_PENDING]: (limit) => core.ocrPendingVaultFiles(root, { limit }),
+            [IPC_CHANNELS.VAULT_PENDING_OCR_COUNT]: () => ({
+              count: core.listPendingOcrVaultFiles(root).length
+            }),
             [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),
             [IPC_CHANNELS.FOLDERS_CREATE]: (payload) => core.createVaultCustomFolder(root, payload),
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),

@@ -29,6 +29,7 @@
       :is-direct-text="Boolean(detail && isDirectEditableAsset(detail.asset))"
       :save-state="savingInlineState"
       :is-dirty="inlineDraft !== savedInlineBaseline"
+      :ocr-running="ocrRunning"
       :inline-draft="inlineDraft"
       :companion-draft="companionDraft"
       :companion-tags-text="companionTagsText"
@@ -51,6 +52,7 @@
       @save-inline="saveInline"
       @save-companion="saveCompanion"
       @load-chunk="loadFullChunk"
+      @run-ocr="runCurrentOcr"
     />
 
     <VaultIngestModal
@@ -150,6 +152,7 @@ const companionDraft = ref("");
 const companionTagsText = ref("");
 const activeChunkIndex = ref<number | null>(null);
 const activeChunkText = ref("");
+const ocrRunning = ref(false);
 let inlineAutoSaveTimer: number | undefined;
 
 function isDirectEditableAsset(asset: VaultAsset): boolean {
@@ -519,6 +522,25 @@ async function loadFullChunk(chunkIndex: number) {
   if (!chunk) return;
   activeChunkIndex.value = chunkIndex;
   activeChunkText.value = chunk.rawText;
+}
+
+async function runCurrentOcr() {
+  if (!detail.value || ocrRunning.value) return;
+  const id = detail.value.asset.id;
+  ocrRunning.value = true;
+  try {
+    const res = await runWithErrorToast(notify, () => window.myvibe.ocrVaultFile(id));
+    if (!res) return;
+    await selectItem(id, activeMatchedLocator.value);
+    await reloadList();
+    if (res.charCount > 0) {
+      notify(`离线 OCR 完成：共提取 ${res.charCount} 字并建立全文索引`);
+    } else {
+      notify("未在画面中识别到清晰文字", true);
+    }
+  } finally {
+    ocrRunning.value = false;
+  }
 }
 
 async function openInSystem(id: string) {
