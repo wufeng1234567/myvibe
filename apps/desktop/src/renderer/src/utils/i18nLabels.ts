@@ -1,6 +1,6 @@
 /**
- * 桌面端全中文本地化枚举映射工具：
- * 将核心层返回的英文状态码与类别枚举统一转为清晰准确的中文文案，避免界面中出现生硬英文枚举。
+ * 桌面端全中文本地化枚举与安全规则映射工具：
+ * 将核心层返回的英文状态码、类别枚举与密钥安全扫描规则统一转为清晰中文，杜绝界面英文残留。
  */
 import type { AssetKind, IndexStatus, OpenMode, SourceMode } from "@myvibe/core";
 
@@ -36,6 +36,16 @@ const OPEN_MODE_LABELS: Record<OpenMode, string> = {
   external_app: "系统打开"
 };
 
+const SECURITY_RULE_LABELS: Record<string, string> = {
+  "Private Key PEM Header": "私钥 PEM 头标记",
+  "OpenAI/Anthropic API Key": "AI 模型 API 密钥",
+  "GitHub Token": "GitHub 访问令牌",
+  "Google API Key": "Google API 密钥",
+  "AWS Access Key ID": "AWS 访问密钥 ID",
+  "Hardcoded Secret Assignment": "硬编码敏感密钥赋值",
+  "Marked with sensitive warning on local save": "本地保存时已标记含敏感提示"
+};
+
 export function formatIndexStatus(status: string): string {
   return INDEX_STATUS_LABELS[status as IndexStatus] || status;
 }
@@ -54,4 +64,21 @@ export function formatSourceMode(mode: string): string {
 
 export function formatOpenMode(mode: string): string {
   return OPEN_MODE_LABELS[mode as OpenMode] || mode;
+}
+
+export function formatSecurityRule(rule: string): string {
+  return SECURITY_RULE_LABELS[rule] || rule;
+}
+
+export function formatSecurityReason(reason: string): string {
+  if (SECURITY_RULE_LABELS[reason]) {
+    return SECURITY_RULE_LABELS[reason];
+  }
+  const colonIdx = reason.indexOf(": ");
+  if (colonIdx > 0) {
+    const fileLabel = reason.slice(0, colonIdx);
+    const ruleName = reason.slice(colonIdx + 2);
+    return `${fileLabel}：${formatSecurityRule(ruleName)}`;
+  }
+  return reason;
 }

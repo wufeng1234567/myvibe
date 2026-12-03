@@ -12,6 +12,7 @@ function invokeIpc<K extends IpcChannel>(
 }
 
 const api = {
+  isElectron: true as boolean,
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
   getStatus: () => invokeIpc(IPC_CHANNELS.STATUS_GET),
   checkOutboundSecurity: (includeVaultCompanionNotes = true) =>

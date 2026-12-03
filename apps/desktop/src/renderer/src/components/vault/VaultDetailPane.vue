@@ -1,55 +1,64 @@
 <template>
-  <div class="panel">
+  <section class="detail-pane">
     <template v-if="detail">
-      <div class="panel-head" style="justify-content: space-between">
-        <div style="min-width: 0">
-          <div style="font-weight: 700; font-size: 14.5px">{{ detail.asset.title }}</div>
-          <div class="meta-line">{{ detail.asset.resolvedPath }}</div>
+      <div class="detail-header">
+        <div class="detail-header-left">
+          <button type="button" class="btn btn-sm mobile-back-btn" @click="$emit('back')">
+            <LineIcon name="arrow-left" :size="14" />
+            <span>返回</span>
+          </button>
+          <div class="detail-header-main">
+            <div class="detail-title">{{ detail.asset.title }}</div>
+            <div class="detail-sub" :title="detail.asset.resolvedPath">{{ detail.asset.resolvedPath }}</div>
+          </div>
         </div>
-        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+        <div class="detail-header-actions">
           <button
             v-if="detail.asset.indexStatus === 'missing_source'"
-            class="btn btn-warn"
+            type="button"
+            class="btn btn-sm btn-warn"
             @click="$emit('relocate')"
           >
             <LineIcon name="wrench" :size="14" />
-            <span>重新定位原件</span>
+            <span>重新定位</span>
           </button>
           <button
             v-if="detail.asset.openMode === 'external_app' && detail.asset.indexStatus !== 'missing_source'"
-            class="btn btn-primary"
+            type="button"
+            class="btn btn-sm btn-primary"
             @click="$emit('open-asset', detail.asset.id)"
           >
             <LineIcon name="external" :size="14" />
-            <span>用系统默认程序打开</span>
+            <span>系统打开</span>
           </button>
           <button
             v-if="detail.asset.indexStatus !== 'missing_source'"
-            class="btn"
+            type="button"
+            class="btn btn-sm"
             @click="$emit('reveal-asset', detail.asset.id)"
           >
             <LineIcon name="folder-open" :size="14" />
-            <span>在文件夹中定位</span>
+            <span>定位原件</span>
           </button>
-          <button class="btn btn-danger" @click="$emit('remove')">
+          <button type="button" class="btn btn-sm btn-danger" @click="$emit('remove')">
             <LineIcon name="trash" :size="14" />
-            <span>移除记录</span>
+            <span>移除</span>
           </button>
         </div>
       </div>
 
-      <div class="panel-scroll" style="display: grid; grid-template-rows: minmax(220px, 1fr) auto; gap: 14px">
-        <div style="min-height: 0; display: flex; flex-direction: column">
+      <div class="vault-detail-body">
+        <div class="vault-content-section">
           <template v-if="detail.asset.openMode === 'inline_edit' && detail.asset.indexStatus !== 'missing_source'">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+            <div class="section-bar">
               <span class="meta-line">轻文本模式：可直接在拾叶内阅读并实时编辑原文件</span>
-              <div style="display: flex; gap: 6px">
-                <button class="btn" @click="$emit('toggle-editing')">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <button type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
                   <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
-                  <span>{{ editingInline ? '切换阅读预览' : '切换编辑源码' }}</span>
+                  <span>{{ editingInline ? '阅读预览' : '编辑源码' }}</span>
                 </button>
-                <button v-if="editingInline" class="btn btn-primary" @click="$emit('save-inline')">
-                  保存文件内容
+                <button v-if="editingInline" type="button" class="btn btn-sm btn-primary" @click="$emit('save-inline')">
+                  保存文件
                 </button>
               </div>
             </div>
@@ -60,29 +69,23 @@
               style="flex: 1; min-height: 240px; font-family: Consolas, monospace"
               @input="$emit('update:inlineDraft', ($event.target as HTMLTextAreaElement).value)"
             />
-            <div
-              v-else
-              class="md-body"
-              style="flex: 1; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 12px"
-              v-html="inlinePreviewHtml"
-            />
+            <div v-else class="inline-preview-box md-body" v-html="inlinePreviewHtml" />
           </template>
 
           <template v-else>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
+            <div class="section-bar">
               <span class="meta-line">
-                重格式只读检索索引（{{ formatIndexStatus(detail.asset.indexStatus) }} · 点击右上按钮调用系统默认程序打开）
+                重格式只读索引（{{ formatIndexStatus(detail.asset.indexStatus) }} · 点击右上「系统打开」保留原排版）
               </span>
             </div>
-            <div v-if="detail.chunks.length === 0" class="alert-box warn" style="margin-top: 4px">
+            <div v-if="detail.chunks.length === 0" class="alert-box warn">
               未提取到可检索纯文本（可能是扫描件或二进制格式），仍可通过下方「伴生便签」与标签检索定位。
             </div>
-            <div v-else style="display: flex; flex-direction: column; gap: 8px; overflow-y: auto">
+            <div v-else class="prose-wrap">
               <div
                 v-for="chunk in detail.chunks"
                 :key="chunk.chunkIndex"
                 class="item-card"
-                style="margin-bottom: 0"
                 @click="$emit('load-chunk', chunk.chunkIndex)"
               >
                 <div class="card-top">
@@ -97,15 +100,14 @@
           </template>
         </div>
 
-        <div style="border-top: 1px solid var(--border); padding-top: 12px">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
-            <strong>伴生便签卡片与标签（独立存于数据目录，不修改外部原文件夹）</strong>
-            <button class="btn btn-primary" @click="$emit('save-companion')">保存便签与标签</button>
+        <div class="companion-card prose-wrap">
+          <div class="section-bar">
+            <strong>伴生便签与标签（独立存于数据目录，不修改外部原文件夹）</strong>
+            <button type="button" class="btn btn-sm btn-primary" @click="$emit('save-companion')">保存便签与标签</button>
           </div>
           <input
             :value="companionTagsText"
             class="input"
-            style="margin-bottom: 6px"
             placeholder="标签，逗号分隔，例如：合同, 架构评审, 资料"
             @input="$emit('update:companionTagsText', ($event.target as HTMLInputElement).value)"
           />
@@ -120,13 +122,11 @@
       </div>
     </template>
 
-    <div v-else class="panel-scroll">
-      <div class="empty-state">
-        <LineIcon name="folder-open" :size="28" />
-        <div>从左侧选择一个文件查看，或直接拖入拾叶文件台</div>
-      </div>
+    <div v-else class="empty-state">
+      <div class="empty-icon-well"><LineIcon name="folder-open" :size="22" /></div>
+      <div>从左侧选择一个文件查看，或直接拖入拾叶文件台</div>
     </div>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -151,6 +151,7 @@ const props = defineProps<{
 }>();
 
 defineEmits<{
+  (e: "back"): void;
   (e: "open-asset", id: string): void;
   (e: "reveal-asset", id: string): void;
   (e: "relocate"): void;

@@ -1,6 +1,7 @@
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "electron-vite";
 import path from "node:path";
+import { myvibeDevApiPlugin } from "./src/shared/devApiPlugin.js";
 
 const MAIN_EXTERNAL = [/^node:/, "electron", "@myvibe/core", "mammoth", "unpdf", "htmlparser2", "domutils", "zod"];
 
@@ -20,11 +21,15 @@ export default defineConfig({
     }
   },
   renderer: {
+    server: {
+      host: "127.0.0.1",
+      port: 5173
+    },
     resolve: {
       alias: {
         "@renderer": path.resolve("src/renderer/src")
       }
     },
-    plugins: [vue()]
+    plugins: [vue(), myvibeDevApiPlugin()]
   }
 });

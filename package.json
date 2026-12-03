@@ -1,6 +1,6 @@
 {
   "name": "myvibe",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,7 @@
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "test": "pnpm --filter @myvibe/core test && pnpm --filter @myvibe/mcp test",
     "dev:desktop": "pnpm --filter @myvibe/desktop dev",
+    "dev:web": "pnpm --filter @myvibe/desktop dev:web",
     "start:mcp": "node --no-warnings=ExperimentalWarning apps/mcp/dist/index.js",
     "shortcut:desktop": "powershell -ExecutionPolicy Bypass -File scripts/create-desktop-shortcut.ps1"
   }

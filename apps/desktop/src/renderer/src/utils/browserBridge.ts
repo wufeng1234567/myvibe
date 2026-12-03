@@ -1,0 +1,75 @@
+/**
+ * 浏览器调试自动降级桥接器：
+ * 当界面直接运行在 Chrome/Edge 等纯浏览器环境（window.myvibe 未由 Electron Preload 注入）时，
+ * 自动挂载一套同契约的 `window.myvibe`（isElectron = false），通过 `/__myvibe_api/*` 读写真实本地数据。
+ */
+import type { MyVibeBridge } from "../../../preload/index.js";
+import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../../../shared/ipcContract.js";
+
+async function postBridge<K extends IpcChannel>(
+  channel: K,
+  ...args: IpcContract[K]["args"]
+): Promise<IpcContract[K]["result"]> {
+  const resp = await fetch(`/__myvibe_api/${encodeURIComponent(channel)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ args })
+  });
+  const payload = (await resp.json().catch(() => ({}))) as {
+    data?: IpcContract[K]["result"];
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(payload.error || `调试接口请求失败（HTTP ${resp.status}）`);
+  }
+  return payload.data as IpcContract[K]["result"];
+}
+
+export function ensureBrowserBridge(): void {
+  if (typeof window !== "undefined" && typeof window.myvibe !== "undefined") {
+    return;
+  }
+
+  const browserApi: MyVibeBridge = {
+    isElectron: false,
+    getPathForFile: (file: File) => file.name || "",
+    getStatus: () => postBridge(IPC_CHANNELS.STATUS_GET),
+    checkOutboundSecurity: (includeVaultCompanionNotes = true) =>
+      postBridge(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, includeVaultCompanionNotes),
+
+    listVaultFiles: (...args) => postBridge(IPC_CHANNELS.VAULT_LIST, ...args),
+    searchVault: (...args) => postBridge(IPC_CHANNELS.VAULT_SEARCH, ...args),
+    getVaultDetail: (id) => postBridge(IPC_CHANNELS.VAULT_DETAIL, id),
+    readFileChunk: (id, chunkIndex) => postBridge(IPC_CHANNELS.VAULT_READ_CHUNK, id, chunkIndex),
+    ingestVaultFiles: (...args) => postBridge(IPC_CHANNELS.VAULT_INGEST_FILES, ...args),
+    ingestVaultDir: (...args) => postBridge(IPC_CHANNELS.VAULT_INGEST_DIR, ...args),
+    refreshVaultHealth: () => postBridge(IPC_CHANNELS.VAULT_REFRESH_HEALTH),
+    saveLightText: (id, content) => postBridge(IPC_CHANNELS.VAULT_SAVE_INLINE, id, content),
+    getCompanionNote: (id) => postBridge(IPC_CHANNELS.VAULT_GET_COMPANION, id),
+    saveCompanionNote: (id, markdown, tags) =>
+      postBridge(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
+    relocateVaultFile: (id, newPath) => postBridge(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
+    deleteVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_DELETE, id),
+
+    listBricks: (...args) => postBridge(IPC_CHANNELS.BRICKS_LIST, ...args),
+    getBrick: (id, includeFiles = true) => postBridge(IPC_CHANNELS.BRICKS_GET, id, includeFiles),
+    publishBrick: (...args) => postBridge(IPC_CHANNELS.BRICKS_PUBLISH, ...args),
+    deleteBrick: (id) => postBridge(IPC_CHANNELS.BRICKS_DELETE, id),
+
+    listNotes: (...args) => postBridge(IPC_CHANNELS.NOTES_LIST, ...args),
+    getNote: (id) => postBridge(IPC_CHANNELS.NOTES_GET, id),
+    saveNote: (...args) => postBridge(IPC_CHANNELS.NOTES_SAVE, ...args),
+    deleteNote: (id) => postBridge(IPC_CHANNELS.NOTES_DELETE, id),
+
+    exportBundle: (...args) => postBridge(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
+    importBundle: (srcDir) => postBridge(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
+    openAsset: (assetId) => postBridge(IPC_CHANNELS.SHELL_OPEN_ASSET, assetId),
+    revealAsset: (assetId) => postBridge(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
+    openDataDir: () => postBridge(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
+    popupMenu: (menuKey, x, y) => postBridge(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
+    pickFiles: () => postBridge(IPC_CHANNELS.DIALOG_PICK_FILES),
+    pickDirectory: (title) => postBridge(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)
+  };
+
+  window.myvibe = browserApi;
+}

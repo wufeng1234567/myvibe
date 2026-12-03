@@ -1,18 +1,21 @@
 <template>
   <div class="window-frame">
-    <!-- 自定义 38px 顶部标题栏：全中文菜单触发器 + 面包屑（避开右侧原生窗口控制按钮） -->
-    <header class="titlebar">
-      <div class="titlebar-menus">
-        <button type="button" class="titlebar-menu-btn" @click="openMenu('app', $event)">应用</button>
-        <button type="button" class="titlebar-menu-btn" @click="openMenu('edit', $event)">编辑</button>
-        <button type="button" class="titlebar-menu-btn" @click="openMenu('view', $event)">视图</button>
-      </div>
-      <span class="titlebar-sep" aria-hidden="true" />
+    <!-- 自定义 38px 顶部标题栏：Electron 下保留桌面中文菜单与右控区避让，纯浏览器下铺满展示 -->
+    <header class="titlebar" :class="{ 'is-browser': !isElectron }">
+      <template v-if="isElectron">
+        <div class="titlebar-menus">
+          <button type="button" class="titlebar-menu-btn" @click="openMenu('app', $event)">应用</button>
+          <button type="button" class="titlebar-menu-btn" @click="openMenu('edit', $event)">编辑</button>
+          <button type="button" class="titlebar-menu-btn" @click="openMenu('view', $event)">视图</button>
+        </div>
+        <span class="titlebar-sep" aria-hidden="true" />
+      </template>
       <div class="breadcrumb">
         <span class="breadcrumb-muted">拾叶 · MyVibe</span>
         <span class="breadcrumb-muted">/</span>
         <span>{{ currentTabLabel }}</span>
       </div>
+      <span v-if="!isElectron" class="env-pill">浏览器实时调试模式</span>
     </header>
 
     <div
@@ -21,7 +24,7 @@
       :class="{ 'is-collapsed': collapsed, 'is-resizing': isResizing }"
       :style="{ '--sidebar-width': `${sidebarWidth}px` }"
     >
-      <!-- 侧边栏严格遵守 prefs/admin-sidebar：仅顶部品牌区触发折叠，无额外箭头与底部冗余用户卡片 -->
+      <!-- 侧边栏严格遵守 prefs/admin-sidebar：仅顶部品牌区触发折叠，展开态支持高性能拖拽拉伸，收起态锁死禁拖 -->
       <aside class="sidebar" @transitionend="onSidebarTransitionEnd">
         <div
           class="sidebar-brand"
@@ -57,7 +60,7 @@
               <span class="brand-title">拾叶</span>
               <span class="brand-tag">MYVIBE</span>
             </div>
-            <div class="brand-sub">v{{ status?.version || '0.1.2' }}</div>
+            <div class="brand-sub">v{{ status?.version || '0.1.3' }}</div>
           </div>
         </div>
 
@@ -106,8 +109,8 @@
 <script setup lang="ts">
 /**
  * 拾叶 · MyVibe 主布局壳：
- * - 顶部 38px 全中文自绘标题栏（替换原生英文 File/Edit/View 菜单条）
- * - 侧边栏严格遵守 prefs/admin-sidebar（仅顶部 .sidebar-brand 触发折叠，无多余箭头/底部用户区）
+ * - 自适应桌面 Electron 标题栏与纯浏览器调试视图
+ * - 侧边栏严格遵守 prefs/admin-sidebar（顶部 Logo 折叠、展开态 rAF 拉伸、收起态锁定禁拖）
  */
 import type { WorkbenchStatus } from "@myvibe/core";
 import { computed, onMounted, ref } from "vue";
@@ -122,6 +125,7 @@ import { runWithErrorToast } from "./utils/errorToast.js";
 
 type TabId = "vault" | "bricks" | "notes" | "export";
 
+const isElectron = window.myvibe.isElectron !== false;
 const activeTab = ref<TabId>("vault");
 const {
   shellRef,
@@ -149,7 +153,6 @@ const currentTabLabel = computed(
 );
 
 function onSidebarTransitionEnd(e: TransitionEvent) {
-  // 侧边栏折叠动画完成后主动派发 resize，确保右侧面板自适应组件同步重排
   if (e.propertyName === "width") {
     window.dispatchEvent(new Event("resize"));
   }

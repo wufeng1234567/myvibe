@@ -5,10 +5,10 @@
 export type NotifyFn = (msg: string, isError?: boolean) => void;
 
 const ERROR_TRANSLATIONS: Array<[RegExp, string]> = [
-  [/Invalid brick id/i, "积木标识格式不规范，请使用小写英文双段格式（如 utils/my-helper）"],
+  [/Invalid brick id/i, "代码轮子标识格式不规范，请使用小写英文双段格式（如 utils/my-helper）"],
   [/Invalid note id/i, "笔记标识格式不规范，请使用小写英文双段格式（如 pitfalls/my-bug）"],
   [/summary must be a non-empty string/i, "请填写一句话摘要"],
-  [/brickMd must be a non-empty string/i, "请填写积木使用说明正文"],
+  [/brickMd must be a non-empty string/i, "请填写代码轮子说明正文"],
   [/content must be a non-empty Markdown string/i, "请填写笔记 Markdown 正文"],
   [/files must be a non-empty array/i, "请至少保留一个源码文件"],
   [/Invalid relative file path/i, "源码相对路径不合法（禁止绝对路径或 .. 上级目录）"],

@@ -1,5 +1,5 @@
 <template>
-  <div class="split-pane">
+  <div class="split-pane" :class="{ 'has-detail': Boolean(detail) }">
     <VaultListPane
       :search-query="searchQuery"
       :active-filter="activeFilter"
@@ -23,6 +23,7 @@
       :companion-tags-text="companionTagsText"
       :active-chunk-index="activeChunkIndex"
       :active-chunk-text="activeChunkText"
+      @back="clearSelection"
       @update:inline-draft="inlineDraft = $event"
       @update:companion-draft="companionDraft = $event"
       @update:companion-tags-text="companionTagsText = $event"
@@ -77,6 +78,11 @@ const companionTagsText = ref("");
 const activeChunkIndex = ref<number | null>(null);
 const activeChunkText = ref("");
 const pendingPaths = ref<string[]>([]);
+
+function clearSelection() {
+  detail.value = null;
+  selectedId.value = null;
+}
 
 async function reloadList() {
   const q = searchQuery.value.trim();
@@ -226,8 +232,7 @@ async function removeCurrent() {
   const id = detail.value.asset.id;
   const deleted = await runWithErrorToast(notify, () => window.myvibe.deleteVaultFile(id));
   if (!deleted) return;
-  detail.value = null;
-  selectedId.value = null;
+  clearSelection();
   await reloadList();
   emit("refresh-status");
   notify("已从拾叶文件台移除");

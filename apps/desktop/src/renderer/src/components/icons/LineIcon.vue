@@ -97,6 +97,9 @@
       <circle cx="12" cy="12" r="2.5" />
     </template>
 
+    <!-- 返回箭头（移动端主从视图回退列表） -->
+    <path v-else-if="name === 'arrow-left'" d="M19 12H5M12 19l-7-7 7-7" />
+
     <!-- 修复断链 / 巡检 -->
     <path
       v-else-if="name === 'wrench'"
@@ -126,7 +129,8 @@ export type LineIconName =
   | "alert"
   | "edit"
   | "eye"
-  | "wrench";
+  | "wrench"
+  | "arrow-left";
 
 withDefaults(
   defineProps<{
