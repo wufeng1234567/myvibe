@@ -2734,3 +2734,247 @@ mark.hl-mark.is-current {
   color: var(--text-1);
   font-family: Consolas, "Cascadia Code", monospace;
 }
+
+/* ==========================================================================
+   Magpie 多模态模型网关中心 & 文件台视觉解析控件
+   ========================================================================== */
+.gateway-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+}
+
+.gateway-status-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gateway-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+
+.gateway-dot.is-ok {
+  background: #16a34a;
+}
+
+.gateway-dot.is-err {
+  background: #dc2626;
+}
+
+.gateway-host-label {
+  font-size: 11.5px;
+  font-family: Consolas, monospace;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gateway-latency {
+  font-size: 10.5px;
+  color: #15803d;
+  background: var(--ok-bg);
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.gateway-err-tag {
+  font-size: 10.5px;
+  color: var(--danger-text);
+  background: var(--danger-bg);
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.gateway-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.gateway-config-drawer {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gateway-config-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.gateway-model-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.capability-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  color: var(--text-2);
+}
+
+.capability-tag.is-vision {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.capability-tag.is-video {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: #6d28d9;
+}
+
+.capability-tag.is-pdf {
+  background: #fff7ed;
+  border-color: #fed7aa;
+  color: #c2410c;
+}
+
+.capability-tag.is-default {
+  background: var(--btn-ink);
+  border-color: var(--btn-ink);
+  color: #ffffff;
+}
+
+.badge.is-multimodal-badge {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #3730a3;
+  font-weight: 600;
+}
+
+.gateway-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gateway-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.gateway-spec-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--bg-sidebar);
+}
+
+.gateway-spec-k {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-bottom: 4px;
+}
+
+.gateway-spec-v {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  word-break: break-word;
+}
+
+.gateway-playground {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gateway-image-attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gateway-image-preview-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+}
+
+.gateway-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.gateway-reply-box {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gateway-reply-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.vision-analyze-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vision-model-select {
+  height: 28px;
+  max-width: 158px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-1);
+  font-size: 11.5px;
+  font-family: inherit;
+  padding: 0 6px;
+  outline: none;
+  cursor: pointer;
+}
+
+.vision-model-select:focus {
+  border-color: var(--border-strong);
+}

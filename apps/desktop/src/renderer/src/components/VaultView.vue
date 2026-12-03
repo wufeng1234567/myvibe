@@ -35,6 +35,9 @@
       :is-direct-text="Boolean(detail && isDirectEditableAsset(detail.asset))"
       :save-state="savingInlineState"
       :is-dirty="inlineDraft !== savedInlineBaseline"
+      :analyzing-multimodal="analyzingMultimodal"
+      :vision-models="visionModels"
+      :default-vision-model="defaultVisionModel"
       :inline-draft="inlineDraft"
       :companion-draft="companionDraft"
       :companion-tags-text="companionTagsText"
@@ -57,6 +60,7 @@
       @save-inline="saveInline"
       @save-companion="saveCompanion"
       @load-chunk="loadFullChunk"
+      @analyze-multimodal="runMultimodalAnalyze"
     />
 
     <VaultIngestModal
@@ -120,7 +124,13 @@
  * - 全局监听 `Ctrl+V` / `Cmd+V`（兼容系统资源管理器文件/文件夹复制、文本路径粘贴与内存文件流粘贴）
  * - 协同左侧多维格式/目录分组筛选列表与右侧富格式预览舞台
  */
-import type { CustomOpenerApp, SourceMode, VaultAsset, VaultFileDetail } from "@myvibe/core";
+import type {
+  CustomOpenerApp,
+  GatewayModelInfo,
+  SourceMode,
+  VaultAsset,
+  VaultFileDetail
+} from "@myvibe/core";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import VaultDetailPane from "./vault/VaultDetailPane.vue";
@@ -156,6 +166,9 @@ const companionDraft = ref("");
 const companionTagsText = ref("");
 const activeChunkIndex = ref<number | null>(null);
 const activeChunkText = ref("");
+const analyzingMultimodal = ref(false);
+const visionModels = ref<GatewayModelInfo[]>([]);
+const defaultVisionModel = ref("");
 let inlineAutoSaveTimer: number | undefined;
 
 function isDirectEditableAsset(asset: VaultAsset): boolean {
@@ -527,6 +540,38 @@ async function loadFullChunk(chunkIndex: number) {
   activeChunkText.value = chunk.rawText;
 }
 
+async function runMultimodalAnalyze(modelId?: string) {
+  if (!detail.value || analyzingMultimodal.value) return;
+  const id = detail.value.asset.id;
+  analyzingMultimodal.value = true;
+  try {
+    const res = await runWithErrorToast(notify, () =>
+      window.myvibe.analyzeVaultMultimodal({ id, model: modelId || undefined })
+    );
+    if (!res) return;
+    await selectItem(id, activeMatchedLocator.value);
+    await reloadList();
+    notify(`多模态解析完成（${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s），已提取 ${res.charCount} 字并建立索引`);
+  } finally {
+    analyzingMultimodal.value = false;
+  }
+}
+
+async function loadVisionModels() {
+  try {
+    const [cfg, cat] = await Promise.all([
+      window.myvibe.getAiConfig(),
+      window.myvibe.listGatewayModels({ forceRefresh: false })
+    ]);
+    if (cfg?.defaultVisionModel) defaultVisionModel.value = cfg.defaultVisionModel;
+    if (cat?.ok) {
+      visionModels.value = cat.models.filter((m) => m.isMultimodal && m.supportsImage);
+    }
+  } catch {
+    // 网关未启动时静默降级
+  }
+}
+
 async function openInSystem(id: string) {
   await runWithErrorToast(notify, () => window.myvibe.openAsset(id));
 }
@@ -678,6 +723,7 @@ onMounted(() => {
     }
   });
   void reloadList();
+  void loadVisionModels();
 });
 
 onBeforeUnmount(() => {

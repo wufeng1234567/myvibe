@@ -111,12 +111,16 @@
           :is-direct-text="isDirectText"
           :save-state="saveState"
           :is-dirty="isDirty"
+          :analyzing-multimodal="analyzingMultimodal"
+          :vision-models="visionModels"
+          :default-vision-model="defaultVisionModel"
           :inline-draft="inlineDraft"
           :active-chunk-index="activeChunkIndex"
           :active-chunk-text="activeChunkText"
           @toggle-editing="$emit('toggle-editing')"
           @save-inline="$emit('save-inline')"
           @load-chunk="$emit('load-chunk', $event)"
+          @analyze-multimodal="$emit('analyze-multimodal', $event)"
           @update:inline-draft="$emit('update:inlineDraft', $event)"
         />
       </div>
@@ -170,7 +174,7 @@
  * - 顶栏精简为「全屏 + 打开 + 更多」三键结构，将打开方式、定位目录、备注与移除收纳进下拉菜单
  * - 向下透传 `searchQuery` 以支持文档正文实时关键词高亮与上下处定位跳转
  */
-import type { VaultFileDetail } from "@myvibe/core";
+import type { GatewayModelInfo, VaultFileDetail } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getFileCategoryIcon } from "../../utils/i18nLabels.js";
 import LineIcon from "../icons/LineIcon.vue";
@@ -187,6 +191,9 @@ const props = withDefaults(
     isDirectText?: boolean;
     saveState?: "idle" | "saving" | "saved";
     isDirty?: boolean;
+    analyzingMultimodal?: boolean;
+    visionModels?: GatewayModelInfo[];
+    defaultVisionModel?: string;
     inlineDraft: string;
     companionDraft: string;
     companionTagsText: string;
@@ -214,6 +221,7 @@ const emit = defineEmits<{
   (e: "save-inline"): void;
   (e: "save-companion"): void;
   (e: "load-chunk", chunkIndex: number): void;
+  (e: "analyze-multimodal", modelId?: string): void;
   (e: "update:inlineDraft", value: string): void;
   (e: "update:companionDraft", value: string): void;
   (e: "update:companionTagsText", value: string): void;

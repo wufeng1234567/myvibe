@@ -141,12 +141,36 @@
               type="button"
               class="seg-btn"
               :class="{ active: viewMode === 'chunks' }"
-              @click="viewMode = 'chunks'"
+              @click="openChunksView"
             >
               {{ previewKind === 'image' ? `解析文本 (${detail.chunks.length})` : `分段 (${detail.chunks.length})` }}
             </button>
           </div>
         </template>
+
+        <div v-if="canMultimodalAnalyze" class="vision-analyze-group">
+          <select
+            v-if="visionModels.length > 0"
+            v-model="selectedVisionModel"
+            class="vision-model-select"
+            :disabled="analyzingMultimodal"
+            title="选择多模态大模型（来自 Magpie 网关）"
+          >
+            <option v-for="vm in visionModels" :key="vm.id" :value="vm.id">
+              {{ vm.displayName }} ({{ vm.providerGroup }})
+            </option>
+          </select>
+          <button
+            type="button"
+            class="btn btn-sm"
+            :disabled="analyzingMultimodal"
+            title="调用 Magpie 统一多模态大模型识别文字、公式与图表并建立全文检索"
+            @click="$emit('analyze-multimodal', selectedVisionModel)"
+          >
+            <LineIcon name="sparkles" :size="13" />
+            <span>{{ analyzingMultimodal ? '解析中…' : '多模态解析' }}</span>
+          </button>
+        </div>
 
         <button
           v-if="hasDocToc"
@@ -448,7 +472,7 @@
  * - 内置全局联动的文内关键词查找（Ctrl+F）、真实 DOM 高亮标记（`<mark>`）与上下处定位跳转
  * - 对多工作表 Excel 自动切至命中 Sheet，对超长代码自动展开至命中行，对 PDF 提供高亮原文分段直达
  */
-import type { VaultFileDetail } from "@myvibe/core";
+import type { GatewayModelInfo, VaultFileDetail } from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   applyDomTextHighlights,
@@ -477,6 +501,9 @@ const props = withDefaults(
     isDirectText?: boolean;
     saveState?: "idle" | "saving" | "saved";
     isDirty?: boolean;
+    analyzingMultimodal?: boolean;
+    visionModels?: GatewayModelInfo[];
+    defaultVisionModel?: string;
     inlineDraft: string;
     activeChunkIndex: number | null;
     activeChunkText: string;
@@ -486,7 +513,10 @@ const props = withDefaults(
     matchedLocator: "",
     isDirectText: false,
     saveState: "idle",
-    isDirty: false
+    isDirty: false,
+    analyzingMultimodal: false,
+    visionModels: () => [],
+    defaultVisionModel: ""
   }
 );
 
@@ -494,8 +524,21 @@ const emit = defineEmits<{
   (e: "toggle-editing"): void;
   (e: "save-inline"): void;
   (e: "load-chunk", chunkIndex: number): void;
+  (e: "analyze-multimodal", modelId?: string): void;
   (e: "update:inlineDraft", value: string): void;
 }>();
+
+const selectedVisionModel = ref(props.defaultVisionModel || "");
+watch(
+  () => [props.defaultVisionModel, props.visionModels] as const,
+  ([defId, list]) => {
+    if (!selectedVisionModel.value || !list.some((m) => m.id === selectedVisionModel.value)) {
+      selectedVisionModel.value =
+        (defId && list.some((m) => m.id === defId) ? defId : list[0]?.id) || "";
+    }
+  },
+  { immediate: true }
+);
 
 const stageRootRef = ref<HTMLElement | null>(null);
 const highlightHostRef = ref<HTMLElement | null>(null);
@@ -537,6 +580,13 @@ const showDirectEditor = computed(() => Boolean(props.isDirectText) && !effectiv
 const canInlineEdit = computed(
   () => props.detail.asset.openMode === "inline_edit" && props.detail.asset.indexStatus !== "missing_source"
 );
+
+const canMultimodalAnalyze = computed(() => {
+  if (props.detail.asset.indexStatus === "missing_source" || props.detail.asset.indexStatus === "error") {
+    return false;
+  }
+  return (previewKind.value === "image" && !isSvgAsset.value) || previewKind.value === "pdf";
+});
 
 const hasRichAndChunksToggle = computed(
   () =>
@@ -664,6 +714,13 @@ const pdfHitPages = computed<Array<{ page: number; chunkIndex: number }>>(() => 
 
 function jumpToPdfPage(pageNum: number) {
   activePdfPage.value = Math.max(1, pageNum);
+}
+
+function openChunksView() {
+  viewMode.value = "chunks";
+  if (props.detail.chunks.length > 0 && props.activeChunkIndex === null) {
+    emit("load-chunk", props.detail.chunks[0].chunkIndex);
+  }
 }
 
 function jumpToPdfHighlightedChunks() {

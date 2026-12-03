@@ -76,6 +76,19 @@ const api = {
     invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),
   deleteFolder: (key: string) => invokeIpc(IPC_CHANNELS.FOLDERS_DELETE, key),
 
+  // AI Multimodal Gateway
+  getAiConfig: () => invokeIpc(IPC_CHANNELS.AI_GET_CONFIG),
+  saveAiConfig: (patch: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.AI_SAVE_CONFIG>>[1]) =>
+    invokeIpc(IPC_CHANNELS.AI_SAVE_CONFIG, patch),
+  listGatewayModels: (
+    opts?: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.AI_LIST_MODELS>>[1]
+  ) => invokeIpc(IPC_CHANNELS.AI_LIST_MODELS, opts),
+  chatWithGateway: (req: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.AI_CHAT>>[1]) =>
+    invokeIpc(IPC_CHANNELS.AI_CHAT, req),
+  analyzeVaultMultimodal: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL>>[1]
+  ) => invokeIpc(IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL, payload),
+
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
   listOpeners: () => invokeIpc(IPC_CHANNELS.OPENERS_LIST),

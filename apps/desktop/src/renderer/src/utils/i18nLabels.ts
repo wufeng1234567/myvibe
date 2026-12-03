@@ -41,7 +41,8 @@ export type LineIconName =
   | "list-tree"
   | "maximize"
   | "minimize"
-  | "tag";
+  | "tag"
+  | "sparkles";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
   ready: "已索引",

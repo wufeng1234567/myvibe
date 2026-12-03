@@ -1,0 +1,380 @@
+/**
+ * Magpie & OpenAI 兼容统一多模态大模型网关基座：
+ * - 实时拉取网关 `/v1/models` 目录并精准识别 `modalities.input`（区分 text / image / video / pdf 多模态能力）
+ * - 自动按 `provider/model`（如 auto / workbuddy）分组与排序，支持多模态路由与纯文本门禁拦截
+ * - 统一封装 `/v1/chat/completions` 多模态报文（text / image_url / file pdf_data / reasoning_effort）
+ */
+import type {
+  AiGatewayConfig,
+  GatewayCatalogResult,
+  GatewayChatRequest,
+  GatewayChatResponse,
+  GatewayModelInfo,
+  ModelInputModality
+} from "../schemas/index.js";
+import {
+  DEFAULT_MAGPIE_API_KEY,
+  getAiGatewayConfig,
+  normalizeGatewayBaseUrl,
+  saveAiGatewayConfig
+} from "./gatewayStore.js";
+
+const CATALOG_CACHE_TTL_MS = 60_000;
+const catalogCache = new Map<string, { ts: number; result: GatewayCatalogResult }>();
+
+const VALID_INPUT_MODALITIES = new Set<ModelInputModality>(["text", "image", "video", "pdf", "audio"]);
+
+export function clearGatewayCatalogCache(): void {
+  catalogCache.clear();
+}
+
+function normalizeModalityToken(raw: unknown): ModelInputModality | null {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s) return null;
+  if (s === "file" || s === "document" || s === "pdf") return "pdf";
+  if (s === "vision" || s === "image") return "image";
+  if (VALID_INPUT_MODALITIES.has(s as ModelInputModality)) return s as ModelInputModality;
+  return null;
+}
+
+/** 解析 Magpie / OpenRouter / OpenAI 兼容网关返回的单条模型元数据并判定多模态能力 */
+export function parseGatewayModelEntry(raw: Record<string, unknown>): GatewayModelInfo {
+  const id = String(raw.id || "").trim();
+  const slashIdx = id.indexOf("/");
+  const ownedBy = String(raw.owned_by || (slashIdx > 0 ? id.slice(0, slashIdx) : "default")).trim();
+  const providerGroup = slashIdx > 0 ? id.slice(0, slashIdx) : ownedBy || "default";
+  const displayName = String(raw.display_name || raw.name || id).trim() || id;
+  const magpieLabel = typeof raw.magpie_label === "string" ? raw.magpie_label.trim() : undefined;
+
+  const modalitiesObj = (raw.modalities && typeof raw.modalities === "object"
+    ? raw.modalities
+    : null) as { input?: unknown[]; output?: unknown[] } | null;
+  const archObj = (raw.architecture && typeof raw.architecture === "object"
+    ? raw.architecture
+    : null) as { input_modalities?: unknown[]; output_modalities?: unknown[] } | null;
+
+  const rawInputs: unknown[] = [];
+  if (Array.isArray(modalitiesObj?.input)) rawInputs.push(...modalitiesObj.input);
+  if (Array.isArray(archObj?.input_modalities)) rawInputs.push(...archObj.input_modalities);
+  if (Array.isArray(raw.input_modalities)) rawInputs.push(...raw.input_modalities);
+  if (raw.vision === true || raw.multimodal === true) rawInputs.push("image");
+
+  const inputSet = new Set<ModelInputModality>();
+  for (const item of rawInputs) {
+    const norm = normalizeModalityToken(item);
+    if (norm) inputSet.add(norm);
+  }
+  if (inputSet.size === 0) {
+    inputSet.add("text");
+  }
+  const inputModalities = [...inputSet];
+  const supportsImage = inputSet.has("image");
+  const supportsVideo = inputSet.has("video");
+  const supportsPdf = inputSet.has("pdf");
+  const supportsAudio = inputSet.has("audio");
+  const isMultimodal = supportsImage || supportsVideo || supportsPdf || supportsAudio;
+
+  const rawOutputs = Array.isArray(modalitiesObj?.output)
+    ? modalitiesObj.output
+    : Array.isArray(archObj?.output_modalities)
+      ? archObj.output_modalities
+      : ["text"];
+  const outputModalities = rawOutputs.map((x) => String(x || "text").trim().toLowerCase()).filter(Boolean);
+
+  const reasoningLevels = Array.isArray(raw.reasoning_levels)
+    ? raw.reasoning_levels.map((x) => String(x).trim()).filter(Boolean)
+    : Array.isArray(raw.supported_reasoning_levels)
+      ? raw.supported_reasoning_levels
+          .map((x) => (x && typeof x === "object" ? String((x as { effort?: unknown }).effort || "") : String(x || "")))
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+  const nativeEndpoints = Array.isArray(raw.native_endpoints)
+    ? raw.native_endpoints.map((x) => String(x).trim()).filter(Boolean)
+    : [];
+
+  const ctxRaw = Number(raw.context_window ?? raw.context_length ?? raw.max_input_tokens ?? 0);
+  const maxOutRaw = Number(raw.max_output_tokens ?? 0);
+
+  return {
+    id,
+    providerGroup,
+    displayName,
+    magpieLabel,
+    ownedBy,
+    inputModalities,
+    outputModalities: outputModalities.length > 0 ? outputModalities : ["text"],
+    isMultimodal,
+    supportsImage,
+    supportsVideo,
+    supportsPdf,
+    supportsAudio,
+    supportsReasoning: Boolean(raw.reasoning || reasoningLevels.length > 0),
+    reasoningLevels,
+    supportsToolCall: Boolean(raw.tool_call),
+    contextWindow: Number.isFinite(ctxRaw) && ctxRaw > 0 ? ctxRaw : undefined,
+    maxOutputTokens: Number.isFinite(maxOutRaw) && maxOutRaw > 0 ? maxOutRaw : undefined,
+    nativeEndpoints
+  };
+}
+
+/**
+ * 获取网关全部模型目录并自动区分多模态/纯文本，优先同步并持久化合理的默认多模态/文本模型。
+ */
+export async function fetchGatewayModels(
+  root: string,
+  opts: { forceRefresh?: boolean; overrideConfig?: Partial<AiGatewayConfig> } = {}
+): Promise<GatewayCatalogResult> {
+  const stored = getAiGatewayConfig(root);
+  const baseUrl = opts.overrideConfig?.baseUrl
+    ? normalizeGatewayBaseUrl(opts.overrideConfig.baseUrl)
+    : stored.baseUrl;
+  const apiKey = opts.overrideConfig?.apiKey?.trim() || stored.apiKey || DEFAULT_MAGPIE_API_KEY;
+  const cacheKey = `${baseUrl}::${apiKey}`;
+
+  if (!opts.forceRefresh) {
+    const hit = catalogCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts < CATALOG_CACHE_TTL_MS) {
+      return hit.result;
+    }
+  }
+
+  const start = performance.now();
+  try {
+    const resp = await fetch(`${baseUrl}/models`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json"
+      },
+      signal: AbortSignal.timeout(10_000)
+    });
+
+    const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    if (!resp.ok) {
+      const errTxt = (await resp.text().catch(() => "")).slice(0, 240);
+      return {
+        ok: false,
+        baseUrl,
+        latencyMs,
+        fetchedAt: new Date().toISOString(),
+        totalCount: 0,
+        multimodalCount: 0,
+        textOnlyCount: 0,
+        providerGroups: [],
+        models: [],
+        errorMessage: `网关响应异常 (HTTP ${resp.status})${errTxt ? `: ${errTxt}` : ""}`
+      };
+    }
+
+    const json = (await resp.json()) as { data?: unknown[] };
+    const rawList = Array.isArray(json.data) ? json.data : Array.isArray(json) ? json : [];
+    const models = rawList
+      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object" && (x as { id?: unknown }).id))
+      .map(parseGatewayModelEntry);
+
+    const providerGroups = [...new Set(models.map((m) => m.providerGroup))].sort((a, b) => a.localeCompare(b));
+    const multimodalModels = models.filter((m) => m.isMultimodal);
+    const result: GatewayCatalogResult = {
+      ok: true,
+      baseUrl,
+      latencyMs,
+      fetchedAt: new Date().toISOString(),
+      totalCount: models.length,
+      multimodalCount: multimodalModels.length,
+      textOnlyCount: models.length - multimodalModels.length,
+      providerGroups,
+      models
+    };
+
+    catalogCache.set(cacheKey, { ts: Date.now(), result });
+
+    // 若未手动锁定，自动校准默认视觉/文本模型以匹配真实在线清单
+    if (!opts.overrideConfig && models.length > 0) {
+      const hasVision = models.some((m) => m.id === stored.defaultVisionModel && m.isMultimodal);
+      const hasText = models.some((m) => m.id === stored.defaultTextModel);
+      if (!hasVision || !hasText) {
+        const bestVision =
+          multimodalModels.find((m) => m.supportsImage && m.id.includes("flash")) ||
+          multimodalModels.find((m) => m.supportsImage) ||
+          multimodalModels[0] ||
+          models[0];
+        const bestText =
+          models.find((m) => m.id.includes("flash")) ||
+          models.find((m) => m.isMultimodal) ||
+          models[0];
+        saveAiGatewayConfig(root, {
+          ...(hasVision ? {} : { defaultVisionModel: bestVision.id }),
+          ...(hasText ? {} : { defaultTextModel: bestText.id })
+        });
+      }
+    }
+
+    return result;
+  } catch (err) {
+    const latencyMs = Math.max(1, Math.round(performance.now() - start));
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      baseUrl,
+      latencyMs,
+      fetchedAt: new Date().toISOString(),
+      totalCount: 0,
+      multimodalCount: 0,
+      textOnlyCount: 0,
+      providerGroups: [],
+      models: [],
+      errorMessage: `无法连接模型网关 (${baseUrl})：${msg}`
+    };
+  }
+}
+
+function serializeChatContent(content: GatewayChatRequest["messages"][number]["content"]): unknown {
+  if (typeof content === "string") return content;
+  return content.map((part) => {
+    if (part.type === "image_url") {
+      return {
+        type: "image_url",
+        image_url: {
+          url: part.dataUrl,
+          ...(part.detail ? { detail: part.detail } : {})
+        }
+      };
+    }
+    if (part.type === "pdf_data") {
+      return {
+        type: "file",
+        file: {
+          filename: part.filename,
+          file_data: part.dataUrl
+        }
+      };
+    }
+    return { type: "text", text: part.text };
+  });
+}
+
+function extractMessageTextAndReasoning(msg: Record<string, unknown> | undefined): {
+  content: string;
+  reasoningContent?: string;
+} {
+  if (!msg) return { content: "" };
+  let content = "";
+  const rawContent = msg.content;
+  if (typeof rawContent === "string") {
+    content = rawContent;
+  } else if (Array.isArray(rawContent)) {
+    content = rawContent
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
+          return String((item as { text: string }).text);
+        }
+        return "";
+      })
+      .join("");
+  }
+  const reasoningContent =
+    typeof msg.reasoning_content === "string" && msg.reasoning_content.trim()
+      ? msg.reasoning_content.trim()
+      : undefined;
+  return { content: content.trim(), reasoningContent };
+}
+
+/**
+ * 统一多模态大模型对话/推理调用入口：
+ * - 自动检测报文是否包含图片/PDF 多模态片段并做模型能力校验
+ * - 兼容文本直传、图片 DataURL 及推理模型的 `reasoning_content` 与 token 用量统计
+ */
+export async function invokeGatewayChat(
+  root: string,
+  req: GatewayChatRequest
+): Promise<GatewayChatResponse> {
+  const cfg = getAiGatewayConfig(root);
+  const hasImagePart = req.messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url")
+  );
+  const hasPdfPart = req.messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === "pdf_data")
+  );
+  const hasMultimodal = hasImagePart || hasPdfPart;
+
+  const catalog = await fetchGatewayModels(root);
+  const modelId = (req.model || (hasMultimodal ? cfg.defaultVisionModel : cfg.defaultTextModel)).trim();
+  if (!modelId) {
+    throw new Error("未指定目标模型，请先在「模型网关」中同步并选择默认模型");
+  }
+
+  const matchedModel = catalog.ok ? catalog.models.find((m) => m.id === modelId) : undefined;
+  if (matchedModel && hasMultimodal) {
+    if (!matchedModel.isMultimodal) {
+      throw new Error(
+        `所选模型「${matchedModel.displayName} (${matchedModel.id})」仅支持纯文本，请切换带「多模态」标识的模型`
+      );
+    }
+    if (hasImagePart && !matchedModel.supportsImage) {
+      throw new Error(
+        `所选模型「${matchedModel.displayName} (${matchedModel.id})」暂不支持图片输入（仅支持 ${matchedModel.inputModalities.join("/")}）`
+      );
+    }
+    if (hasPdfPart && !matchedModel.supportsPdf && !hasImagePart) {
+      throw new Error(
+        `所选模型「${matchedModel.displayName} (${matchedModel.id})」暂不支持原生 PDF 直传`
+      );
+    }
+  }
+
+  const payload: Record<string, unknown> = {
+    model: modelId,
+    messages: req.messages.map((m) => ({
+      role: m.role,
+      content: serializeChatContent(m.content)
+    })),
+    ...(typeof req.temperature === "number" ? { temperature: req.temperature } : {}),
+    ...(typeof req.maxTokens === "number" ? { max_tokens: req.maxTokens } : {}),
+    ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {})
+  };
+
+  const start = performance.now();
+  const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${cfg.apiKey || DEFAULT_MAGPIE_API_KEY}`
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(cfg.timeoutMs)
+  });
+  const latencyMs = Math.max(1, Math.round(performance.now() - start));
+
+  if (!resp.ok) {
+    const errText = (await resp.text().catch(() => "")).slice(0, 400);
+    throw new Error(`模型网关调用失败 (HTTP ${resp.status})${errText ? `：${errText}` : ""}`);
+  }
+
+  const data = (await resp.json()) as {
+    model?: string;
+    choices?: Array<{ message?: Record<string, unknown> }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  };
+
+  const extracted = extractMessageTextAndReasoning(data.choices?.[0]?.message);
+  if (!extracted.content && !extracted.reasoningContent) {
+    throw new Error("模型返回结果为空，请检查网关渠道或更换模型重试");
+  }
+
+  return {
+    model: String(data.model || modelId),
+    content: extracted.content || extracted.reasoningContent || "",
+    reasoningContent: extracted.reasoningContent,
+    usage: data.usage
+      ? {
+          promptTokens: Number(data.usage.prompt_tokens || 0),
+          completionTokens: Number(data.usage.completion_tokens || 0),
+          totalTokens: Number(data.usage.total_tokens || 0)
+        }
+      : undefined,
+    latencyMs
+  };
+}

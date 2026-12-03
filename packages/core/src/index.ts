@@ -137,3 +137,20 @@ export {
   type ExportBundleOptions,
   type ExportBundleResult
 } from "./vault/bundle.js";
+export {
+  DEFAULT_MAGPIE_API_KEY,
+  DEFAULT_MAGPIE_BASE_URL,
+  DEFAULT_MAGPIE_MODEL,
+  getAiGatewayConfig,
+  getGatewayConfigPath,
+  normalizeGatewayBaseUrl,
+  saveAiGatewayConfig
+} from "./ai/gatewayStore.js";
+export {
+  clearGatewayCatalogCache,
+  fetchGatewayModels,
+  invokeGatewayChat,
+  parseGatewayModelEntry
+} from "./ai/magpieGateway.js";
+export { renderPdfPagesAsPngDataUrls } from "./ai/pdfRasterizer.js";
+export { analyzeVaultFileWithMultimodal } from "./vault/vaultMultimodal.js";

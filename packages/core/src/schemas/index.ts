@@ -275,6 +275,91 @@ export interface ApplyBrickResult {
   skippedFiles: string[];
 }
 
+export type ModelInputModality = "text" | "image" | "video" | "pdf" | "audio";
+
+export interface AiGatewayConfig {
+  preset: "magpie" | "openai-compatible";
+  baseUrl: string;
+  apiKey: string;
+  defaultTextModel: string;
+  defaultVisionModel: string;
+  timeoutMs: number;
+  updatedAt: string;
+}
+
+export interface GatewayModelInfo {
+  id: string;
+  providerGroup: string;
+  displayName: string;
+  magpieLabel?: string;
+  ownedBy: string;
+  inputModalities: ModelInputModality[];
+  outputModalities: string[];
+  isMultimodal: boolean;
+  supportsImage: boolean;
+  supportsVideo: boolean;
+  supportsPdf: boolean;
+  supportsAudio: boolean;
+  supportsReasoning: boolean;
+  reasoningLevels: string[];
+  supportsToolCall: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  nativeEndpoints: string[];
+}
+
+export interface GatewayCatalogResult {
+  ok: boolean;
+  baseUrl: string;
+  latencyMs: number;
+  fetchedAt: string;
+  totalCount: number;
+  multimodalCount: number;
+  textOnlyCount: number;
+  providerGroups: string[];
+  models: GatewayModelInfo[];
+  errorMessage?: string;
+}
+
+export type GatewayContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; dataUrl: string; detail?: "auto" | "low" | "high" }
+  | { type: "pdf_data"; filename: string; dataUrl: string };
+
+export interface GatewayChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string | GatewayContentPart[];
+}
+
+export interface GatewayChatRequest {
+  model?: string;
+  messages: GatewayChatMessage[];
+  temperature?: number;
+  maxTokens?: number;
+  reasoningEffort?: string;
+}
+
+export interface GatewayChatResponse {
+  model: string;
+  content: string;
+  reasoningContent?: string;
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  };
+  latencyMs: number;
+}
+
+export interface VaultMultimodalAnalyzeResult {
+  asset: VaultAsset;
+  model: string;
+  content: string;
+  charCount: number;
+  chunkCount: number;
+  latencyMs: number;
+}
+
 export interface ReconcileReport {
   syncedBricks: number;
   syncedNotes: number;

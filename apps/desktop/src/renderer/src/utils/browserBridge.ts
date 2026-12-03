@@ -62,6 +62,12 @@ export function ensureBrowserBridge(): void {
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),
     deleteFolder: (key) => postBridge(IPC_CHANNELS.FOLDERS_DELETE, key),
 
+    getAiConfig: () => postBridge(IPC_CHANNELS.AI_GET_CONFIG),
+    saveAiConfig: (patch) => postBridge(IPC_CHANNELS.AI_SAVE_CONFIG, patch),
+    listGatewayModels: (opts) => postBridge(IPC_CHANNELS.AI_LIST_MODELS, opts),
+    chatWithGateway: (req) => postBridge(IPC_CHANNELS.AI_CHAT, req),
+    analyzeVaultMultimodal: (payload) => postBridge(IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL, payload),
+
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),
     pickOpenerApp: (ext, setDefault = false) =>

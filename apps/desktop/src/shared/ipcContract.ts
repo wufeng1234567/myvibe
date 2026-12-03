@@ -3,6 +3,7 @@
  * 注意：仅允许 `import type` 引入 `@myvibe/core` 类型，避免预加载脚本打包阶段引入 Node 运行时依赖。
  */
 import type {
+  AiGatewayConfig,
   ApplyBrickResult,
   BrickFileEntry,
   BrickMeta,
@@ -10,6 +11,9 @@ import type {
   ExportBundleOptions,
   ExportBundleResult,
   ExtractedChunk,
+  GatewayCatalogResult,
+  GatewayChatRequest,
+  GatewayChatResponse,
   NoteMeta,
   OutboundSecurityReport,
   PublishBrickPayload,
@@ -22,6 +26,7 @@ import type {
   VaultFileDetail,
   VaultHealthReport,
   VaultListFilters,
+  VaultMultimodalAnalyzeResult,
   VaultSearchHit,
   VaultSubKind,
   WorkbenchStatus
@@ -50,6 +55,11 @@ export const IPC_CHANNELS = {
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
   FOLDERS_DELETE: "folders:delete",
+  AI_GET_CONFIG: "ai:getConfig",
+  AI_SAVE_CONFIG: "ai:saveConfig",
+  AI_LIST_MODELS: "ai:listModels",
+  AI_CHAT: "ai:chat",
+  VAULT_ANALYZE_MULTIMODAL: "vault:analyzeMultimodal",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -240,6 +250,26 @@ export interface IpcContract {
   [IPC_CHANNELS.FOLDERS_DELETE]: {
     args: [key: string];
     result: { deleted: boolean; removedCount: number };
+  };
+  [IPC_CHANNELS.AI_GET_CONFIG]: {
+    args: [];
+    result: AiGatewayConfig;
+  };
+  [IPC_CHANNELS.AI_SAVE_CONFIG]: {
+    args: [patch: Partial<AiGatewayConfig>];
+    result: AiGatewayConfig;
+  };
+  [IPC_CHANNELS.AI_LIST_MODELS]: {
+    args: [opts?: { forceRefresh?: boolean; overrideConfig?: Partial<AiGatewayConfig> }];
+    result: GatewayCatalogResult;
+  };
+  [IPC_CHANNELS.AI_CHAT]: {
+    args: [req: GatewayChatRequest];
+    result: GatewayChatResponse;
+  };
+  [IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL]: {
+    args: [payload: { id: string; model?: string; prompt?: string }];
+    result: VaultMultimodalAnalyzeResult;
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];

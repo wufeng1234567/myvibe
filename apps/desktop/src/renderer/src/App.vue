@@ -123,6 +123,11 @@
             @refresh-status="refreshStatus"
             @notify="showToast"
           />
+          <AiGatewayView
+            v-else-if="activeTab === 'ai'"
+            @notify="showToast"
+            @catalog-updated="gatewayModelCount = $event"
+          />
           <ExportView v-else @refresh-status="refreshStatus" @notify="showToast" />
         </section>
       </main>
@@ -149,6 +154,7 @@
 import type { WorkbenchStatus } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { AppMenuKey } from "../../shared/ipcContract.js";
+import AiGatewayView from "./components/AiGatewayView.vue";
 import BricksView from "./components/BricksView.vue";
 import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ExportView from "./components/ExportView.vue";
@@ -159,7 +165,7 @@ import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
 
-type TabId = "vault" | "bricks" | "notes" | "export";
+type TabId = "vault" | "bricks" | "notes" | "ai" | "export";
 
 const isElectron = window.myvibe.isElectron !== false;
 const activeTab = ref<TabId>("vault");
@@ -179,6 +185,7 @@ const globalSearchOpen = ref(false);
 const vaultJump = ref<{ id: string; query?: string; locator?: string; seq: number } | null>(null);
 const noteTargetId = ref<string | null>(null);
 const brickTargetId = ref<string | null>(null);
+const gatewayModelCount = ref<number | null>(null);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
 
@@ -186,6 +193,7 @@ const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; c
   { id: "vault", icon: "folder", label: "文件台", count: status.value?.totalVaultFiles ?? 0 },
   { id: "bricks", icon: "blocks", label: "代码轮子", count: status.value?.totalBricks ?? 0 },
   { id: "notes", icon: "book", label: "经验笔记", count: status.value?.totalNotes ?? 0 },
+  { id: "ai", icon: "sparkles", label: "模型网关", count: gatewayModelCount.value },
   { id: "export", icon: "shield", label: "备份与安检", count: null }
 ]);
 
@@ -220,6 +228,12 @@ function showToast(msg: string, isError = false) {
 async function refreshStatus() {
   const res = await runWithErrorToast(showToast, () => window.myvibe.getStatus());
   if (res) status.value = res;
+  void window.myvibe
+    .listGatewayModels({ forceRefresh: false })
+    .then((cat) => {
+      if (cat?.ok) gatewayModelCount.value = cat.totalCount;
+    })
+    .catch(() => {});
 }
 
 function onJumpVault(payload: { id: string; query: string; locator?: string }) {

@@ -21,9 +21,11 @@ import {
 } from "electron";
 import {
   CORE_VERSION,
+  analyzeVaultFileWithMultimodal,
   applyBrickToDirectory,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
+  clearGatewayCatalogCache,
   closeAllDatabases,
   createVaultCustomFolder,
   createVaultTextFile,
@@ -35,6 +37,8 @@ import {
   ensureRepoInitialized,
   expandVaultInputPaths,
   exportMyVibeBundle,
+  fetchGatewayModels,
+  getAiGatewayConfig,
   getBrick,
   getCompanionNote,
   getNote,
@@ -48,6 +52,7 @@ import {
   ingestVaultDirectory,
   ingestVaultFile,
   ingestVaultMixedPaths,
+  invokeGatewayChat,
   listBricks,
   listCustomOpeners,
   listNotes,
@@ -59,6 +64,7 @@ import {
   refreshVaultHealth,
   relocateVaultFile,
   relocateVaultFileSmart,
+  saveAiGatewayConfig,
   saveCompanionNote,
   saveCustomOpener,
   saveLightTextContent,
@@ -704,6 +710,18 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload) => createVaultCustomFolder(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.FOLDERS_DELETE, (key) => deleteVaultCustomFolder(MYVIBE_HOME, key));
+
+  // --- 统一多模态大模型网关（Magpie / OpenAI Compatible） ---
+  handleIpc(IPC_CHANNELS.AI_GET_CONFIG, () => getAiGatewayConfig(MYVIBE_HOME));
+  handleIpc(IPC_CHANNELS.AI_SAVE_CONFIG, (patch) => {
+    clearGatewayCatalogCache();
+    return saveAiGatewayConfig(MYVIBE_HOME, patch);
+  });
+  handleIpc(IPC_CHANNELS.AI_LIST_MODELS, (opts) => fetchGatewayModels(MYVIBE_HOME, opts || {}));
+  handleIpc(IPC_CHANNELS.AI_CHAT, (req) => invokeGatewayChat(MYVIBE_HOME, req));
+  handleIpc(IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL, (payload) =>
+    analyzeVaultFileWithMultimodal(MYVIBE_HOME, payload)
+  );
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());

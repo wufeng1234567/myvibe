@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import {
   CURRENT_SCHEMA_VERSION,
+  analyzeVaultFileWithMultimodal,
   applyBrickToDirectory,
   buildProgressiveIndex,
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
+  clearGatewayCatalogCache,
   closeAllDatabases,
   createVaultCustomFolder,
   createVaultTextFile,
@@ -17,7 +20,9 @@ import {
   deleteVaultFile,
   exportMyVibeBundle,
   extractFileInBackground,
+  fetchGatewayModels,
   generateFormattedFile,
+  getAiGatewayConfig,
   getBrick,
   getCompanionNote,
   getDatabase,
@@ -27,8 +32,10 @@ import {
   ingestVaultBuffers,
   ingestVaultFile,
   ingestVaultMixedPaths,
+  invokeGatewayChat,
   listVaultFiles,
   listWatchedFolders,
+  normalizeGatewayBaseUrl,
   publishBrick,
   readFileChunk,
   recallContext,
@@ -36,6 +43,7 @@ import {
   refreshVaultHealth,
   relocateVaultFile,
   relocateVaultFileSmart,
+  saveAiGatewayConfig,
   saveCompanionNote,
   saveCustomOpener,
   saveLightTextContent,
@@ -773,5 +781,145 @@ describe("@myvibe/core v0.1.0", () => {
     const delLinked = deleteVaultCustomFolder(root, emptyLinked.key);
     assert.equal(delLinked.deleted, true);
     assert.equal(fs.existsSync(emptyLinked.dirPath), false);
+  });
+
+  it("discovers Magpie multimodal vs text models, guards text-only image calls, and indexes multimodal image analysis", async () => {
+    clearGatewayCatalogCache();
+    assert.equal(normalizeGatewayBaseUrl("http://127.0.0.1:3425/"), "http://127.0.0.1:3425/v1");
+    assert.equal(normalizeGatewayBaseUrl("http://127.0.0.1:3425/v1/"), "http://127.0.0.1:3425/v1");
+
+    let lastChatBody: Record<string, unknown> | null = null;
+    const server = http.createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "auto/glm-5.1",
+                display_name: "GLM-5.1",
+                magpie_label: "GLM-5.1 · routing group",
+                owned_by: "workbuddy",
+                modalities: { input: ["text"] },
+                context_window: 1000000
+              },
+              {
+                id: "workbuddy/hy3-x",
+                display_name: "hy3-x",
+                owned_by: "workbuddy"
+              },
+              {
+                id: "workbuddy/glm-5v-turbo",
+                display_name: "GLM-5V-Turbo",
+                magpie_label: "GLM-5V-Turbo · WorkBuddy",
+                owned_by: "workbuddy",
+                modalities: { input: ["text", "image", "video", "pdf"] },
+                reasoning: true,
+                context_window: 1000000,
+                native_endpoints: ["/v1/chat/completions"]
+              }
+            ]
+          })
+        );
+        return;
+      }
+
+      if (req.method === "POST" && req.url === "/v1/chat/completions") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c: Buffer) => chunks.push(c));
+        req.on("end", () => {
+          lastChatBody = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              model: String(lastChatBody.model || "workbuddy/glm-5v-turbo"),
+              choices: [
+                {
+                  message: {
+                    role: "assistant",
+                    content: "# 发票架构图解析\n包含多模态关键凭证 `GatewayVisionToken771`。"
+                  }
+                }
+              ],
+              usage: { prompt_tokens: 120, completion_tokens: 32, total_tokens: 152 }
+            })
+          );
+        });
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+
+    try {
+      const root = makeTempDir("myvibe-magpie-test-");
+      const cfg = saveAiGatewayConfig(root, {
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        apiKey: "magpie"
+      });
+      assert.equal(cfg.baseUrl, `http://127.0.0.1:${addr.port}/v1`);
+
+      const catalog = await fetchGatewayModels(root, { forceRefresh: true });
+      assert.equal(catalog.ok, true);
+      assert.equal(catalog.totalCount, 3);
+      assert.equal(catalog.multimodalCount, 1);
+      assert.equal(catalog.textOnlyCount, 2);
+
+      const visionModel = catalog.models.find((m) => m.id === "workbuddy/glm-5v-turbo");
+      const textModel = catalog.models.find((m) => m.id === "auto/glm-5.1");
+      const legacyNoModality = catalog.models.find((m) => m.id === "workbuddy/hy3-x");
+      assert.equal(visionModel?.isMultimodal, true);
+      assert.equal(visionModel?.supportsPdf, true);
+      assert.equal(textModel?.isMultimodal, false);
+      assert.equal(legacyNoModality?.isMultimodal, false);
+      assert.equal(getAiGatewayConfig(root).defaultVisionModel, "workbuddy/glm-5v-turbo");
+
+      // 向纯文本模型传入图片必须被多模态门禁拦下
+      await assert.rejects(
+        () =>
+          invokeGatewayChat(root, {
+            model: "auto/glm-5.1",
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: "看图" },
+                  { type: "image_url", dataUrl: "data:image/png;base64,iVBORw0KGgo=" }
+                ]
+              }
+            ]
+          }),
+        /仅支持纯文本/
+      );
+
+      // 对图片资产调用多模态视觉解析，应写入 FTS5 并可检索命中
+      const imgDir = makeTempDir("myvibe-vision-img-");
+      const pngPath = path.join(imgDir, "invoice-chart.png");
+      fs.writeFileSync(
+        pngPath,
+        Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
+      );
+      const imgAsset = await ingestVaultFile(root, { sourcePath: pngPath, sourceMode: "linked" });
+      const parsed = await analyzeVaultFileWithMultimodal(root, {
+        id: imgAsset.id,
+        model: "workbuddy/glm-5v-turbo"
+      });
+      assert.equal(parsed.asset.indexStatus, "ready");
+      assert.ok(parsed.content.includes("GatewayVisionToken771"));
+      assert.ok(lastChatBody && Array.isArray((lastChatBody as { messages?: unknown[] }).messages));
+
+      const hits = searchVault(root, { query: "GatewayVisionToken771" });
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].id, imgAsset.id);
+    } finally {
+      server.close();
+      clearGatewayCatalogCache();
+    }
   });
 });
