@@ -294,6 +294,16 @@ describe("@myvibe/core v0.1.0", () => {
     const reindexedHits = searchVault(root, { query: "workerIncrementalToken998" });
     assert.equal(reindexedHits.length, 1);
     assert.equal(reindexedHits[0].id, mdAsset.id);
+
+    // 7. High-frequency Chinese keyword ("测试") in multi-megabyte repetitive document stays < 300ms (no FTS5 snippet() O(N^2) hang)
+    const hugeTxt = path.join(externalDir, "huge-stress.txt");
+    fs.writeFileSync(hugeTxt, "压力测试高频词性能验证段落。\n".repeat(45_000), "utf8");
+    await ingestVaultFile(root, { sourcePath: hugeTxt, sourceMode: "linked" });
+    const t0 = performance.now();
+    const fastHits = searchVault(root, { query: "测试", limit: 50 });
+    const elapsedMs = performance.now() - t0;
+    assert.ok(fastHits.length >= 1);
+    assert.ok(elapsedMs < 300, `Expected searchVault("测试") < 300ms, got ${elapsedMs.toFixed(1)}ms`);
   });
 
   it("enforces Outbound Red-Light Gate on share exports while allowing exclude or force", async () => {

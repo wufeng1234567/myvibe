@@ -139,6 +139,8 @@ export interface VaultSearchHit {
   resolvedPath: string;
   indexStatus: IndexStatus;
   tags: string[];
+  fileSize: number;
+  fileMtimeMs: number;
   snippet: string;
   companionPreview: string;
   chunkCount: number;

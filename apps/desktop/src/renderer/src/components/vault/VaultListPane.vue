@@ -51,8 +51,10 @@
             :value="searchQuery"
             class="input"
             placeholder="搜索标题、标签或正文..."
+            @compositionstart="isComposing = true"
+            @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onQueryInput(($event.target as HTMLInputElement).value)"
-            @keydown.enter="$emit('reload')"
+            @keydown.enter="onEnterReload"
           />
         </div>
       </div>
@@ -284,6 +286,7 @@ const hasInitializedCollapse = ref(false);
 
 const browserFileInputRef = ref<HTMLInputElement | null>(null);
 const browserDirInputRef = ref<HTMLInputElement | null>(null);
+const isComposing = ref(false);
 let searchDebounce: number | undefined;
 
 function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
@@ -540,6 +543,8 @@ function toggleAllGroups() {
 }
 
 function resetAllFilters() {
+  if (searchDebounce) window.clearTimeout(searchDebounce);
+  isComposing.value = false;
   activeScope.value = "all";
   selectedFacets.value = { format: [], folder: [] };
   if (props.searchQuery.trim()) {
@@ -573,12 +578,30 @@ function onBrowserFilesChosen(e: Event) {
   }
 }
 
-function onQueryInput(val: string) {
-  emit("update:searchQuery", val);
+function scheduleReload() {
   if (searchDebounce) window.clearTimeout(searchDebounce);
   searchDebounce = window.setTimeout(() => {
     emit("reload");
   }, 180);
+}
+
+function onQueryInput(val: string) {
+  emit("update:searchQuery", val);
+  // 中文拼音预编辑期间不触发后端检索，避免半截字母闪烁空状态或高频请求堆积
+  if (isComposing.value) return;
+  scheduleReload();
+}
+
+function onCompositionEnd(val: string) {
+  isComposing.value = false;
+  emit("update:searchQuery", val);
+  scheduleReload();
+}
+
+function onEnterReload() {
+  if (isComposing.value) return;
+  if (searchDebounce) window.clearTimeout(searchDebounce);
+  emit("reload");
 }
 
 function onDropFiles(e: DragEvent) {

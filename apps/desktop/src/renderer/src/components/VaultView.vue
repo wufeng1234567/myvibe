@@ -103,6 +103,7 @@ const pendingFolderCount = ref(0);
 
 const openerModalVisible = ref(false);
 const customOpeners = ref<CustomOpenerApp[]>([]);
+let reloadSeq = 0;
 
 function clearSelection() {
   stageFullscreen.value = false;
@@ -117,15 +118,16 @@ function clearPendingIngest() {
 }
 
 async function reloadList() {
+  const seq = ++reloadSeq;
   const q = searchQuery.value.trim();
   if (q) {
     const hits = await runWithErrorToast(notify, () => window.myvibe.searchVault({ query: q, limit: 50 }));
-    if (hits) items.value = hits;
+    if (seq === reloadSeq && hits) items.value = hits;
     return;
   }
 
   const res = await runWithErrorToast(notify, () => window.myvibe.listVaultFiles());
-  if (res) {
+  if (seq === reloadSeq && res) {
     items.value = res.items;
   }
 }

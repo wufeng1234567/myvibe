@@ -1,7 +1,7 @@
 /**
  * 拾叶 · MyVibe Electron 主进程入口：
- * 负责解析数据仓路径、注册只读流协议 `myvibe-asset://`（承载内嵌 PDF/图片渲染）、
- * 启动期对账 SQLite、配置中文原生菜单以及强类型 IPC 通道。
+ * 负责解析数据仓路径、注册只读流协议 `myvibe-asset://`（承载内嵌 PDF/SVG/图片流式渲染）、
+ * 启动期对账 SQLite、配置中文原生菜单以及强类型毫秒级全文检索 IPC 通道。
  */
 import fs from "node:fs";
 import path from "node:path";

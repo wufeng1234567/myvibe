@@ -828,6 +828,54 @@ export function deleteVaultFile(
   return { deleted: id };
 }
 
+/** 从原始分段文本中快速截取命中关键词前后的可读摘要，彻底规避 SQLite FTS5 `snippet()` 在数 MB 词表上的 O(N^2) 卡死 */
+function extractReadableSnippet(
+  db: DatabaseSync,
+  assetId: string,
+  companionPreview: string,
+  fallbackSummary: string,
+  keywords: string[]
+): string {
+  const findExcerpt = (source: string): string | null => {
+    const clean = source.replace(/\s+/g, " ").trim();
+    if (!clean) return null;
+    const lower = clean.toLowerCase();
+    let bestIdx = -1;
+    for (const kw of keywords) {
+      const idx = lower.indexOf(kw);
+      if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+        bestIdx = idx;
+      }
+    }
+    if (bestIdx === -1) return null;
+    const start = Math.max(0, bestIdx - 16);
+    const end = Math.min(clean.length, bestIdx + 68);
+    return `${start > 0 ? "..." : ""}${clean.slice(start, end)}${end < clean.length ? "..." : ""}`;
+  };
+
+  if (companionPreview) {
+    const compHit = findExcerpt(companionPreview);
+    if (compHit) return compHit;
+  }
+
+  const samples = db
+    .prepare(
+      "SELECT substr(raw_text, 1, 5000) AS sample FROM extracted_chunks WHERE asset_id = ? ORDER BY chunk_index ASC LIMIT 4"
+    )
+    .all(assetId) as Array<{ sample: string }>;
+
+  for (const row of samples) {
+    const hit = findExcerpt(row.sample || "");
+    if (hit) return hit;
+  }
+
+  if (companionPreview) return companionPreview.slice(0, 80);
+  if (samples[0]?.sample) {
+    return samples[0].sample.replace(/\s+/g, " ").trim().slice(0, 80);
+  }
+  return fallbackSummary.replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
 export function searchVault(
   root: string,
   {
@@ -860,11 +908,11 @@ export function searchVault(
     filterParams.push(tag.trim());
   }
 
+  // 注意：严禁在此处调用 `snippet(fts_assets, 4, ...)`！当单行 body_tokens 达数 MB 且含上万处高频词时，
+  // FTS5 AuxSnippet 会退化为 O(N^2) 阻塞主进程数十秒；改为仅跑毫秒级 BM25 排序后按需截取原始可读分段
   const sql = `
     SELECT ${ASSET_SELECT_COLUMNS},
-           bm25(fts_assets, 5.0, 4.0, 3.0, 1.0) AS rank_score,
-           snippet(fts_assets, 4, '[', ']', '...', 16) AS body_snip,
-           snippet(fts_assets, 3, '[', ']', '...', 16) AS comp_snip
+           bm25(fts_assets, 0.0, 5.0, 4.0, 3.0, 1.0) AS rank_score
     FROM fts_assets
     INNER JOIN assets a ON a.id = fts_assets.asset_id
     WHERE ${whereParts.join(" AND ")}
@@ -881,9 +929,15 @@ export function searchVault(
     rows = runMatch(orQuery);
   }
 
+  const keywords = String(query || "")
+    .toLowerCase()
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   const hits = rows.map((r) => {
     const mapped = mapBatchedRowToVaultAsset(root, r);
-    const snip = String(r.comp_snip || r.body_snip || mapped.summary || "").replace(/\s+/g, " ").trim();
+    const snip = extractReadableHitSnippet(db, mapped, keywords);
     return {
       id: mapped.id,
       title: mapped.title,
@@ -896,6 +950,8 @@ export function searchVault(
       resolvedPath: mapped.resolvedPath,
       indexStatus: mapped.indexStatus,
       tags: mapped.tags,
+      fileSize: mapped.fileSize,
+      fileMtimeMs: mapped.fileMtimeMs,
       snippet: snip,
       companionPreview: mapped.companionPreview,
       chunkCount: mapped.chunkCount,
@@ -905,6 +961,10 @@ export function searchVault(
   });
 
   return category ? hits.filter((h) => h.category === category) : hits;
+}
+
+function extractReadableHitSnippet(db: DatabaseSync, mapped: VaultAsset, keywords: string[]): string {
+  return extractReadableSnippet(db, mapped.id, mapped.companionPreview, mapped.summary, keywords);
 }
 
 export function readFileChunk(

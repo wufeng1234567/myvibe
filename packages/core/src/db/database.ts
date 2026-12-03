@@ -10,6 +10,9 @@ import { terminateExtractWorker } from "../extractors/workerRunner.js";
 const DB_FILENAME = "myvibe.sqlite";
 const CJK_WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
 const CJK_RE = /[\u4e00-\u9fff]/;
+/** 单篇文档进入 FTS5 索引的最大字符与词元上限，防止数 MB 压测大文件膨胀单行词表拖慢检索 */
+const MAX_FTS_INPUT_CHARS = 120_000;
+const MAX_FTS_TOKENS = 40_000;
 
 const dbPool = new Map<string, DatabaseSync>();
 
@@ -96,6 +99,31 @@ function initSchema(db: DatabaseSync, root: string): void {
       }
     }
   }
+
+  // 幂等清理历史超大单行 FTS 词表（如 >300KB 的压测大表/长文本），截断至安全词元边界以保毫秒级响应
+  const bloatedRows = db
+    .prepare(
+      "SELECT asset_id, title_tokens, tags_tokens, companion_tokens, body_tokens FROM fts_assets WHERE length(body_tokens) > 300000"
+    )
+    .all() as Array<{
+    asset_id: string;
+    title_tokens: string;
+    tags_tokens: string;
+    companion_tokens: string;
+    body_tokens: string;
+  }>;
+  if (bloatedRows.length > 0) {
+    const delStmt = db.prepare("DELETE FROM fts_assets WHERE asset_id = ?");
+    const insStmt = db.prepare(
+      "INSERT INTO fts_assets (asset_id, title_tokens, tags_tokens, companion_tokens, body_tokens) VALUES (?, ?, ?, ?, ?)"
+    );
+    for (const r of bloatedRows) {
+      const cutIdx = r.body_tokens.lastIndexOf(" ", 240_000);
+      const trimmedBody = cutIdx > 0 ? r.body_tokens.slice(0, cutIdx) : r.body_tokens.slice(0, 240_000);
+      delStmt.run(r.asset_id);
+      insStmt.run(r.asset_id, r.title_tokens, r.tags_tokens, r.companion_tokens, trimmedBody);
+    }
+  }
 }
 
 export function getDatabase(root: string): DatabaseSync {
@@ -141,11 +169,12 @@ export function closeAllDatabases(): void {
  * 中文长词额外补充 2-gram 滑窗以提升子串召回，英文复合词按符号拆分子词元。
  */
 export function tokenizeForFts(text: string): string {
-  const raw = String(text || "").toLowerCase();
+  const raw = String(text || "").slice(0, MAX_FTS_INPUT_CHARS).toLowerCase();
   if (!raw.trim()) return "";
   const tokens: string[] = [];
 
   for (const seg of CJK_WORD_SEGMENTER.segment(raw)) {
+    if (tokens.length >= MAX_FTS_TOKENS) break;
     if (!seg.isWordLike) continue;
     const w = seg.segment.trim();
     if (!w) continue;
@@ -154,6 +183,7 @@ export function tokenizeForFts(text: string): string {
       tokens.push(w);
       if (w.length >= 3) {
         for (let i = 0; i <= w.length - 2; i += 1) {
+          if (tokens.length >= MAX_FTS_TOKENS) break;
           tokens.push(w.slice(i, i + 2));
         }
       }
@@ -161,7 +191,10 @@ export function tokenizeForFts(text: string): string {
       const clean = w.replace(/[^a-z0-9_]/g, " ").trim();
       if (clean) {
         for (const sub of clean.split(/\s+/)) {
-          if (sub) tokens.push(sub);
+          if (sub) {
+            tokens.push(sub);
+            if (tokens.length >= MAX_FTS_TOKENS) break;
+          }
         }
       }
     }
