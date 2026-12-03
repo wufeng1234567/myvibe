@@ -244,11 +244,13 @@ function hydrateUncachedWorkbookFormulas(workbook: XLSX.WorkBook): void {
     const addr = rawAddr.replace(/\$/g, "").toUpperCase();
     const cell = ws[addr] as XLSX.CellObject | undefined;
     if (!cell) return 0;
-    if (typeof cell.v === "number" && Number.isFinite(cell.v)) return cell.v;
-    if (typeof cell.v === "string" && cell.v.trim() !== "" && !Number.isNaN(Number(cell.v))) {
-      return Number(cell.v);
+    if (cell.t !== "z") {
+      if (typeof cell.v === "number" && Number.isFinite(cell.v)) return cell.v;
+      if (typeof cell.v === "string" && cell.v.trim() !== "" && !Number.isNaN(Number(cell.v))) {
+        return Number(cell.v);
+      }
     }
-    if (!cell.f) return null;
+    if (!cell.f) return cell.t === "z" ? 0 : null;
 
     const visitKey = `${sheetName}!${addr}`;
     if (visiting.has(visitKey)) return null;
@@ -307,7 +309,7 @@ function hydrateUncachedWorkbookFormulas(workbook: XLSX.WorkBook): void {
     for (const key of Object.keys(ws)) {
       if (key.startsWith("!")) continue;
       const cell = ws[key] as XLSX.CellObject | undefined;
-      if (cell?.f && (cell.v === undefined || cell.v === "")) {
+      if (cell?.f && (cell.t === "z" || cell.v === undefined || cell.v === "")) {
         resolveCellNum(name, key);
       }
     }
@@ -354,7 +356,7 @@ export function parseSpreadsheetFile(
   const isXlsx = lower.endsWith(".xlsx");
   const workbook = isCsv
     ? XLSX.read(buf.toString("utf8").replace(/^\uFEFF/, ""), { type: "string" })
-    : XLSX.read(buf, { type: "buffer", cellDates: true });
+    : XLSX.read(buf, { type: "buffer", cellDates: true, cellFormula: true, sheetStubs: true });
 
   if (!isCsv) {
     hydrateUncachedWorkbookFormulas(workbook);
