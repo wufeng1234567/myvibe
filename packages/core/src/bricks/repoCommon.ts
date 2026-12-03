@@ -14,7 +14,10 @@ export const LOCAL_MACHINE_IGNORED_FILES = [
   "openers.json",
   "openwith-cache.json",
   "openwith-resolved-cache.json",
-  "vault-folders.json"
+  "vault-folders.json",
+  "persona-config.json",
+  "persona-inbox.jsonl",
+  "persona-runtime.json"
 ] as const;
 
 const DEFAULT_DATA_GITIGNORE_ENTRIES = [
@@ -252,8 +255,8 @@ export function tryAutoCommit(root: string, message: string): { gitCommitted: bo
     return { gitCommitted: false, gitNote: "auto-commit disabled" };
   }
   try {
-    // 严格限定仅暂存模块一知识资产与目录清单，禁止 git add -A 把 ai-gateway.json 或本机缓存带进提交历史
-    const candidateTargets = ["bricks", "BRICKS_CATALOG.md", "notes", "NOTES_CATALOG.md"];
+    // 严格限定仅暂存知识资产、目录清单与白盒画像文档，禁止 git add -A 把密钥或本机私密状态带进提交历史
+    const candidateTargets = ["bricks", "BRICKS_CATALOG.md", "notes", "NOTES_CATALOG.md", "persona"];
     const targets = candidateTargets.filter((rel) => {
       if (fs.existsSync(path.join(root, rel))) return true;
       const tracked = execFileSync("git", ["ls-files", "--", rel], {

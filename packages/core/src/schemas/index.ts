@@ -39,7 +39,7 @@ export interface SensitiveWarning {
 /** 对外打包分享或外部 Git 推送前触发的出口红灯告警条目 */
 export interface RedLightAlert {
   id: string;
-  kind: AssetKind | "config";
+  kind: AssetKind | "config" | "persona";
   title: string;
   reasons: string[];
   samples: string[];
@@ -460,4 +460,104 @@ export interface GenerateFileResult {
   format: SupportedGenerateFormat;
   sizeBytes: number;
   title: string;
+}
+
+/** 开发者画像采集开关模式 */
+export type PersonaCaptureMode = "auto" | "review" | "off";
+
+/** 开发者画像四正交工程维度 */
+export type PersonaDimension = "communication" | "stack" | "workflow" | "anti_patterns";
+
+/** 行为与反馈切片来源类型 */
+export type PersonaSignalKind =
+  | "correction"
+  | "choice"
+  | "workflow"
+  | "ui_taste"
+  | "edit_diff"
+  | "git_scan";
+
+/** 网关异常分级错误码（用于 MCP 轻提示与桌面端显式排障告警） */
+export type PersonaGatewayErrorCode =
+  | "NONE"
+  | "CONNECTION_FAILED"
+  | "AUTH_INVALID"
+  | "QUOTA_EXCEEDED"
+  | "MODEL_UNAVAILABLE"
+  | "PARSE_ERROR"
+  | "UNKNOWN_ERROR";
+
+export interface PersonaConfig {
+  enabled: boolean;
+  mode: PersonaCaptureMode;
+  /** 专用于后台反刍提炼的本地网关模型 ID；留空时自动跟随默认文本模型 */
+  reflectionModel: string;
+  /** 待反刍收件箱攒满多少条切片时自动后台触发提炼（设为 0 仅手动触发） */
+  autoReflectThreshold: number;
+  /** 不记录用户画像的排除项目目录前缀 */
+  excludedWorkspaces: string[];
+  updatedAt: string;
+}
+
+export interface PersonaObservationItem {
+  id: string;
+  createdAt: string;
+  sessionKey: string;
+  signalType: PersonaSignalKind;
+  dimension: PersonaDimension;
+  scene: string;
+  userQuote: string;
+  contextSummary: string;
+  workspaceStack: string[];
+  workspaceLabel?: string;
+}
+
+export interface PersonaCandidateItem {
+  id: string;
+  dimension: PersonaDimension;
+  scope: string;
+  rule: string;
+  hits: number;
+  sessions: string[];
+  lastSeenAt: string;
+  evidence: string;
+}
+
+export interface PersonaRuntimeState {
+  pendingCount: number;
+  lastReflectedAt: string;
+  lastModelUsed: string;
+  lastLatencyMs: number;
+  consecutiveFailures: number;
+  circuitOpen: boolean;
+  lastErrorCode: PersonaGatewayErrorCode;
+  lastErrorMessage: string;
+  lastErrorAt: string;
+  lastWarnedAt: string;
+}
+
+export interface PersonaOverview {
+  config: PersonaConfig;
+  runtime: PersonaRuntimeState;
+  profileMarkdown: string;
+  observationsMarkdown: string;
+  candidates: PersonaCandidateItem[];
+  inboxItems: PersonaObservationItem[];
+  coreBulletCount: number;
+  estimatedTokens: number;
+  profilePath: string;
+  observationsPath: string;
+}
+
+export interface PersonaReflectionResult {
+  ok: boolean;
+  reflectedCount: number;
+  promotedCount: number;
+  observedCount: number;
+  ignoredCount: number;
+  supersededCount: number;
+  model: string;
+  latencyMs: number;
+  errorCode?: PersonaGatewayErrorCode;
+  errorMessage?: string;
 }

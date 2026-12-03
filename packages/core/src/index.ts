@@ -162,3 +162,44 @@ export {
   distillVaultFileToNoteWithAi,
   summarizeVaultFileWithAi
 } from "./vault/vaultMultimodal.js";
+export {
+  classifyGatewayError,
+  getPersonaConfig,
+  getPersonaConfigPath,
+  getPersonaRuntimePath,
+  getPersonaRuntimeState,
+  isWorkspaceExcluded,
+  redactObservationText,
+  resetPersonaCircuit,
+  savePersonaConfig,
+  savePersonaRuntimeState
+} from "./persona/personaConfig.js";
+export {
+  MAX_CORE_PROFILE_BULLETS,
+  MAX_INJECTED_PROMPT_TOKENS,
+  PERSONA_DIMENSIONS,
+  buildCompactPersonaPromptBlock,
+  clearPersonaInbox,
+  deletePersonaCandidate,
+  deletePersonaInboxItem,
+  ensurePersonaInitialized,
+  estimatePersonaTokens,
+  getPersonaDir,
+  getPersonaInboxPath,
+  getPersonaObservationsPath,
+  getPersonaOverview,
+  getPersonaProfilePath,
+  parseObservationsMarkdown,
+  parseProfileEntries,
+  promoteCandidateToProfile,
+  readPersonaInbox,
+  savePersonaMarkdown
+} from "./persona/personaFiles.js";
+export {
+  logPersonaEditDiff,
+  logPersonaObservation,
+  scanGitRepoHabits,
+  type LogObservationInput,
+  type LogObservationResult
+} from "./persona/personaSignals.js";
+export { runPersonaReflection } from "./persona/personaReflector.js";

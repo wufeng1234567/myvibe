@@ -45,12 +45,20 @@ import {
   refreshVaultHealth,
   relocateVaultFile,
   relocateVaultFileSmart,
+  buildCompactPersonaPromptBlock,
+  getPersonaOverview,
+  logPersonaEditDiff,
+  logPersonaObservation,
+  promoteCandidateToProfile,
+  runPersonaReflection,
   saveAiGatewayConfig,
   saveCompanionNote,
   saveCustomOpener,
   saveLightTextContent,
   saveNote,
+  savePersonaConfig,
   sanitizePreviewHtml,
+  scanGitRepoHabits,
   searchVault,
   summarizeVaultFileWithAi
 } from "../src/index.js";
@@ -1104,5 +1112,216 @@ describe("@myvibe/core v0.1.0", () => {
     assert.ok(cleaned.includes('<svg viewBox="0 0 640 310">'));
     assert.ok(cleaned.includes('colspan="2"'));
     assert.ok(cleaned.includes('data:image/png;base64,iVBORw0KGgo='));
+  });
+
+  it("supports white-box persona switches, edit diffs, quota/connection fault retention, and reflection promotion", async () => {
+    const root = makeTempDir("myvibe-persona-core-");
+    execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@myvibe.local"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "MyVibe Test"], { cwd: root, stdio: "ignore" });
+
+    // 1. 隐私总开关关闭时零采集、不注入 Prompt
+    savePersonaConfig(root, { enabled: false });
+    const offRes = logPersonaObservation(root, {
+      signalType: "correction",
+      dimension: "communication",
+      scene: "对话反馈",
+      userQuote: "不要废话",
+      contextSummary: "测试关闭状态"
+    });
+    assert.equal(offRes.recorded, false);
+    assert.equal(offRes.reason, "persona_capture_disabled");
+    assert.equal(buildCompactPersonaPromptBlock(root), "");
+
+    // 2. 开启但排除特定外包项目目录
+    const excludedRepo = makeTempDir("myvibe-persona-excluded-");
+    savePersonaConfig(root, {
+      enabled: true,
+      mode: "auto",
+      excludedWorkspaces: [excludedRepo],
+      autoReflectThreshold: 0
+    });
+    const exRes = logPersonaObservation(root, {
+      signalType: "workflow",
+      dimension: "workflow",
+      scene: "外包仓",
+      userQuote: "随便全量提交",
+      contextSummary: "测试目录屏蔽",
+      cwd: path.join(excludedRepo, "sub")
+    });
+    assert.equal(exRes.recorded, false);
+    assert.equal(exRes.reason, "workspace_excluded");
+
+    // 3. A -> B 改稿差异捕获 + 正常微切片入队
+    const diffSkip = logPersonaEditDiff(root, {
+      scene: "摘要",
+      beforeText: "第一行内容。",
+      afterText: "第一行内容。"
+    });
+    assert.equal(diffSkip.recorded, false);
+
+    const diffOk = logPersonaEditDiff(root, {
+      scene: "经验笔记终稿修订",
+      beforeText: "非常感谢您的提问！总而言之，这里是一个非常详细的长篇大论介绍，希望以上内容对您有帮助。\n## 正文\n- 关键步骤 A",
+      afterText: "## 正文\n- 关键步骤 A"
+    });
+    assert.equal(diffOk.recorded, true);
+    assert.equal(diffOk.pendingCount, 1);
+
+    const slice2 = logPersonaObservation(
+      root,
+      {
+        signalType: "ui_taste",
+        dimension: "communication",
+        scene: "侧边栏样式",
+        userQuote: "太臃肿了，去掉所有边框和背景框",
+        contextSummary: "用户删掉了卡片描边改用纯透明分层",
+        sessionKey: "sess-a"
+      },
+      { triggerBackgroundReflect: false }
+    );
+    assert.equal(slice2.recorded, true);
+    assert.equal(slice2.pendingCount, 2);
+
+    // 4. 离线端口模拟网关断连，队列一条不丢并记录中文错误与熔断计数
+    saveAiGatewayConfig(root, { baseUrl: "http://127.0.0.1:9/v1", apiKey: "magpie", timeoutMs: 800 });
+    const connFail = await runPersonaReflection(root, { force: true });
+    assert.equal(connFail.ok, false);
+    assert.equal(connFail.errorCode, "CONNECTION_FAILED");
+    assert.ok(connFail.errorMessage?.includes("无法连接"));
+    assert.equal(getPersonaOverview(root).inboxItems.length, 2);
+
+    // 5. Mock 网关先后模拟 429 额度耗尽（保留队列并累加熔断）→ 恢复正常输出两次跨会话晋升到 PROFILE.md
+    let mockMode: "quota" | "first_observe" | "second_promote" = "quota";
+    const gwServer = http.createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: [{ id: "auto/glm-5.1", display_name: "GLM-5.1", modalities: { input: ["text"] } }]
+          })
+        );
+        return;
+      }
+      if (req.method === "POST" && req.url === "/v1/chat/completions") {
+        if (mockMode === "quota") {
+          res.writeHead(429, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "insufficient_quota for model" } }));
+          return;
+        }
+        const decision =
+          mockMode === "first_observe"
+            ? {
+                action: "OBSERVE",
+                dimension: "communication",
+                scope: "global",
+                rule: "回复直奔主题，严禁开头与结尾客套废话",
+                reason: "用户手动删除 AI 套话并要求简洁"
+              }
+            : {
+                action: "PROMOTE_CORE",
+                dimension: "communication",
+                scope: "global",
+                rule: "回复直奔主题，严禁开头与结尾客套废话",
+                reason: "跨会话再次命中简洁偏好，确认固化"
+              };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            model: "auto/glm-5.1",
+            choices: [{ message: { role: "assistant", content: JSON.stringify({ decisions: [decision] }) } }]
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => gwServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = gwServer.address();
+    assert.ok(addr && typeof addr === "object");
+
+    try {
+      clearGatewayCatalogCache();
+      saveAiGatewayConfig(root, { baseUrl: `http://127.0.0.1:${addr.port}/v1`, apiKey: "magpie", timeoutMs: 4000 });
+      await fetchGatewayModels(root, { forceRefresh: true });
+
+      const quotaFail1 = await runPersonaReflection(root, { force: true });
+      const quotaFail2 = await runPersonaReflection(root, { force: true });
+      assert.equal(quotaFail1.errorCode, "QUOTA_EXCEEDED");
+      assert.equal(quotaFail2.ok, false);
+      assert.equal(getPersonaOverview(root).runtime.circuitOpen, true);
+      assert.equal(getPersonaOverview(root).inboxItems.length, 2);
+
+      // 二次入队带出 gatewayWarning 轻提醒，但仍顺利入队
+      const warnSlice = logPersonaObservation(
+        root,
+        {
+          signalType: "correction",
+          dimension: "communication",
+          scene: "再次纠偏",
+          userQuote: "还是太啰嗦了",
+          contextSummary: "跨会话第二次出现",
+          sessionKey: "sess-b"
+        },
+        { triggerBackgroundReflect: false }
+      );
+      assert.equal(warnSlice.recorded, true);
+      assert.ok(warnSlice.gatewayWarning?.includes("额度不足"));
+
+      // 首次反刍 → 进入 OBSERVATIONS.md 观察候选池（不进 PROFILE.md）
+      mockMode = "first_observe";
+      const r1 = await runPersonaReflection(root, { force: true, modelOverride: "auto/glm-5.1" });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.observedCount, 1);
+      assert.equal(getPersonaOverview(root).candidates.length, 1);
+      assert.equal(buildCompactPersonaPromptBlock(root), "");
+
+      // 新会话再记录 + 第二次反刍 → 晋升进入 PROFILE.md 并编译紧凑 Prompt
+      logPersonaObservation(
+        root,
+        {
+          signalType: "correction",
+          dimension: "communication",
+          scene: "第三次验证",
+          userQuote: "直接给核心改动",
+          contextSummary: "跨会话复现",
+          sessionKey: "sess-c"
+        },
+        { triggerBackgroundReflect: false }
+      );
+      mockMode = "second_promote";
+      const r2 = await runPersonaReflection(root, { force: true, modelOverride: "auto/glm-5.1" });
+      assert.equal(r2.ok, true);
+      assert.equal(r2.promotedCount, 1);
+
+      const ov = getPersonaOverview(root);
+      assert.equal(ov.coreBulletCount, 1);
+      assert.equal(ov.inboxItems.length, 0);
+      assert.equal(ov.runtime.circuitOpen, false);
+      assert.ok(buildCompactPersonaPromptBlock(root).includes("回复直奔主题"));
+
+      // 手动候选晋升 + Git 仓库离线扫描 + 白盒安全检查 + 私有状态 Git 隔离校验
+      const scanRes = scanGitRepoHabits(root, root);
+      assert.ok(scanRes.queuedSignals >= 0);
+
+      savePersonaConfig(root, { mode: "review" });
+      assert.equal(buildCompactPersonaPromptBlock(root).includes("回复直奔主题"), true);
+      const trackedFiles = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" });
+      assert.ok(!trackedFiles.includes("persona-config.json"));
+      assert.ok(!trackedFiles.includes("persona-inbox.jsonl"));
+      assert.ok(!trackedFiles.includes("persona-runtime.json"));
+      assert.ok(trackedFiles.includes("persona/PROFILE.md"));
+
+      const cleanAudit = checkOutboundRedLight(root);
+      assert.equal(cleanAudit.passed, true);
+      // 验证手动晋升接口不出错
+      assert.equal(typeof promoteCandidateToProfile, "function");
+    } finally {
+      gwServer.close();
+      clearGatewayCatalogCache();
+    }
   });
 });

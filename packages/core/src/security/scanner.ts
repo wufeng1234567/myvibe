@@ -243,6 +243,31 @@ export function checkOutboundRedLight(
     }
   }
 
+  // 5. Audit white-box Persona Markdown files
+  const personaFiles: Array<{ id: string; title: string; relPath: string }> = [
+    { id: "persona:profile", title: "核心开发者画像 (PROFILE.md)", relPath: path.join("persona", "PROFILE.md") },
+    {
+      id: "persona:observations",
+      title: "开发者观察候选池 (OBSERVATIONS.md)",
+      relPath: path.join("persona", "OBSERVATIONS.md")
+    }
+  ];
+  for (const pf of personaFiles) {
+    const absPath = path.join(root, pf.relPath);
+    if (!fs.existsSync(absPath)) continue;
+    checkedCount += 1;
+    const hits = scanSensitivePatterns([{ label: path.basename(absPath), content: fs.readFileSync(absPath, "utf8") }]);
+    if (hits.length > 0) {
+      alerts.push({
+        id: pf.id,
+        kind: "persona",
+        title: pf.title,
+        reasons: [...new Set(hits.map((h) => `${h.label}: ${h.rule}`))],
+        samples: [...new Set(hits.map((h) => h.sample))]
+      });
+    }
+  }
+
   return {
     passed: alerts.length === 0,
     checkedCount,

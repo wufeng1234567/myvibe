@@ -136,6 +136,17 @@ export function exportMyVibeBundle(root: string, options: ExportBundleOptions): 
     });
   }
 
+  if (options.mode === "backup") {
+    const personaDir = path.join(root, "persona");
+    for (const fileName of ["PROFILE.md", "OBSERVATIONS.md"]) {
+      const srcFile = path.join(personaDir, fileName);
+      if (fs.existsSync(srcFile)) {
+        fs.mkdirSync(path.join(destDir, "persona"), { recursive: true });
+        fs.copyFileSync(srcFile, path.join(destDir, "persona", fileName));
+      }
+    }
+  }
+
   fs.writeFileSync(
     path.join(destDir, "myvibe-bundle.json"),
     JSON.stringify(
@@ -220,6 +231,18 @@ export function importMyVibeBundle(
       }
     }
     regenerateNotesCatalog(root);
+  }
+
+  const srcPersona = path.join(absSrc, "persona");
+  if (fs.existsSync(srcPersona)) {
+    const destPersona = path.join(root, "persona");
+    fs.mkdirSync(destPersona, { recursive: true });
+    for (const fileName of ["PROFILE.md", "OBSERVATIONS.md"]) {
+      const srcFile = path.join(srcPersona, fileName);
+      if (fs.existsSync(srcFile)) {
+        fs.copyFileSync(srcFile, path.join(destPersona, fileName));
+      }
+    }
   }
 
   return { importedBricks, importedNotes };
