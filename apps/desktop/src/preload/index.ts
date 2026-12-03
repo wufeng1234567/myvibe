@@ -71,9 +71,6 @@ const api = {
   },
   createVaultTextFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_CREATE_TEXT]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
-  ocrVaultFile: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_OCR_FILE, id),
-  ocrPendingVaultFiles: (limit?: number) => invokeIpc(IPC_CHANNELS.VAULT_OCR_PENDING, limit),
-  getPendingOcrCount: () => invokeIpc(IPC_CHANNELS.VAULT_PENDING_OCR_COUNT),
   listFolders: () => invokeIpc(IPC_CHANNELS.FOLDERS_LIST),
   createFolder: (...args: IpcContract[typeof IPC_CHANNELS.FOLDERS_CREATE]["args"]) =>
     invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),

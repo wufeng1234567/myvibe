@@ -19,11 +19,9 @@ import type {
   SmartRelocateResult,
   SourceMode,
   VaultAsset,
-  VaultBatchOcrResult,
   VaultFileDetail,
   VaultHealthReport,
   VaultListFilters,
-  VaultOcrFileResult,
   VaultSearchHit,
   VaultSubKind,
   WorkbenchStatus
@@ -49,9 +47,6 @@ export const IPC_CHANNELS = {
   VAULT_RELOCATE_SMART: "vault:relocateSmart",
   VAULT_DELETE: "vault:delete",
   VAULT_CREATE_TEXT: "vault:createText",
-  VAULT_OCR_FILE: "vault:ocrFile",
-  VAULT_OCR_PENDING: "vault:ocrPending",
-  VAULT_PENDING_OCR_COUNT: "vault:pendingOcrCount",
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
   FOLDERS_DELETE: "folders:delete",
@@ -233,18 +228,6 @@ export interface IpcContract {
       }
     ];
     result: VaultAsset;
-  };
-  [IPC_CHANNELS.VAULT_OCR_FILE]: {
-    args: [id: string];
-    result: VaultOcrFileResult;
-  };
-  [IPC_CHANNELS.VAULT_OCR_PENDING]: {
-    args: [limit?: number];
-    result: VaultBatchOcrResult;
-  };
-  [IPC_CHANNELS.VAULT_PENDING_OCR_COUNT]: {
-    args: [];
-    result: { count: number };
   };
   [IPC_CHANNELS.FOLDERS_LIST]: {
     args: [];
