@@ -33,6 +33,7 @@ export type LineIconName =
   | "eye"
   | "wrench"
   | "arrow-left"
+  | "chevron-left"
   | "chevron-right"
   | "chevron-down"
   | "chevron-up"

@@ -177,7 +177,7 @@ export function registerPersonaTools(server: McpServer, root: string): void {
           .describe("Whether the user attached screenshots or files in this turn"),
         attachmentPaths: z
           .array(z.string())
-          .max(6)
+          .max(24)
           .optional()
           .describe("Optional local screenshot image paths attached by the user"),
         cwd: z

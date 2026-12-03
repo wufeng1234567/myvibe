@@ -1495,5 +1495,44 @@ describe("@myvibe/core v0.1.0", () => {
     deletePendingDialogueTurn(root, ov.dialogueTurns[0].turnId);
     assert.equal(resolvePersonaAttachmentFile(root, savedNames[0]).exists, false);
     assert.equal(fs.readdirSync(getPersonaAttachmentsDir(root)).length, 0);
+
+    // 单轮附带 8 张不同截图（超出旧上限 6）应完整暂存并可在删单后全数清理
+    const manyPaths: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const p = path.join(hostMediaDir, `shot_${i}.${i % 2 === 0 ? "png" : "jpg"}`);
+      const payload =
+        i % 2 === 0
+          ? Buffer.concat([minPng, Buffer.from(`_${i}`)])
+          : Buffer.from([0xff, 0xd8, 0xff, 0xe0, i, 0x10, 0x20, 0x30]);
+      fs.writeFileSync(p, payload);
+      manyPaths.push(p);
+    }
+    const multiJsonl = [
+      JSON.stringify({
+        step_index: 20,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        created_at: "2026-12-03T16:30:00Z",
+        content: `<USER_REQUEST>\n一次贴了 8 张截图\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n${manyPaths.map((p) => `- ${p}`).join("\n")}\n</ADDITIONAL_METADATA>`
+      }),
+      JSON.stringify({
+        step_index: 21,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        content: "已全部接收。"
+      })
+    ].join("\n");
+    const multiExtracted = extractTurnsFromTranscriptTail(multiJsonl, { sessionId: "conv-att-many" });
+    assert.equal(multiExtracted.length, 1);
+    assert.equal(multiExtracted[0].attachments?.length, 8);
+    ingestDialogueTurn(root, multiExtracted[0]);
+
+    const ovMany = getPersonaOverview(root);
+    assert.equal(ovMany.dialogueTurns.length, 1);
+    assert.equal(ovMany.dialogueTurns[0].attachments?.length, 8);
+    assert.equal(fs.readdirSync(getPersonaAttachmentsDir(root)).length, 8);
+
+    deletePendingDialogueTurn(root, ovMany.dialogueTurns[0].turnId);
+    assert.equal(fs.readdirSync(getPersonaAttachmentsDir(root)).length, 0);
   });
 });

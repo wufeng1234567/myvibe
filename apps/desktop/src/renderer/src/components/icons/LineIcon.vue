@@ -170,6 +170,9 @@
     <!-- 返回箭头 -->
     <path v-else-if="name === 'arrow-left'" d="M19 12H5M12 19l-7-7 7-7" />
 
+    <!-- 左切换箭头 -->
+    <path v-else-if="name === 'chevron-left'" d="M15 18l-6-6 6-6" />
+
     <!-- 折叠右箭头 -->
     <path v-else-if="name === 'chevron-right'" d="M9 6l6 6-6 6" />
 

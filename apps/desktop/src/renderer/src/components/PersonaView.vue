@@ -202,7 +202,7 @@
                     @click="openAttachmentPreview(turn.attachments, 0)"
                   >
                     <LineIcon name="file-image" :size="11" />
-                    <span>查看截图{{ turn.attachments.length > 1 ? ` (${turn.attachments.length})` : '' }}</span>
+                    <span>查看截图 ({{ turn.attachments.length }})</span>
                   </button>
                   <span v-else-if="turn.hasAttachment" class="badge" title="旧记录未保存原图副本">含截图/附件</span>
                   <button
@@ -218,7 +218,7 @@
                 <div class="persona-item-rule">{{ turn.userQuery }}</div>
                 <div v-if="turn.attachments && turn.attachments.length > 0" class="persona-turn-thumbs">
                   <button
-                    v-for="(att, idx) in turn.attachments"
+                    v-for="(att, idx) in turn.attachments.slice(0, 4)"
                     :key="att"
                     type="button"
                     class="persona-thumb-btn"
@@ -226,6 +226,15 @@
                     @click="openAttachmentPreview(turn.attachments, idx)"
                   >
                     <img :src="getAttachmentUrl(att)" alt="对话截图附件" loading="lazy" />
+                  </button>
+                  <button
+                    v-if="turn.attachments.length > 4"
+                    type="button"
+                    class="persona-thumb-more"
+                    title="查看其余截图"
+                    @click="openAttachmentPreview(turn.attachments, 4)"
+                  >
+                    +{{ turn.attachments.length - 4 }}
                   </button>
                 </div>
                 <div v-if="turn.assistantSummary" class="meta-line" style="margin-top: 4px">
@@ -341,44 +350,60 @@
         aria-modal="true"
         @click.self="closeAttachmentPreview"
       >
-        <div class="persona-lightbox-stage">
-          <button
-            type="button"
-            class="persona-lightbox-close"
-            title="关闭预览 (Esc)"
-            @click="closeAttachmentPreview"
-          >
-            <LineIcon name="x" :size="16" />
-          </button>
+        <button
+          type="button"
+          class="persona-lightbox-close"
+          title="关闭预览 (Esc)"
+          @click="closeAttachmentPreview"
+        >
+          <LineIcon name="x" :size="17" />
+        </button>
 
-          <button
-            v-if="previewModal.urls.length > 1"
-            type="button"
-            class="persona-lightbox-nav is-prev"
-            title="上一张"
-            @click="stepPreview(-1)"
-          >
-            <LineIcon name="arrow-left" :size="16" />
-          </button>
+        <button
+          type="button"
+          class="persona-lightbox-nav is-prev"
+          :disabled="previewModal.urls.length <= 1"
+          :title="previewModal.urls.length > 1 ? '上一张 (←)' : '共 1 张截图'"
+          @click.stop="stepPreview(-1)"
+        >
+          <LineIcon name="chevron-left" :size="22" />
+        </button>
 
+        <div class="persona-lightbox-stage" @click.self="closeAttachmentPreview">
           <img
             :src="previewModal.urls[previewModal.index]"
             alt="截图附件大图预览"
             class="persona-lightbox-img"
+            @click.stop
           />
+        </div>
 
-          <button
-            v-if="previewModal.urls.length > 1"
-            type="button"
-            class="persona-lightbox-nav is-next"
-            title="下一张"
-            @click="stepPreview(1)"
-          >
-            <LineIcon name="chevron-right" :size="16" />
-          </button>
+        <button
+          type="button"
+          class="persona-lightbox-nav is-next"
+          :disabled="previewModal.urls.length <= 1"
+          :title="previewModal.urls.length > 1 ? '下一张 (→)' : '共 1 张截图'"
+          @click.stop="stepPreview(1)"
+        >
+          <LineIcon name="chevron-right" :size="22" />
+        </button>
 
-          <div v-if="previewModal.urls.length > 1" class="persona-lightbox-counter">
+        <div class="persona-lightbox-footer" @click.stop>
+          <div class="persona-lightbox-counter">
             {{ previewModal.index + 1 }} / {{ previewModal.urls.length }}
+          </div>
+          <div v-if="previewModal.urls.length > 1" class="persona-lightbox-strip">
+            <button
+              v-for="(url, idx) in previewModal.urls"
+              :key="url + idx"
+              type="button"
+              class="persona-lightbox-strip-item"
+              :class="{ 'is-active': idx === previewModal.index }"
+              :title="`切换到第 ${idx + 1} 张`"
+              @click="selectPreviewIndex(idx)"
+            >
+              <img :src="url" :alt="`截图 ${idx + 1}`" />
+            </button>
           </div>
         </div>
       </div>
@@ -478,6 +503,13 @@ function stepPreview(delta: number) {
   if (!modal || modal.urls.length <= 1) return;
   const nextIndex = (modal.index + delta + modal.urls.length) % modal.urls.length;
   previewModal.value = { ...modal, index: nextIndex };
+}
+
+function selectPreviewIndex(idx: number) {
+  const modal = previewModal.value;
+  if (!modal) return;
+  const safeIdx = Math.max(0, Math.min(idx, modal.urls.length - 1));
+  previewModal.value = { ...modal, index: safeIdx };
 }
 
 function handleLightboxKeydown(e: KeyboardEvent) {
