@@ -46,6 +46,7 @@ import {
   relocateVaultFile,
   relocateVaultFileSmart,
   buildCompactPersonaPromptBlock,
+  extractLatestTurnFromHookPayload,
   extractTurnsFromTranscriptTail,
   getPersonaOverview,
   ingestDialogueTurn,
@@ -1390,6 +1391,41 @@ describe("@myvibe/core v0.1.0", () => {
       assert.equal(getPersonaOverview(root).totalPendingCount, 0);
       assert.ok(getPersonaOverview(root).profileMarkdown.includes("禁止擅自安装重型 UI 库"));
       assert.equal(listPendingDialogueBatches(root).length, 0);
+
+      // 超过 192KB 的超长工具调用链路也必须自适应扩窗抽取出首尾 Q+A
+      const logDir = makeTempDir("myvibe-long-transcript-");
+      const txPath = path.join(logDir, "transcript.jsonl");
+      const longLines: string[] = [
+        JSON.stringify({
+          step_index: 1,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          content: "<USER_REQUEST>\n自适应扩窗保留超长工具链路问答\n</USER_REQUEST>"
+        })
+      ];
+      const padPayload = "x".repeat(48_000);
+      for (let i = 2; i <= 7; i += 1) {
+        longLines.push(JSON.stringify({ step_index: i, source: "MODEL", type: "GENERIC", content: padPayload }));
+      }
+      longLines.push(
+        JSON.stringify({
+          step_index: 8,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          content: "已完成超长链路后的最终回复。"
+        })
+      );
+      fs.writeFileSync(txPath, `${longLines.join("\n")}\n`, "utf8");
+      const longTurn = extractLatestTurnFromHookPayload({
+        hookEventName: "Stop",
+        terminationReason: "NO_TOOL_CALL",
+        fullyIdle: true,
+        conversationId: "conv-long-chain",
+        transcriptPath: txPath
+      });
+      assert.ok(longTurn);
+      assert.equal(longTurn?.userQuery, "自适应扩窗保留超长工具链路问答");
+      assert.ok(longTurn?.assistantSummary.includes("已完成超长链路"));
     } finally {
       gwServer.close();
       clearGatewayCatalogCache();

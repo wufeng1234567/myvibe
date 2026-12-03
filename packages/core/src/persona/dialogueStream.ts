@@ -262,20 +262,23 @@ export function extractLatestTurnFromHookPayload(
   if (rawPath) {
     const dir = path.dirname(rawPath);
     const fullCandidate = path.join(dir, "transcript_full.jsonl");
-    const targetPath = fs.existsSync(fullCandidate)
-      ? fullCandidate
-      : fs.existsSync(rawPath)
-        ? rawPath
+    const targetPath = fs.existsSync(rawPath)
+      ? rawPath
+      : fs.existsSync(fullCandidate)
+        ? fullCandidate
         : "";
     if (targetPath) {
-      try {
-        const tail = readTailUtf8(targetPath);
-        const turns = extractTurnsFromTranscriptTail(tail, { sessionId, cwd, maxTurns: 3 });
-        if (turns.length > 0) {
-          return turns[turns.length - 1];
+      for (const windowBytes of [TRANSCRIPT_TAIL_BYTES, 768 * 1024, 1536 * 1024]) {
+        try {
+          const tail = readTailUtf8(targetPath, windowBytes);
+          const turns = extractTurnsFromTranscriptTail(tail, { sessionId, cwd, maxTurns: 3 });
+          if (turns.length > 0) {
+            return turns[turns.length - 1];
+          }
+          if (fs.statSync(targetPath).size <= windowBytes) break;
+        } catch {
+          break;
         }
-      } catch {
-        // 轨迹不可读时回退 lastUserInput
       }
     }
   }
