@@ -492,7 +492,15 @@ body,
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 8px 8px 12px 10px;
+  /* 顶部不留内边距：让吸顶分组头与工具栏底部分割线严丝合缝，消除悬浮收起/展开按钮上方的空白间隙 */
+  padding: 0 8px 12px 10px;
+}
+
+/* 仅给「非吸顶」内容保留 8px 顶部呼吸感，避免吸顶头被内边距顶下去而不贴合 */
+.list-scroll > .group-summary-bar,
+.list-scroll > .empty-state,
+.list-scroll > .flat-row:first-child {
+  margin-top: 8px;
 }
 
 /* 右侧详情区：58px 标准头部 + 阅读舒适宽度的正文容器 */
