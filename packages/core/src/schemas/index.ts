@@ -5,9 +5,22 @@ export type AssetKind = "brick" | "note" | "file";
 export type NoteTopic = "prefs" | "pitfalls" | "patterns" | "refs";
 /** 文件双源模式：managed 拷贝原件至本地 blobs；linked 仅原地引用外部绝对路径 */
 export type SourceMode = "managed" | "linked";
-/** 分级打开策略：轻文本内嵌读写；重格式原件交由操作系统默认程序保真启动 */
+/** 分级打开策略：轻文本内嵌读写；重格式原件交由操作系统程序启动 */
 export type OpenMode = "inline_edit" | "external_app";
 export type VaultSubKind = "light_text" | "heavy_doc";
+export type FileCategory =
+  | "pdf"
+  | "word"
+  | "excel"
+  | "markdown"
+  | "text"
+  | "html"
+  | "xml"
+  | "code"
+  | "archive"
+  | "image"
+  | "other";
+
 export type IndexStatus =
   | "ready"
   | "pending"
@@ -83,6 +96,8 @@ export interface VaultAsset {
   id: string;
   kind: "file";
   subKind: VaultSubKind;
+  category: FileCategory;
+  formatLabel: string;
   title: string;
   summary: string;
   sourceMode: SourceMode;
@@ -116,6 +131,8 @@ export interface VaultSearchHit {
   id: string;
   title: string;
   subKind: VaultSubKind;
+  category: FileCategory;
+  formatLabel: string;
   sourceMode: SourceMode;
   openMode: OpenMode;
   ext: string;
@@ -145,6 +162,7 @@ export interface WorkbenchStatus {
 
 export interface VaultListFilters {
   subKind?: VaultSubKind;
+  category?: FileCategory;
   sourceMode?: SourceMode;
   tag?: string;
   status?: IndexStatus;
@@ -157,10 +175,43 @@ export interface VaultChunkSummary {
   preview: string;
 }
 
+export interface SpreadsheetSheetPreview {
+  name: string;
+  totalRows: number;
+  totalCols: number;
+  rows: string[][];
+}
+
+export interface ArchiveEntrySummary {
+  path: string;
+  size: number;
+  isDirectory: boolean;
+}
+
+export interface VaultRichPreview {
+  kind:
+    | "pdf"
+    | "word_html"
+    | "spreadsheet"
+    | "markdown"
+    | "code"
+    | "html"
+    | "archive"
+    | "image"
+    | "fallback";
+  language?: string;
+  html?: string;
+  text?: string;
+  sheets?: SpreadsheetSheetPreview[];
+  archiveEntries?: ArchiveEntrySummary[];
+  totalArchiveEntries?: number;
+}
+
 export interface VaultFileDetail {
   asset: VaultAsset;
   companionMarkdown: string;
   inlineContent?: string;
+  preview?: VaultRichPreview;
   chunks: VaultChunkSummary[];
 }
 
@@ -174,4 +225,69 @@ export interface ReconcileReport {
   syncedBricks: number;
   syncedNotes: number;
   removedStale: number;
+}
+
+/** 用户自选关联打开程序记录（保存在本地数据目录，支持自由切换打开方式） */
+export interface CustomOpenerApp {
+  appPath: string;
+  appName: string;
+  defaultForExts: string[];
+  lastUsedAt: string;
+}
+
+export type SupportedGenerateFormat =
+  | "pdf"
+  | "docx"
+  | "doc"
+  | "xlsx"
+  | "xls"
+  | "csv"
+  | "md"
+  | "txt"
+  | "html"
+  | "xml"
+  | "json"
+  | "zip"
+  | "rar";
+
+export interface DocumentSectionInput {
+  heading?: string;
+  body?: string;
+  bullets?: string[];
+  code?: string;
+  table?: {
+    headers: string[];
+    rows: Array<Array<string | number>>;
+  };
+}
+
+export interface SpreadsheetSheetInput {
+  name: string;
+  headers?: string[];
+  rows: Array<Array<string | number>>;
+}
+
+export interface ArchiveFileEntryInput {
+  path: string;
+  content?: string;
+  sourcePath?: string;
+}
+
+export interface GenerateFilePayload {
+  outputPath: string;
+  format?: SupportedGenerateFormat;
+  title?: string;
+  subtitle?: string;
+  content?: string;
+  sections?: DocumentSectionInput[];
+  sheets?: SpreadsheetSheetInput[];
+  entries?: ArchiveFileEntryInput[];
+  overwrite?: boolean;
+}
+
+export interface GenerateFileResult {
+  outputPath: string;
+  format: SupportedGenerateFormat;
+  sizeBytes: number;
+  title: string;
 }

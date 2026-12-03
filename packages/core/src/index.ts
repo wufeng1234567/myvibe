@@ -1,6 +1,6 @@
 /**
  * @myvibe/core 统一出口：汇总模式类型、SQLite/FTS5 数据库、安全扫描、
- * 模块一（代码轮子与四层经验库）、文本提取 Worker、模块二（双源文档工作台）及导出导入包能力。
+ * 模块一（代码轮子与四层经验库）、全类型文本提取与富预览、多格式文档生成器及模块二（双源文档工作台）。
  */
 export * from "./schemas/index.js";
 export {
@@ -54,18 +54,30 @@ export {
   recallContext,
   type RecallContextResult
 } from "./bricks/recall.js";
+export { describeFileType, isLightTextExtension, type FileTypeDescriptor } from "./extractors/fileTypes.js";
+export { buildRar5StoreBuffer, buildZipBuffer, computeCrc32, listArchiveEntries } from "./extractors/archiveParser.js";
 export { classifyExtension, extractFileText, isHeavyExtractExt } from "./extractors/extractText.js";
+export { buildVaultRichPreview } from "./extractors/renderPreview.js";
 export { extractFileInBackground, terminateExtractWorker } from "./extractors/workerRunner.js";
 export {
+  generateFormattedFile,
+  parseMarkdownIntoSections,
+  resolveGenerateFormat
+} from "./generator/fileGenerator.js";
+export {
   deleteVaultFile,
+  expandVaultInputPaths,
   getBlobsDir,
   getCompanionNote,
   getCompanionNotesDir,
   getVaultAssetPath,
   getVaultFileDetail,
+  ingestVaultBuffers,
   ingestVaultDirectory,
   ingestVaultFile,
+  ingestVaultMixedPaths,
   listVaultFiles,
+  normalizeCandidatePath,
   readFileChunk,
   refreshVaultHealth,
   relocateVaultFile,
@@ -73,6 +85,12 @@ export {
   saveLightTextContent,
   searchVault
 } from "./vault/vaultStore.js";
+export {
+  clearDefaultOpenerForExt,
+  getPreferredOpenerForExt,
+  listCustomOpeners,
+  saveCustomOpener
+} from "./vault/openersStore.js";
 export {
   exportMyVibeBundle,
   importMyVibeBundle,

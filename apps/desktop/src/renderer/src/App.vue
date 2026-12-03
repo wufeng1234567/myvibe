@@ -60,7 +60,7 @@
               <span class="brand-title">拾叶</span>
               <span class="brand-tag">MYVIBE</span>
             </div>
-            <div class="brand-sub">v{{ status?.version || '0.1.3' }}</div>
+            <div class="brand-sub">v{{ status?.version || '0.1.4' }}</div>
           </div>
         </div>
 
@@ -117,11 +117,12 @@ import { computed, onMounted, ref } from "vue";
 import type { AppMenuKey } from "../../shared/ipcContract.js";
 import BricksView from "./components/BricksView.vue";
 import ExportView from "./components/ExportView.vue";
-import LineIcon, { type LineIconName } from "./components/icons/LineIcon.vue";
+import LineIcon from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
 import VaultView from "./components/VaultView.vue";
 import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
+import type { LineIconName } from "./utils/i18nLabels.js";
 
 type TabId = "vault" | "bricks" | "notes" | "export";
 

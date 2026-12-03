@@ -1,49 +1,39 @@
 /**
- * 本地文件分级分类与纯文本静默提取器：
- * 轻文本按行切分，Word(.docx)/PDF(.pdf)/HTML(.html) 使用纯 TS 库只读提取并按段落或页码分段。
+ * 本地文件全类型分级分类与全文静默提取器：
+ * - 轻文本 / Markdown / XML / 各类代码文件：按行切分
+ * - Word (`.docx` / `.doc` / `.rtf`)：提取纯文本按自然段切片
+ * - Excel (`.xlsx` / `.xls`)：按工作表提取单元格文本进 FTS5 索引
+ * - PDF (`.pdf`)：使用 `unpdf` 按页提取
+ * - HTML (`.html` / `.htm`)：剥离脚本样式并提取 `<title>` 与正文
+ * - 压缩包 (`.zip` / `.rar` / `.tar` / `.tgz`)：索引内部文件名列表，方便搜包内文件名定位压缩包
  */
 import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import mammoth from "mammoth";
 import fs from "node:fs";
 import path from "node:path";
-import type { IndexStatus, OpenMode, VaultSubKind } from "../schemas/index.js";
-
-const LIGHT_TEXT_EXTS = new Set([
-  ".md",
-  ".markdown",
-  ".txt",
-  ".json",
-  ".yaml",
-  ".yml",
-  ".ts",
-  ".tsx",
-  ".js",
-  ".mjs",
-  ".cjs",
-  ".vue",
-  ".jsx",
-  ".py",
-  ".java",
-  ".go",
-  ".rs",
-  ".sql",
-  ".css",
-  ".scss",
-  ".less",
-  ".sh",
-  ".ps1",
-  ".xml",
-  ".csv",
-  ".toml",
-  ".ini",
-  ".env",
-  ".log"
-]);
+import type { FileCategory, IndexStatus, OpenMode, VaultSubKind } from "../schemas/index.js";
+import { listArchiveEntries } from "./archiveParser.js";
+import { describeFileType } from "./fileTypes.js";
+import { extractLegacyWordDoc, parseSpreadsheetFile } from "./officeHelpers.js";
 
 const MAX_LIGHT_TEXT_BYTES = 5 * 1024 * 1024;
 const SKIP_HTML_TAGS = new Set(["script", "style", "svg", "noscript", "template"]);
-const HEAVY_EXTRACT_EXTS = new Set([".docx", ".pdf", ".html", ".htm"]);
+const HEAVY_EXTRACT_EXTS = new Set([
+  ".docx",
+  ".doc",
+  ".rtf",
+  ".xlsx",
+  ".xls",
+  ".pdf",
+  ".html",
+  ".htm",
+  ".zip",
+  ".rar",
+  ".tar",
+  ".tgz",
+  ".gz"
+]);
 
 export function isHeavyExtractExt(ext: string): boolean {
   return HEAVY_EXTRACT_EXTS.has(ext.toLowerCase());
@@ -63,13 +53,20 @@ export interface ExtractionResult {
   chunks: RawChunk[];
 }
 
-/** 判定扩展名所属分级类别（轻文本内嵌编辑 vs 重格式交由系统默认程序打开） */
-export function classifyExtension(ext: string): { subKind: VaultSubKind; openMode: OpenMode } {
-  const clean = ext.toLowerCase();
-  if (LIGHT_TEXT_EXTS.has(clean)) {
-    return { subKind: "light_text", openMode: "inline_edit" };
-  }
-  return { subKind: "heavy_doc", openMode: "external_app" };
+/** 判定扩展名所属分级类别、中文格式标签与默认打开策略 */
+export function classifyExtension(ext: string): {
+  subKind: VaultSubKind;
+  openMode: OpenMode;
+  category: FileCategory;
+  formatLabel: string;
+} {
+  const desc = describeFileType(ext);
+  return {
+    subKind: desc.subKind,
+    openMode: desc.openMode,
+    category: desc.category,
+    formatLabel: desc.formatLabel
+  };
 }
 
 export function estimateTokens(text: string): number {
@@ -146,7 +143,7 @@ type DomNode = Parameters<typeof textContent>[0];
 
 function collectCleanHtmlText(node: DomNode, out: string[], titleRef: { title?: string }): void {
   const n = node as unknown as { type?: string; name?: string; data?: string; children?: DomNode[] };
-// htmlparser2 对 <script>/<style>/注释节点会使用专属 node.type，必须优先拦截防止脚本源码混入正文索引
+  // htmlparser2 对 <script>/<style>/注释节点会使用专属 node.type，必须优先拦截防止脚本源码混入正文索引
   if (n.type === "script" || n.type === "style" || n.type === "comment") return;
   if (n.type === "tag" && n.name) {
     const tag = n.name.toLowerCase();
@@ -181,10 +178,11 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
   }
 
   const ext = path.extname(filePath).toLowerCase();
+  const desc = describeFileType(ext);
   const stat = fs.statSync(filePath);
 
   try {
-    if (LIGHT_TEXT_EXTS.has(ext)) {
+    if (desc.openMode === "inline_edit") {
       if (stat.size > MAX_LIGHT_TEXT_BYTES) {
         const fd = fs.openSync(filePath, "r");
         try {
@@ -196,12 +194,18 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
           fs.closeSync(fd);
         }
       }
-      const text = fs.readFileSync(filePath, "utf8");
+      const rawText = fs.readFileSync(filePath, "utf8");
+      const text =
+        ext === ".svg"
+          ? rawText
+              .replace(/<script[\s\S]*?<\/script>/gi, "")
+              .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+          : rawText;
       return { indexStatus: "ready", fullText: text, chunks: chunkLines(text) };
     }
 
     if (ext === ".docx") {
-      const res = await mammoth.extractRawText({ path: filePath });
+      const res = await mammoth.extractRawText({ buffer: fs.readFileSync(filePath) });
       const text = String(res.value || "").trim();
       if (!text) {
         return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
@@ -211,6 +215,33 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
         fullText: text,
         chunks: chunkTextByParagraphs(text, "Section")
       };
+    }
+
+    if (ext === ".doc" || ext === ".rtf") {
+      const { text } = await extractLegacyWordDoc(filePath);
+      if (!text) {
+        return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
+      }
+      return {
+        indexStatus: "ready",
+        fullText: text,
+        chunks: chunkTextByParagraphs(text, "Section")
+      };
+    }
+
+    if (ext === ".xlsx" || ext === ".xls") {
+      const { sheetTexts } = parseSpreadsheetFile(filePath);
+      if (sheetTexts.length === 0) {
+        return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
+      }
+      const chunks: RawChunk[] = sheetTexts.map((st, idx) => ({
+        chunkIndex: idx,
+        locator: `Sheet: ${st.sheetName}`,
+        rawText: st.text.slice(0, 4000),
+        tokenEstimate: estimateTokens(st.text.slice(0, 4000))
+      }));
+      const fullText = sheetTexts.map((st) => `[${st.sheetName}]\n${st.text}`).join("\n\n");
+      return { indexStatus: "ready", fullText, chunks };
     }
 
     if (ext === ".pdf") {
@@ -232,7 +263,7 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
           });
         }
         const fullText = chunks.map((c) => c.rawText).join("\n\n");
-        if (fullText.trim().length < 15) {
+        if (fullText.trim().length < 8) {
           return { indexStatus: "scanned_no_text", fullText, chunks };
         }
         return { indexStatus: "ready", fullText, chunks };
@@ -261,6 +292,26 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
         fullText,
         chunks: chunkTextByParagraphs(fullText, "Section")
       };
+    }
+
+    if (desc.category === "archive") {
+      const { entries, total } = listArchiveEntries(filePath, 200);
+      if (entries.length > 0) {
+        const manifest = entries.map((e) => e.path).join("\n");
+        return {
+          indexStatus: "ready",
+          fullText: manifest,
+          chunks: [
+            {
+              chunkIndex: 0,
+              locator: `Archive (${total} items)`,
+              rawText: manifest,
+              tokenEstimate: estimateTokens(manifest)
+            }
+          ]
+        };
+      }
+      return { indexStatus: "unsupported_binary", fullText: "", chunks: [] };
     }
 
     return { indexStatus: "unsupported_binary", fullText: "", chunks: [] };

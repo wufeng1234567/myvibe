@@ -1,16 +1,46 @@
 /**
- * 桌面端全中文本地化枚举与安全规则映射工具：
- * 将核心层返回的英文状态码、类别枚举与密钥安全扫描规则统一转为清晰中文，杜绝界面英文残留。
+ * 桌面端全中文本地化枚举、文件类别图标与体积格式化工具：
+ * 统一将核心层枚举、文件后缀与安全扫描规则转为清晰简洁的中文展示。
  */
-import type { AssetKind, IndexStatus, OpenMode, SourceMode } from "@myvibe/core";
+import type { AssetKind, FileCategory, IndexStatus, OpenMode, SourceMode } from "@myvibe/core";
+
+export type LineIconName =
+  | "folder"
+  | "folder-plus"
+  | "blocks"
+  | "book"
+  | "shield"
+  | "search"
+  | "refresh"
+  | "plus"
+  | "upload"
+  | "clipboard"
+  | "app-window"
+  | "external"
+  | "folder-open"
+  | "file-pdf"
+  | "file-word"
+  | "file-sheet"
+  | "file-code"
+  | "file-archive"
+  | "file-globe"
+  | "file-image"
+  | "file-text"
+  | "trash"
+  | "check"
+  | "alert"
+  | "edit"
+  | "eye"
+  | "wrench"
+  | "arrow-left";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
-  ready: "索引就绪",
-  pending: "等待提取",
-  unsupported_binary: "暂不支持文本提取的二进制格式",
-  scanned_no_text: "未提取到纯文本（可能是扫描件）",
-  missing_source: "原文件失联",
-  error: "文本提取失败"
+  ready: "已索引",
+  pending: "提取中",
+  unsupported_binary: "二进制文件",
+  scanned_no_text: "无纯文本层",
+  missing_source: "原件失联",
+  error: "解析失败"
 };
 
 const NOTE_TOPIC_LABELS: Record<string, string> = {
@@ -27,13 +57,27 @@ const ASSET_KIND_LABELS: Record<AssetKind, string> = {
 };
 
 const SOURCE_MODE_LABELS: Record<SourceMode, string> = {
-  linked: "原地链接",
-  managed: "本地托管"
+  linked: "链接",
+  managed: "托管"
 };
 
 const OPEN_MODE_LABELS: Record<OpenMode, string> = {
-  inline_edit: "内嵌读写",
-  external_app: "系统打开"
+  inline_edit: "可内联编辑",
+  external_app: "只读预览"
+};
+
+const FILE_CATEGORY_ICONS: Record<FileCategory, LineIconName> = {
+  pdf: "file-pdf",
+  word: "file-word",
+  excel: "file-sheet",
+  markdown: "file-text",
+  text: "file-text",
+  html: "file-globe",
+  xml: "file-code",
+  code: "file-code",
+  archive: "file-archive",
+  image: "file-image",
+  other: "file-text"
 };
 
 const SECURITY_RULE_LABELS: Record<string, string> = {
@@ -64,6 +108,18 @@ export function formatSourceMode(mode: string): string {
 
 export function formatOpenMode(mode: string): string {
   return OPEN_MODE_LABELS[mode as OpenMode] || mode;
+}
+
+export function getFileCategoryIcon(category?: FileCategory): LineIconName {
+  return (category && FILE_CATEGORY_ICONS[category]) || "file-text";
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function formatSecurityRule(rule: string): string {

@@ -5,6 +5,7 @@
 import type {
   BrickFileEntry,
   BrickMeta,
+  CustomOpenerApp,
   ExportBundleOptions,
   ExportBundleResult,
   ExtractedChunk,
@@ -31,7 +32,10 @@ export const IPC_CHANNELS = {
   VAULT_SEARCH: "vault:search",
   VAULT_DETAIL: "vault:detail",
   VAULT_READ_CHUNK: "vault:readChunk",
+  VAULT_INSPECT_PATHS: "vault:inspectPaths",
   VAULT_INGEST_FILES: "vault:ingestFiles",
+  VAULT_INGEST_MIXED: "vault:ingestMixed",
+  VAULT_INGEST_BUFFERS: "vault:ingestBuffers",
   VAULT_INGEST_DIR: "vault:ingestDir",
   VAULT_REFRESH_HEALTH: "vault:refreshHealth",
   VAULT_SAVE_INLINE: "vault:saveInline",
@@ -39,6 +43,10 @@ export const IPC_CHANNELS = {
   VAULT_SAVE_COMPANION: "vault:saveCompanion",
   VAULT_RELOCATE: "vault:relocate",
   VAULT_DELETE: "vault:delete",
+  CLIPBOARD_READ_PATHS: "clipboard:readPaths",
+  OPENERS_LIST: "openers:list",
+  OPENERS_PICK_APP: "openers:pickApp",
+  OPENERS_SET_DEFAULT: "openers:setDefault",
   BRICKS_LIST: "bricks:list",
   BRICKS_GET: "bricks:get",
   BRICKS_PUBLISH: "bricks:publish",
@@ -50,6 +58,8 @@ export const IPC_CHANNELS = {
   BUNDLE_EXPORT: "bundle:export",
   BUNDLE_IMPORT: "bundle:import",
   SHELL_OPEN_ASSET: "shell:openAsset",
+  SHELL_OPEN_WITH_APP: "shell:openWithApp",
+  SHELL_OPEN_WITH_DIALOG: "shell:openWithDialog",
   SHELL_REVEAL_ASSET: "shell:revealAsset",
   SHELL_OPEN_DATA_DIR: "shell:openDataDir",
   WINDOW_POPUP_MENU: "window:popupMenu",
@@ -58,6 +68,13 @@ export const IPC_CHANNELS = {
 } as const;
 
 export type AppMenuKey = "app" | "edit" | "view";
+
+export interface PathInspectionSummary {
+  fileCount: number;
+  folderCount: number;
+  validPaths: string[];
+  invalidPaths: string[];
+}
 
 export interface IpcContract {
   [IPC_CHANNELS.STATUS_GET]: {
@@ -73,7 +90,15 @@ export interface IpcContract {
     result: { allTotal: number; items: VaultAsset[] };
   };
   [IPC_CHANNELS.VAULT_SEARCH]: {
-    args: [opts: { query: string; subKind?: VaultSubKind; tag?: string; limit?: number }];
+    args: [
+      opts: {
+        query: string;
+        subKind?: VaultSubKind;
+        category?: VaultListFilters["category"];
+        tag?: string;
+        limit?: number;
+      }
+    ];
     result: VaultSearchHit[];
   };
   [IPC_CHANNELS.VAULT_DETAIL]: {
@@ -84,8 +109,20 @@ export interface IpcContract {
     args: [id: string, chunkIndex: number];
     result: ExtractedChunk & { totalChunks: number; title: string };
   };
+  [IPC_CHANNELS.VAULT_INSPECT_PATHS]: {
+    args: [paths: string[]];
+    result: PathInspectionSummary;
+  };
   [IPC_CHANNELS.VAULT_INGEST_FILES]: {
     args: [payload: { paths: string[]; sourceMode: SourceMode; tags?: string[] }];
+    result: VaultAsset[];
+  };
+  [IPC_CHANNELS.VAULT_INGEST_MIXED]: {
+    args: [payload: { paths: string[]; sourceMode: SourceMode; tags?: string[]; recursive?: boolean }];
+    result: { imported: VaultAsset[]; skipped: string[]; folderCount: number };
+  };
+  [IPC_CHANNELS.VAULT_INGEST_BUFFERS]: {
+    args: [payload: { files: Array<{ fileName: string; base64: string }>; tags?: string[] }];
     result: VaultAsset[];
   };
   [IPC_CHANNELS.VAULT_INGEST_DIR]: {
@@ -115,6 +152,22 @@ export interface IpcContract {
   [IPC_CHANNELS.VAULT_DELETE]: {
     args: [id: string];
     result: { deleted: string };
+  };
+  [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
+    args: [];
+    result: string[];
+  };
+  [IPC_CHANNELS.OPENERS_LIST]: {
+    args: [];
+    result: CustomOpenerApp[];
+  };
+  [IPC_CHANNELS.OPENERS_PICK_APP]: {
+    args: [ext?: string, setDefault?: boolean];
+    result: { picked: CustomOpenerApp | null; openers: CustomOpenerApp[] };
+  };
+  [IPC_CHANNELS.OPENERS_SET_DEFAULT]: {
+    args: [appPath: string | null, ext: string];
+    result: CustomOpenerApp[];
   };
   [IPC_CHANNELS.BRICKS_LIST]: {
     args: [opts?: { query?: string; category?: string }];
@@ -157,6 +210,14 @@ export interface IpcContract {
     result: { importedBricks: number; importedNotes: number };
   };
   [IPC_CHANNELS.SHELL_OPEN_ASSET]: {
+    args: [assetId: string];
+    result: boolean;
+  };
+  [IPC_CHANNELS.SHELL_OPEN_WITH_APP]: {
+    args: [assetId: string, appPath: string];
+    result: boolean;
+  };
+  [IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG]: {
     args: [assetId: string];
     result: boolean;
   };

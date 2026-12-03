@@ -1,15 +1,18 @@
 /**
  * 模块二（杂乱文件管理与检索台）核心存储引擎：
  * - 彻底关闭密钥拦截，支持「本地托管 (managed)」与「原地链接 (linked)」双源统一视图
- * - 列表与 FTS5 检索采用单条 SQL 聚合标签与片段数，不触发同步磁盘扫描
- * - 详情读取与健康巡检按 size/mtime 自动触发增量重索引与断链标记持久化
+ * - 支持单文件、多文件、剪贴板内存字节流及文件夹路径递归映射入库
+ * - 列表与 FTS5 检索采用单条 SQL 聚合标签与片段数，详情按需生成多格式富预览载荷
  */
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { buildFtsMatchQueries, getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
 import { classifyExtension } from "../extractors/extractText.js";
+import { describeFileType } from "../extractors/fileTypes.js";
+import { buildVaultRichPreview } from "../extractors/renderPreview.js";
 import { extractFileInBackground } from "../extractors/workerRunner.js";
 import type {
   ExtractedChunk,
@@ -26,6 +29,23 @@ import type {
 const BLOBS_DIR = "blobs";
 const COMPANION_DIR = "companion-notes";
 const TAG_SEP = "\x1f";
+const SKIP_SCAN_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "out",
+  "build",
+  "target",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  "__pycache__",
+  ".venv",
+  "venv",
+  ".vscode",
+  ".idea"
+]);
+const SKIP_NOISE_FILES = new Set(["thumbs.db", ".ds_store", "desktop.ini"]);
 
 /** 单条 SQL 关联聚合 chunk_count 与标签列表，避免列表查询时的 N+1 SQL 与磁盘读取 */
 const ASSET_SELECT_COLUMNS = `
@@ -62,6 +82,97 @@ export function resolveVaultSourcePath(root: string, sourceMode: SourceMode, fil
   return path.resolve(filePath);
 }
 
+/** 清理用户复制粘贴的路径字符串（剥离首尾引号、`file://` URI 前缀与空白符） */
+export function normalizeCandidatePath(raw: string): string {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  if (s.startsWith("file://")) {
+    try {
+      s = fileURLToPath(s);
+    } catch {
+      return "";
+    }
+  }
+  if (s.includes("\0")) return "";
+  return s;
+}
+
+function isSkippedNoiseFile(fileName: string): boolean {
+  const lower = fileName.toLowerCase();
+  if (SKIP_NOISE_FILES.has(lower)) return true;
+  if (fileName.startsWith("~$")) return true; // Office 临时锁文件
+  return false;
+}
+
+/**
+ * 解析并展开混合输入路径（可同时包含多个文件与多个文件夹路径）：
+ * 自动递归遍历文件夹并过滤系统临时锁文件与构建产物目录。
+ */
+export function expandVaultInputPaths(
+  rawPaths: string[],
+  { recursive = true }: { recursive?: boolean } = {}
+): {
+  files: Array<{ filePath: string; folderRoot?: string; relSubPath?: string }>;
+  folderCount: number;
+  invalidPaths: string[];
+} {
+  const seen = new Set<string>();
+  const files: Array<{ filePath: string; folderRoot?: string; relSubPath?: string }> = [];
+  const invalidPaths: string[] = [];
+  let folderCount = 0;
+
+  const pushFile = (absFile: string, folderRoot?: string) => {
+    const key = process.platform === "win32" ? absFile.toLowerCase() : absFile;
+    if (seen.has(key)) return;
+    if (isSkippedNoiseFile(path.basename(absFile))) return;
+    seen.add(key);
+    const relSubPath = folderRoot ? path.relative(folderRoot, absFile).replace(/\\/g, "/") : undefined;
+    files.push({ filePath: absFile, folderRoot, relSubPath });
+  };
+
+  const walkDir = (dir: string, rootDir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (recursive && !SKIP_SCAN_DIRS.has(entry.name)) {
+          walkDir(full, rootDir);
+        }
+      } else if (entry.isFile()) {
+        pushFile(full, rootDir);
+      }
+    }
+  };
+
+  for (const raw of rawPaths) {
+    const candidate = normalizeCandidatePath(raw);
+    if (!candidate) continue;
+    const abs = path.resolve(candidate);
+    if (!fs.existsSync(abs)) {
+      invalidPaths.push(candidate);
+      continue;
+    }
+    const stat = fs.statSync(abs);
+    if (stat.isDirectory()) {
+      folderCount += 1;
+      walkDir(abs, abs);
+    } else if (stat.isFile()) {
+      pushFile(abs);
+    }
+  }
+
+  return { files, folderCount, invalidPaths };
+}
+
 function computeFileHash(filePath: string, stat: fs.Stats): string {
   if (stat.size > 50 * 1024 * 1024) {
     return `${stat.size}:${Math.round(stat.mtimeMs)}`;
@@ -92,19 +203,23 @@ function mapBatchedRowToVaultAsset(root: string, row: Record<string, unknown>): 
   const sourceMode = String(row.source_mode) as SourceMode;
   const filePath = String(row.file_path);
   const resolvedPath = resolveVaultSourcePath(root, sourceMode, filePath);
+  const ext = String(row.ext || "");
+  const typeInfo = describeFileType(ext);
   const compRel = row.companion_note_path ? String(row.companion_note_path) : `${COMPANION_DIR}/${id}.md`;
 
   return {
     id,
     kind: "file",
     subKind: String(row.sub_kind) as VaultSubKind,
+    category: typeInfo.category,
+    formatLabel: typeInfo.formatLabel,
     title: String(row.title),
     summary: String(row.summary || ""),
     sourceMode,
     openMode: String(row.open_mode) as VaultAsset["openMode"],
     filePath,
     resolvedPath,
-    ext: String(row.ext || ""),
+    ext,
     companionNotePath: compRel,
     companionPreview: String(row.companion_preview || ""),
     tags: parseTagsConcat(row.tags_concat),
@@ -185,7 +300,7 @@ export async function ingestVaultFile(
   const db = getDatabase(root);
   const stat = fs.statSync(absSource);
   const ext = path.extname(absSource).toLowerCase();
-  const { subKind, openMode } = classifyExtension(ext);
+  const { subKind, openMode, formatLabel } = classifyExtension(ext);
   const id = generateDocId();
   const now = new Date().toISOString();
 
@@ -205,7 +320,7 @@ export async function ingestVaultFile(
   const summary =
     payload.summary?.trim() ||
     extracted.fullText.replace(/\s+/g, " ").trim().slice(0, 140) ||
-    `${ext || "file"} (${payload.sourceMode})`;
+    formatLabel;
 
   fs.mkdirSync(getCompanionNotesDir(root), { recursive: true });
   const compRel = `${COMPANION_DIR}/${id}.md`;
@@ -266,7 +381,82 @@ export async function ingestVaultFile(
   return mapBatchedRowToVaultAsset(root, row);
 }
 
-const SKIP_SCAN_DIRS = new Set(["node_modules", ".git", "dist", "out", ".vscode", ".idea"]);
+/**
+ * 接收剪贴板直接粘贴的内存字节流文件（例如截图或浏览器端 Ctrl+V 文件对象），直接托管入库。
+ */
+export async function ingestVaultBuffers(
+  root: string,
+  payload: {
+    files: Array<{ fileName: string; base64: string }>;
+    tags?: string[];
+  }
+): Promise<VaultAsset[]> {
+  fs.mkdirSync(getBlobsDir(root), { recursive: true });
+  const results: VaultAsset[] = [];
+
+  for (const item of payload.files) {
+    const safeName = path.basename(item.fileName || "pasted.bin");
+    const ext = path.extname(safeName).toLowerCase();
+    const tempPath = path.join(
+      getBlobsDir(root),
+      `_paste_${Date.now()}_${randomBytes(3).toString("hex")}${ext}`
+    );
+    try {
+      fs.writeFileSync(tempPath, Buffer.from(item.base64, "base64"));
+      const asset = await ingestVaultFile(root, {
+        sourcePath: tempPath,
+        sourceMode: "managed",
+        title: safeName,
+        tags: payload.tags
+      });
+      results.push(asset);
+    } finally {
+      if (fs.existsSync(tempPath)) {
+        fs.rmSync(tempPath, { force: true });
+      }
+    }
+  }
+  return results;
+}
+
+/**
+ * 统一导入任意文件与文件夹路径集合：自动展开目录、提取子路径层级并附加所属文件夹标签。
+ */
+export async function ingestVaultMixedPaths(
+  root: string,
+  payload: {
+    paths: string[];
+    sourceMode: SourceMode;
+    tags?: string[];
+    recursive?: boolean;
+  }
+): Promise<{ imported: VaultAsset[]; skipped: string[]; folderCount: number }> {
+  const expanded = expandVaultInputPaths(payload.paths, { recursive: payload.recursive !== false });
+  const imported: VaultAsset[] = [];
+  const skipped = [...expanded.invalidPaths];
+
+  for (const entry of expanded.files) {
+    try {
+      const mergedTags = [...(payload.tags || [])];
+      if (entry.folderRoot) {
+        const folderName = path.basename(entry.folderRoot);
+        if (folderName) mergedTags.push(folderName);
+      }
+      const hasNestedDir = Boolean(entry.relSubPath && entry.relSubPath.includes("/"));
+      const asset = await ingestVaultFile(root, {
+        sourcePath: entry.filePath,
+        sourceMode: payload.sourceMode,
+        title: hasNestedDir ? entry.relSubPath : undefined,
+        tags: mergedTags
+      });
+      imported.push(asset);
+    } catch {
+      skipped.push(entry.filePath);
+    }
+  }
+
+  return { imported, skipped, folderCount: expanded.folderCount };
+}
 
 export async function ingestVaultDirectory(
   root: string,
@@ -277,42 +467,17 @@ export async function ingestVaultDirectory(
     tags?: string[];
   }
 ): Promise<{ imported: VaultAsset[]; skipped: string[] }> {
-  const absDir = path.resolve(payload.dirPath);
+  const absDir = path.resolve(normalizeCandidatePath(payload.dirPath));
   if (!fs.existsSync(absDir) || !fs.statSync(absDir).isDirectory()) {
     throw new Error(`Directory does not exist: "${absDir}"`);
   }
-
-  const filesToIngest: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith(".")) continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (payload.recursive !== false && !SKIP_SCAN_DIRS.has(entry.name)) {
-          walk(full);
-        }
-      } else if (entry.isFile()) {
-        filesToIngest.push(full);
-      }
-    }
-  };
-  walk(absDir);
-
-  const imported: VaultAsset[] = [];
-  const skipped: string[] = [];
-  for (const filePath of filesToIngest) {
-    try {
-      const asset = await ingestVaultFile(root, {
-        sourcePath: filePath,
-        sourceMode: payload.sourceMode,
-        tags: payload.tags
-      });
-      imported.push(asset);
-    } catch {
-      skipped.push(filePath);
-    }
-  }
-  return { imported, skipped };
+  const res = await ingestVaultMixedPaths(root, {
+    paths: [absDir],
+    sourceMode: payload.sourceMode,
+    recursive: payload.recursive,
+    tags: payload.tags
+  });
+  return { imported: res.imported, skipped: res.skipped };
 }
 
 export function listVaultFiles(
@@ -358,14 +523,18 @@ export function listVaultFiles(
     ORDER BY a.updated_at DESC, a.title ASC
   `;
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  let items = rows.map((r) => mapBatchedRowToVaultAsset(root, r));
+  if (filters.category) {
+    items = items.filter((item) => item.category === filters.category);
+  }
 
   return {
     allTotal,
-    items: rows.map((r) => mapBatchedRowToVaultAsset(root, r))
+    items
   };
 }
 
-/** 读取文件详情；若外部原件缺失或体积/mtime 已变更，则自动持久化断链状态或触发增量重索引 */
+/** 读取文件详情与按需富预览数据；若外部原件缺失或体积/mtime 已变更，自动更新断链或增量重建索引 */
 export async function getVaultFileDetail(root: string, id: string): Promise<VaultFileDetail> {
   const db = getDatabase(root);
   let row = querySingleBatchedRow(db, id);
@@ -400,12 +569,12 @@ export async function getVaultFileDetail(root: string, id: string): Promise<Vaul
   const companionMarkdown = readCompanionContent(root, asset.companionNotePath);
 
   let inlineContent: string | undefined;
-  if (
-    asset.openMode === "inline_edit" &&
-    asset.indexStatus !== "missing_source" &&
-    fs.existsSync(asset.resolvedPath)
-  ) {
-    inlineContent = fs.readFileSync(asset.resolvedPath, "utf8");
+  let preview: VaultFileDetail["preview"];
+  if (asset.indexStatus !== "missing_source" && fs.existsSync(asset.resolvedPath)) {
+    if (asset.openMode === "inline_edit") {
+      inlineContent = fs.readFileSync(asset.resolvedPath, "utf8");
+    }
+    preview = await buildVaultRichPreview(asset.resolvedPath);
   }
 
   const chunkRows = db
@@ -421,7 +590,7 @@ export async function getVaultFileDetail(root: string, id: string): Promise<Vaul
     preview: c.raw_text.replace(/\s+/g, " ").trim().slice(0, 180)
   }));
 
-  return { asset, companionMarkdown, inlineContent, chunks };
+  return { asset, companionMarkdown, inlineContent, preview, chunks };
 }
 
 /** 全量巡检文件台原件状态：更新断链标记并对发生修改的外部文件增量重建全文索引 */
@@ -466,17 +635,24 @@ export async function refreshVaultHealth(root: string): Promise<VaultHealthRepor
   return { checked, missing, reindexed };
 }
 
-export function getVaultAssetPath(root: string, id: string): { id: string; resolvedPath: string; exists: boolean } {
+export function getVaultAssetPath(
+  root: string,
+  id: string
+): { id: string; ext: string; mimeType: string; resolvedPath: string; exists: boolean } {
   const db = getDatabase(root);
   const row = db
-    .prepare("SELECT source_mode, file_path FROM assets WHERE id = ? AND kind = 'file'")
-    .get(id) as { source_mode: SourceMode; file_path: string } | undefined;
+    .prepare("SELECT source_mode, file_path, ext FROM assets WHERE id = ? AND kind = 'file'")
+    .get(id) as { source_mode: SourceMode; file_path: string; ext: string } | undefined;
   if (!row) {
     throw new Error(`Vault file "${id}" not found.`);
   }
   const resolvedPath = resolveVaultSourcePath(root, row.source_mode, row.file_path);
+  const ext = String(row.ext || path.extname(resolvedPath)).toLowerCase();
+  const desc = describeFileType(ext);
   return {
     id,
+    ext,
+    mimeType: desc.mimeType,
     resolvedPath,
     exists: fs.existsSync(resolvedPath)
   };
@@ -493,7 +669,7 @@ export async function saveLightTextContent(
 
   const asset = mapBatchedRowToVaultAsset(root, row);
   if (asset.openMode !== "inline_edit") {
-    throw new Error(`Heavy document "${asset.title}" is read-only inside MyVibe; open with system default app.`);
+    throw new Error(`Heavy document "${asset.title}" is read-only inside MyVibe; open with external app.`);
   }
 
   fs.writeFileSync(asset.resolvedPath, content, "utf8");
@@ -568,7 +744,7 @@ export function saveCompanionNote(
 }
 
 export async function relocateVaultFile(root: string, id: string, newPath: string): Promise<VaultAsset> {
-  const absNew = path.resolve(newPath);
+  const absNew = path.resolve(normalizeCandidatePath(newPath));
   if (!fs.existsSync(absNew) || !fs.statSync(absNew).isFile()) {
     throw new Error(`New source file does not exist: "${absNew}"`);
   }
@@ -657,9 +833,10 @@ export function searchVault(
   {
     query,
     subKind,
+    category,
     tag,
     limit = 20
-  }: { query: string; subKind?: VaultSubKind; tag?: string; limit?: number }
+  }: { query: string; subKind?: VaultSubKind; category?: VaultListFilters["category"]; tag?: string; limit?: number }
 ): VaultSearchHit[] {
   const { andQuery, orQuery } = buildFtsMatchQueries(query);
   if (!andQuery && !orQuery) return [];
@@ -704,13 +881,15 @@ export function searchVault(
     rows = runMatch(orQuery);
   }
 
-  return rows.map((r) => {
+  const hits = rows.map((r) => {
     const mapped = mapBatchedRowToVaultAsset(root, r);
     const snip = String(r.comp_snip || r.body_snip || mapped.summary || "").replace(/\s+/g, " ").trim();
     return {
       id: mapped.id,
       title: mapped.title,
       subKind: mapped.subKind,
+      category: mapped.category,
+      formatLabel: mapped.formatLabel,
       sourceMode: mapped.sourceMode,
       openMode: mapped.openMode,
       ext: mapped.ext,
@@ -724,6 +903,8 @@ export function searchVault(
       updatedAt: mapped.updatedAt
     };
   });
+
+  return category ? hits.filter((h) => h.category === category) : hits;
 }
 
 export function readFileChunk(

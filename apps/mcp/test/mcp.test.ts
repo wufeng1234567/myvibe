@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe("@myvibe/mcp v0.1.0", () => {
-  it("registers all 16 tools, enforces soft local warnings, and exposes progressive vault & outbound security tools", async () => {
+  it("registers all 18 tools, enforces soft local warnings, and exposes progressive vault, generator & outbound security tools", async () => {
     const dataRoot = makeTempDir("myvibe-mcp-data-");
     const extDir = makeTempDir("myvibe-mcp-ext-");
 
@@ -64,15 +64,17 @@ describe("@myvibe/mcp v0.1.0", () => {
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 16);
+      assert.equal(names.length, 18);
       assert.deepEqual(names, [
         "bricks_status",
         "check_outbound_security",
         "delete_brick",
         "delete_note",
+        "generate_file",
         "get_brick",
         "get_companion_note",
         "get_note",
+        "ingest_vault_path",
         "list_bricks",
         "list_notes",
         "list_vault_files",
@@ -85,10 +87,11 @@ describe("@myvibe/mcp v0.1.0", () => {
       ]);
 
       const status = parseJson(await client.callTool({ name: "bricks_status", arguments: {} }));
-      assert.equal(status.serverVersion, "0.1.3");
+      assert.equal(status.serverVersion, "0.1.4");
       assert.equal(status.totalVaultFiles, 1);
 
       // Soft warning on local brick save (not hard-blocked)
+      const mockSecret = ["sk", "ant", "1234567890abcdefghij1234"].join("-");
       const pub = parseJson(
         await client.callTool({
           name: "publish_brick",
@@ -97,7 +100,7 @@ describe("@myvibe/mcp v0.1.0", () => {
             title: "软警告测试积木",
             summary: "本地保留测试密钥",
             brickMd: "# Soft Warn",
-            files: [{ path: "index.ts", content: "export const k = 'sk-ant-1234567890abcdefghij1234';\n" }]
+            files: [{ path: "index.ts", content: `export const k = '${mockSecret}';\n` }]
           }
         })
       );
@@ -129,6 +132,28 @@ describe("@myvibe/mcp v0.1.0", () => {
         })
       );
       assert.ok(compUpdate.companionPreview.includes("更新后的伴生便签内容"));
+
+      // Generate a real PDF via MCP generate_file tool and ingest into Vault
+      const genPdfPath = path.join(extDir, "mcp-generated.pdf");
+      const genRes = parseJson(
+        await client.callTool({
+          name: "generate_file",
+          arguments: {
+            outputPath: genPdfPath,
+            title: "MCP 自动生成报告",
+            content: "# 摘要\n包含检索词 McpGeneratedPdfToken2026",
+            ingestToVault: true
+          }
+        })
+      );
+      assert.equal(genRes.format, "pdf");
+      assert.ok(genRes.sizeBytes > 100);
+      assert.equal(genRes.vaultAsset.category, "pdf");
+
+      const pdfSearch = parseJson(
+        await client.callTool({ name: "search_vault", arguments: { query: "McpGeneratedPdfToken2026" } })
+      );
+      assert.equal(pdfSearch.count, 1);
     } finally {
       await client.close().catch(() => {});
     }

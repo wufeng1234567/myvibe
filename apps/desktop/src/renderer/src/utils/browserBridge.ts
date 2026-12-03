@@ -1,7 +1,7 @@
 /**
  * 浏览器调试自动降级桥接器：
  * 当界面直接运行在 Chrome/Edge 等纯浏览器环境（window.myvibe 未由 Electron Preload 注入）时，
- * 自动挂载一套同契约的 `window.myvibe`（isElectron = false），通过 `/__myvibe_api/*` 读写真实本地数据。
+ * 自动挂载一套同契约的 `window.myvibe`（isElectron = false），通过 `/__myvibe_api/*` 与 `/__myvibe_file/*` 读写真实本地数据。
  */
 import type { MyVibeBridge } from "../../../preload/index.js";
 import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../../../shared/ipcContract.js";
@@ -32,7 +32,9 @@ export function ensureBrowserBridge(): void {
 
   const browserApi: MyVibeBridge = {
     isElectron: false,
-    getPathForFile: (file: File) => file.name || "",
+    getPathForFile: () => "",
+    getAssetStreamUrl: (id: string, mtimeMs = 0) =>
+      `/__myvibe_file/${encodeURIComponent(id)}?v=${mtimeMs}`,
     getStatus: () => postBridge(IPC_CHANNELS.STATUS_GET),
     checkOutboundSecurity: (includeVaultCompanionNotes = true) =>
       postBridge(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, includeVaultCompanionNotes),
@@ -41,7 +43,10 @@ export function ensureBrowserBridge(): void {
     searchVault: (...args) => postBridge(IPC_CHANNELS.VAULT_SEARCH, ...args),
     getVaultDetail: (id) => postBridge(IPC_CHANNELS.VAULT_DETAIL, id),
     readFileChunk: (id, chunkIndex) => postBridge(IPC_CHANNELS.VAULT_READ_CHUNK, id, chunkIndex),
+    inspectPaths: (paths) => postBridge(IPC_CHANNELS.VAULT_INSPECT_PATHS, paths),
     ingestVaultFiles: (...args) => postBridge(IPC_CHANNELS.VAULT_INGEST_FILES, ...args),
+    ingestVaultMixed: (...args) => postBridge(IPC_CHANNELS.VAULT_INGEST_MIXED, ...args),
+    ingestVaultBuffers: (...args) => postBridge(IPC_CHANNELS.VAULT_INGEST_BUFFERS, ...args),
     ingestVaultDir: (...args) => postBridge(IPC_CHANNELS.VAULT_INGEST_DIR, ...args),
     refreshVaultHealth: () => postBridge(IPC_CHANNELS.VAULT_REFRESH_HEALTH),
     saveLightText: (id, content) => postBridge(IPC_CHANNELS.VAULT_SAVE_INLINE, id, content),
@@ -50,6 +55,12 @@ export function ensureBrowserBridge(): void {
       postBridge(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
     relocateVaultFile: (id, newPath) => postBridge(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
     deleteVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_DELETE, id),
+
+    readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
+    listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),
+    pickOpenerApp: (ext, setDefault = false) =>
+      postBridge(IPC_CHANNELS.OPENERS_PICK_APP, ext, setDefault),
+    setDefaultOpener: (appPath, ext) => postBridge(IPC_CHANNELS.OPENERS_SET_DEFAULT, appPath, ext),
 
     listBricks: (...args) => postBridge(IPC_CHANNELS.BRICKS_LIST, ...args),
     getBrick: (id, includeFiles = true) => postBridge(IPC_CHANNELS.BRICKS_GET, id, includeFiles),
@@ -64,6 +75,9 @@ export function ensureBrowserBridge(): void {
     exportBundle: (...args) => postBridge(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
     importBundle: (srcDir) => postBridge(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
     openAsset: (assetId) => postBridge(IPC_CHANNELS.SHELL_OPEN_ASSET, assetId),
+    openAssetWithApp: (assetId, appPath) =>
+      postBridge(IPC_CHANNELS.SHELL_OPEN_WITH_APP, assetId, appPath),
+    openAssetWithDialog: (assetId) => postBridge(IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG, assetId),
     revealAsset: (assetId) => postBridge(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
     openDataDir: () => postBridge(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
     popupMenu: (menuKey, x, y) => postBridge(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),

@@ -13,7 +13,13 @@
     <!-- 文件夹（文件台） -->
     <path v-if="name === 'folder'" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
 
-    <!-- 代码积木块（代码轮子） -->
+    <!-- 新建/导入文件夹 -->
+    <template v-else-if="name === 'folder-plus'">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+      <path d="M12 11v6M9 14h6" />
+    </template>
+
+    <!-- 代码轮子 -->
     <template v-else-if="name === 'blocks'">
       <rect x="3" y="3" width="8" height="8" rx="1.5" />
       <rect x="13" y="3" width="8" height="8" rx="1.5" />
@@ -21,14 +27,14 @@
       <path d="M13 17h8M17 13v8" />
     </template>
 
-    <!-- 笔记书本（经验笔记） -->
+    <!-- 笔记书本 -->
     <template v-else-if="name === 'book'">
       <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
       <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
       <path d="M9 7h7M9 11h5" />
     </template>
 
-    <!-- 盾牌（导入导出与红灯自检） -->
+    <!-- 盾牌 -->
     <template v-else-if="name === 'shield'">
       <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
       <path d="M9.5 12l1.8 1.8L15 10" />
@@ -49,10 +55,23 @@
     <!-- 加号 -->
     <path v-else-if="name === 'plus'" d="M12 5v14M5 12h14" />
 
-    <!-- 上传 / 拖入文件 -->
+    <!-- 上传 -->
     <template v-else-if="name === 'upload'">
       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
       <path d="M17 8l-5-5-5 5M12 3v12" />
+    </template>
+
+    <!-- 剪贴板粘贴 -->
+    <template v-else-if="name === 'clipboard'">
+      <rect x="8" y="2" width="8" height="4" rx="1" />
+      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+      <path d="M9 12h6M9 16h4" />
+    </template>
+
+    <!-- 应用窗口 / 打开方式 -->
+    <template v-else-if="name === 'app-window'">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
     </template>
 
     <!-- 外部程序打开 -->
@@ -67,13 +86,63 @@
       <path d="M3 16V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v1" />
     </template>
 
+    <!-- PDF / 文档 -->
+    <template v-else-if="name === 'file-pdf'">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6M8 13h3a1.5 1.5 0 0 1 0 3H8v-3zm0 3v2" />
+    </template>
+
+    <!-- Word / 富文本 -->
+    <template v-else-if="name === 'file-word'">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6M8 13l1.5 5 2.5-4 2.5 4L16 13" />
+    </template>
+
+    <!-- Excel / 电子表格 -->
+    <template v-else-if="name === 'file-sheet'">
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+    </template>
+
+    <!-- 源码 / XML -->
+    <template v-else-if="name === 'file-code'">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6M10 13l-2 2 2 2M14 13l2 2-2 2" />
+    </template>
+
+    <!-- 压缩包 ZIP / RAR -->
+    <template v-else-if="name === 'file-archive'">
+      <path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8" />
+      <rect x="2" y="4" width="20" height="4" rx="1" />
+      <path d="M10 12h4" />
+    </template>
+
+    <!-- 网页 HTML -->
+    <template v-else-if="name === 'file-globe'">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3a14.5 14.5 0 0 1 0 18 14.5 14.5 0 0 1 0-18z" />
+    </template>
+
+    <!-- 图片 -->
+    <template v-else-if="name === 'file-image'">
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="M21 15l-5-5L5 21" />
+    </template>
+
+    <!-- 通用文本 / Markdown -->
+    <template v-else-if="name === 'file-text'">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6M8 13h8M8 17h5" />
+    </template>
+
     <!-- 删除 -->
     <template v-else-if="name === 'trash'">
       <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
       <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
     </template>
 
-    <!-- 勾选 / 绿灯通过 -->
+    <!-- 勾选 -->
     <template v-else-if="name === 'check'">
       <circle cx="12" cy="12" r="9" />
       <path d="M8.5 12.2l2.3 2.3L15.8 9.5" />
@@ -97,7 +166,7 @@
       <circle cx="12" cy="12" r="2.5" />
     </template>
 
-    <!-- 返回箭头（移动端主从视图回退列表） -->
+    <!-- 返回箭头 -->
     <path v-else-if="name === 'arrow-left'" d="M19 12H5M12 19l-7-7 7-7" />
 
     <!-- 修复断链 / 巡检 -->
@@ -111,26 +180,11 @@
 <script setup lang="ts">
 /**
  * 统一单色线性 SVG 图标组件（1.65px 细描边，继承父元素文字色），
- * 替代零散 Emoji，维持全界面一致的黑白灰极简视觉语言。
+ * 覆盖导航、操作与全类型文档格式专属图标。
  */
-export type LineIconName =
-  | "folder"
-  | "blocks"
-  | "book"
-  | "shield"
-  | "search"
-  | "refresh"
-  | "plus"
-  | "upload"
-  | "external"
-  | "folder-open"
-  | "trash"
-  | "check"
-  | "alert"
-  | "edit"
-  | "eye"
-  | "wrench"
-  | "arrow-left";
+import type { LineIconName } from "../../utils/i18nLabels.js";
+
+export type { LineIconName };
 
 withDefaults(
   defineProps<{

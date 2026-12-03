@@ -61,7 +61,6 @@
             </button>
             <div class="detail-header-main">
               <div class="detail-title">编辑经验笔记</div>
-              <div class="detail-sub">本地知识库支持软警告放行保存，出口分享前自动审计</div>
             </div>
           </div>
           <div class="detail-header-actions">

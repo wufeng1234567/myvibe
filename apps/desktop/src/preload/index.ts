@@ -1,5 +1,6 @@
 /**
- * Electron Preload 上下文隔离桥：向渲染进程暴露受控、端到端强类型的 `window.myvibe` API 与拖拽文件物理路径解析。
+ * Electron Preload 上下文隔离桥：
+ * 向渲染进程暴露受控、端到端强类型的 `window.myvibe` API、拖拽物理路径解析与只读原件流地址构造。
  */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { type AppMenuKey, IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
@@ -13,7 +14,15 @@ function invokeIpc<K extends IpcChannel>(
 
 const api = {
   isElectron: true as boolean,
-  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+  getPathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file) || "";
+    } catch {
+      return "";
+    }
+  },
+  getAssetStreamUrl: (id: string, mtimeMs = 0): string =>
+    `myvibe-asset://file/${encodeURIComponent(id)}?v=${mtimeMs}`,
   getStatus: () => invokeIpc(IPC_CHANNELS.STATUS_GET),
   checkOutboundSecurity: (includeVaultCompanionNotes = true) =>
     invokeIpc(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, includeVaultCompanionNotes),
@@ -26,8 +35,13 @@ const api = {
   getVaultDetail: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DETAIL, id),
   readFileChunk: (id: string, chunkIndex: number) =>
     invokeIpc(IPC_CHANNELS.VAULT_READ_CHUNK, id, chunkIndex),
+  inspectPaths: (paths: string[]) => invokeIpc(IPC_CHANNELS.VAULT_INSPECT_PATHS, paths),
   ingestVaultFiles: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_INGEST_FILES]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_INGEST_FILES, ...args),
+  ingestVaultMixed: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_INGEST_MIXED]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_INGEST_MIXED, ...args),
+  ingestVaultBuffers: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_INGEST_BUFFERS]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_INGEST_BUFFERS, ...args),
   ingestVaultDir: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_INGEST_DIR]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_INGEST_DIR, ...args),
   refreshVaultHealth: () => invokeIpc(IPC_CHANNELS.VAULT_REFRESH_HEALTH),
@@ -37,6 +51,14 @@ const api = {
     invokeIpc(IPC_CHANNELS.VAULT_SAVE_COMPANION, id, markdown, tags),
   relocateVaultFile: (id: string, newPath: string) => invokeIpc(IPC_CHANNELS.VAULT_RELOCATE, id, newPath),
   deleteVaultFile: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DELETE, id),
+
+  // Clipboard & Custom App Openers
+  readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
+  listOpeners: () => invokeIpc(IPC_CHANNELS.OPENERS_LIST),
+  pickOpenerApp: (ext?: string, setDefault = false) =>
+    invokeIpc(IPC_CHANNELS.OPENERS_PICK_APP, ext, setDefault),
+  setDefaultOpener: (appPath: string | null, ext: string) =>
+    invokeIpc(IPC_CHANNELS.OPENERS_SET_DEFAULT, appPath, ext),
 
   // Bricks & Notes
   listBricks: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_LIST]["args"]) =>
@@ -58,6 +80,10 @@ const api = {
     invokeIpc(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
   importBundle: (srcDir: string) => invokeIpc(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
   openAsset: (assetId: string) => invokeIpc(IPC_CHANNELS.SHELL_OPEN_ASSET, assetId),
+  openAssetWithApp: (assetId: string, appPath: string) =>
+    invokeIpc(IPC_CHANNELS.SHELL_OPEN_WITH_APP, assetId, appPath),
+  openAssetWithDialog: (assetId: string) =>
+    invokeIpc(IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG, assetId),
   revealAsset: (assetId: string) => invokeIpc(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
   openDataDir: () => invokeIpc(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
   popupMenu: (menuKey: AppMenuKey, x?: number, y?: number) =>

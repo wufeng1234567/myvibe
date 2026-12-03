@@ -1,32 +1,49 @@
 /**
  * 拾叶 · MyVibe Electron 主进程入口：
- * 负责解析数据仓路径、启动期对账 SQLite、配置中文原生菜单与现代无边框标题栏、注册强类型 IPC 通道。
+ * 负责解析数据仓路径、注册只读流协议 `myvibe-asset://`（承载内嵌 PDF/图片渲染）、
+ * 启动期对账 SQLite、配置中文原生菜单以及强类型 IPC 通道。
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, type MenuItemConstructorOptions, shell } from "electron";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  type MenuItemConstructorOptions,
+  net,
+  protocol,
+  shell
+} from "electron";
 import {
   CORE_VERSION,
   checkOutboundRedLight,
+  clearDefaultOpenerForExt,
   closeAllDatabases,
   deleteBrick,
   deleteNote,
   deleteVaultFile,
   ensureNotesInitialized,
   ensureRepoInitialized,
+  expandVaultInputPaths,
   exportMyVibeBundle,
   getBrick,
   getCompanionNote,
   getNote,
   getNotesStats,
+  getPreferredOpenerForExt,
   getStatus,
   getVaultAssetPath,
   getVaultFileDetail,
   importMyVibeBundle,
+  ingestVaultBuffers,
   ingestVaultDirectory,
   ingestVaultFile,
+  ingestVaultMixedPaths,
   listBricks,
+  listCustomOpeners,
   listNotes,
   listVaultFiles,
   publishBrick,
@@ -35,11 +52,30 @@ import {
   refreshVaultHealth,
   relocateVaultFile,
   saveCompanionNote,
+  saveCustomOpener,
   saveLightTextContent,
   saveNote,
   searchVault
 } from "@myvibe/core";
 import { type AppMenuKey, IPC_CHANNELS, type IpcChannel, type IpcContract } from "../shared/ipcContract.js";
+import {
+  launchFileWithApplication,
+  launchSystemOpenWithDialog,
+  readSystemClipboardPaths
+} from "../shared/osActions.js";
+
+// 必须在 app ready 前声明自定义协议权限，使内嵌 PDF 阅读器与图片流式加载正常工作
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "myvibe-asset",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true
+    }
+  }
+]);
 
 // 命名避开 electron-vite 打包注入的 ESM shim 常量 __dirname，防止重复声明语法错误
 const MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -114,10 +150,7 @@ function installChineseApplicationMenu(): void {
   Menu.setApplicationMenu(appMenu);
 }
 
-/**
- * 自动化冒烟与可选多视图视觉截图验收（仅当 MYVIBE_SMOKE_TEST=1 时激活）。
- * 确保 1280×720 视口下的标题栏、侧边栏折叠、中文文案与布局无截断回归。
- */
+/** 自动化冒烟与可选多视图视觉截图验收（仅当 MYVIBE_SMOKE_TEST=1 时激活） */
 async function runSmokeAndOptionalCapture(win: BrowserWindow): Promise<void> {
   const captureDir = process.env.MYVIBE_CAPTURE_DIR;
   if (captureDir) {
@@ -130,7 +163,6 @@ async function runSmokeAndOptionalCapture(win: BrowserWindow): Promise<void> {
       fs.writeFileSync(path.join(captureDir, filename), img.toPNG());
     };
 
-    // 1. 确保初始处于展开态并截取文件台
     await win.webContents.executeJavaScript(`
       if (document.querySelector('.app-shell')?.classList.contains('is-collapsed')) {
         document.querySelector('.sidebar-brand')?.click();
@@ -138,12 +170,10 @@ async function runSmokeAndOptionalCapture(win: BrowserWindow): Promise<void> {
     `);
     await saveShot("vault-expanded.png");
 
-    // 2. 点击顶部品牌区切换折叠态截图（验证 prefs/admin-sidebar 无角标穿透）
     await win.webContents.executeJavaScript(`document.querySelector('.sidebar-brand')?.click();`);
     await delay(240);
     await saveShot("vault-collapsed.png");
 
-    // 3. 恢复展开态后依次切换「代码轮子」「经验笔记」「导入导出与红灯自检」
     await win.webContents.executeJavaScript(`document.querySelector('.sidebar-brand')?.click();`);
     await delay(240);
 
@@ -163,7 +193,6 @@ async function runSmokeAndOptionalCapture(win: BrowserWindow): Promise<void> {
 }
 
 function createWindow(): void {
-  // electron-vite 在 ESM 包下输出为 preload/index.mjs，优先匹配 .mjs 并兼容 .js 回退
   const preloadMjs = path.join(MAIN_DIR, "../preload/index.mjs");
   const preloadJs = path.join(MAIN_DIR, "../preload/index.js");
   const preloadPath = fs.existsSync(preloadMjs) ? preloadMjs : preloadJs;
@@ -200,7 +229,8 @@ function createWindow(): void {
     webPreferences: {
       preload: preloadPath,
       sandbox: false,
-      contextIsolation: true
+      contextIsolation: true,
+      plugins: true
     }
   });
 
@@ -255,6 +285,24 @@ function createWindow(): void {
   }
 }
 
+function registerAssetProtocol(): void {
+  // 仅允许通过已入库 assetId 反查真实原件流，杜绝渲染层构造任意本地文件路径访问
+  protocol.handle("myvibe-asset", (request) => {
+    try {
+      const parsed = new URL(request.url);
+      const id = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+      if (!id) return new Response("Missing asset ID", { status: 400 });
+      const info = getVaultAssetPath(MYVIBE_HOME, id);
+      if (!info.exists) {
+        return new Response("Asset file missing", { status: 404 });
+      }
+      return net.fetch(pathToFileURL(info.resolvedPath).toString());
+    } catch {
+      return new Response("Asset lookup failed", { status: 404 });
+    }
+  });
+}
+
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
@@ -281,6 +329,15 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.VAULT_SEARCH, (opts) => searchVault(MYVIBE_HOME, opts));
   handleIpc(IPC_CHANNELS.VAULT_DETAIL, (id) => getVaultFileDetail(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.VAULT_READ_CHUNK, (id, chunkIndex) => readFileChunk(MYVIBE_HOME, id, chunkIndex));
+  handleIpc(IPC_CHANNELS.VAULT_INSPECT_PATHS, (rawPaths) => {
+    const expanded = expandVaultInputPaths(rawPaths, { recursive: true });
+    return {
+      fileCount: expanded.files.length,
+      folderCount: expanded.folderCount,
+      validPaths: rawPaths.filter((p) => !expanded.invalidPaths.includes(p.trim())),
+      invalidPaths: expanded.invalidPaths
+    };
+  });
   handleIpc(IPC_CHANNELS.VAULT_INGEST_FILES, async (payload) => {
     const results = [];
     for (const filePath of payload.paths) {
@@ -294,6 +351,8 @@ function registerIpcHandlers(): void {
     }
     return results;
   });
+  handleIpc(IPC_CHANNELS.VAULT_INGEST_MIXED, (payload) => ingestVaultMixedPaths(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_INGEST_BUFFERS, (payload) => ingestVaultBuffers(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.VAULT_INGEST_DIR, (payload) => ingestVaultDirectory(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.VAULT_REFRESH_HEALTH, () => refreshVaultHealth(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.VAULT_SAVE_INLINE, (id, content) => saveLightTextContent(MYVIBE_HOME, id, content));
@@ -303,6 +362,40 @@ function registerIpcHandlers(): void {
   );
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE, (id, newPath) => relocateVaultFile(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
+
+  // --- 剪贴板与自定义打开程序 ---
+  handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());
+  handleIpc(IPC_CHANNELS.OPENERS_LIST, () => listCustomOpeners(MYVIBE_HOME));
+  handleIpc(IPC_CHANNELS.OPENERS_PICK_APP, async (ext, setDefault = false) => {
+    const filters =
+      process.platform === "win32"
+        ? [
+            { name: "应用程序", extensions: ["exe", "bat", "cmd"] },
+            { name: "所有文件", extensions: ["*"] }
+          ]
+        : undefined;
+    const res = await dialog.showOpenDialog({
+      title: "选择用于打开文件的程序",
+      properties: ["openFile"],
+      filters
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { picked: null, openers: listCustomOpeners(MYVIBE_HOME) };
+    }
+    const chosenPath = res.filePaths[0];
+    const openers = saveCustomOpener(MYVIBE_HOME, {
+      appPath: chosenPath,
+      setDefaultForExt: setDefault && ext ? ext : undefined
+    });
+    const picked = openers.find((o) => o.appPath.toLowerCase() === path.resolve(chosenPath).toLowerCase()) || null;
+    return { picked, openers };
+  });
+  handleIpc(IPC_CHANNELS.OPENERS_SET_DEFAULT, (appPath, ext) => {
+    if (!appPath) {
+      return clearDefaultOpenerForExt(MYVIBE_HOME, ext);
+    }
+    return saveCustomOpener(MYVIBE_HOME, { appPath, setDefaultForExt: ext });
+  });
 
   // --- 模块一：代码轮子与四层笔记 ---
   handleIpc(IPC_CHANNELS.BRICKS_LIST, (opts) => listBricks(MYVIBE_HOME, opts || {}));
@@ -315,15 +408,20 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.NOTES_SAVE, (payload) => saveNote(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.NOTES_DELETE, (id) => deleteNote(MYVIBE_HOME, id));
 
-  // --- 备份分享包与原生安全 Shell / 窗口菜单 ---
+  // --- 备份分享包与原生安全 Shell ---
   handleIpc(IPC_CHANNELS.BUNDLE_EXPORT, (opts) => exportMyVibeBundle(MYVIBE_HOME, opts));
   handleIpc(IPC_CHANNELS.BUNDLE_IMPORT, (srcDir) => importMyVibeBundle(MYVIBE_HOME, srcDir));
 
-  // 原生打开与文件夹定位仅接收 assetId，由主进程查库反解真实路径，禁止渲染层直传任意系统路径
   handleIpc(IPC_CHANNELS.SHELL_OPEN_ASSET, async (assetId) => {
     const info = getVaultAssetPath(MYVIBE_HOME, assetId);
     if (!info.exists) {
-      throw new Error(`原文件不存在或已移动，无法打开：${info.resolvedPath}`);
+      throw new Error(`原文件不存在或已移动：${info.resolvedPath}`);
+    }
+    // 若用户已为该后缀绑定了自选首选软件，优先以自选软件启动
+    const preferred = getPreferredOpenerForExt(MYVIBE_HOME, info.ext);
+    if (preferred) {
+      launchFileWithApplication(info.resolvedPath, preferred.appPath);
+      return true;
     }
     const openErr = await shell.openPath(info.resolvedPath);
     if (openErr) {
@@ -332,10 +430,29 @@ function registerIpcHandlers(): void {
     return true;
   });
 
+  handleIpc(IPC_CHANNELS.SHELL_OPEN_WITH_APP, (assetId, appPath) => {
+    const info = getVaultAssetPath(MYVIBE_HOME, assetId);
+    if (!info.exists) {
+      throw new Error(`原文件不存在或已移动：${info.resolvedPath}`);
+    }
+    saveCustomOpener(MYVIBE_HOME, { appPath });
+    launchFileWithApplication(info.resolvedPath, appPath);
+    return true;
+  });
+
+  handleIpc(IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG, (assetId) => {
+    const info = getVaultAssetPath(MYVIBE_HOME, assetId);
+    if (!info.exists) {
+      throw new Error(`原文件不存在或已移动：${info.resolvedPath}`);
+    }
+    launchSystemOpenWithDialog(info.resolvedPath);
+    return true;
+  });
+
   handleIpc(IPC_CHANNELS.SHELL_REVEAL_ASSET, (assetId) => {
     const info = getVaultAssetPath(MYVIBE_HOME, assetId);
     if (!info.exists) {
-      throw new Error(`原文件不存在或已移动，无法定位：${info.resolvedPath}`);
+      throw new Error(`原文件不存在或已移动：${info.resolvedPath}`);
     }
     shell.showItemInFolder(info.resolvedPath);
     return true;
@@ -363,7 +480,7 @@ function registerIpcHandlers(): void {
 
   handleIpc(IPC_CHANNELS.DIALOG_PICK_FILES, async () => {
     const res = await dialog.showOpenDialog({
-      title: "选择要纳管或链接的文件",
+      title: "选择文件",
       properties: ["openFile", "multiSelections"]
     });
     return res.canceled ? [] : res.filePaths;
@@ -382,6 +499,7 @@ void app.whenReady().then(() => {
   if (process.platform === "win32") {
     app.setAppUserModelId("com.myvibe.desktop");
   }
+  registerAssetProtocol();
   installChineseApplicationMenu();
   registerIpcHandlers();
   createWindow();

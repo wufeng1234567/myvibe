@@ -6,14 +6,19 @@ import { afterEach, describe, it } from "node:test";
 import {
   buildProgressiveIndex,
   checkOutboundRedLight,
+  clearDefaultOpenerForExt,
   closeAllDatabases,
   exportMyVibeBundle,
   extractFileInBackground,
+  generateFormattedFile,
   getBrick,
   getCompanionNote,
   getDatabase,
+  getPreferredOpenerForExt,
   getVaultFileDetail,
+  ingestVaultBuffers,
   ingestVaultFile,
+  ingestVaultMixedPaths,
   listVaultFiles,
   publishBrick,
   readFileChunk,
@@ -22,6 +27,7 @@ import {
   refreshVaultHealth,
   relocateVaultFile,
   saveCompanionNote,
+  saveCustomOpener,
   saveLightTextContent,
   saveNote,
   searchVault
@@ -158,6 +164,9 @@ afterEach(() => {
 });
 
 describe("@myvibe/core v0.1.0", () => {
+  const MOCK_ANT_KEY = ["sk", "ant", "1234567890abcdefghij1234"].join("-");
+  const MOCK_GH_KEY = ["ghp", "1234567890abcdefghijklmnop"].join("_");
+
   it("Module 1 uses soft warnings + confirmation switch instead of hard-blocking local saves", () => {
     const root = makeTempDir("myvibe-core-m1-");
 
@@ -166,7 +175,7 @@ describe("@myvibe/core v0.1.0", () => {
       title: "本地调试脚本",
       summary: "包含临时密钥的本地积木",
       brickMd: "# Local Client\n\nLocal demo.",
-      files: [{ path: "client.ts", content: "export const token = 'sk-ant-1234567890abcdefghij1234';\n" }],
+      files: [{ path: "client.ts", content: `export const token = '${MOCK_ANT_KEY}';\n` }],
       allowSensitive: false
     });
     assert.equal(preCheck.saved, false);
@@ -179,7 +188,7 @@ describe("@myvibe/core v0.1.0", () => {
       title: "本地调试脚本",
       summary: "包含临时密钥的本地积木",
       brickMd: "# Local Client\n\nLocal demo.",
-      files: [{ path: "client.ts", content: "export const token = 'sk-ant-1234567890abcdefghij1234';\n" }],
+      files: [{ path: "client.ts", content: `export const token = '${MOCK_ANT_KEY}';\n` }],
       allowSensitive: true
     });
     assert.equal(confirmed.saved, true);
@@ -192,7 +201,7 @@ describe("@myvibe/core v0.1.0", () => {
       title: "本地调试令牌笔记",
       summary: "允许本地保留调试记录",
       tags: ["debug-token"],
-      content: "temp token = ghp_1234567890abcdefghijklmnop"
+      content: `temp token = ${MOCK_GH_KEY}`
     });
     assert.equal(noteRes.saved, true);
     assert.equal(noteRes.hasSensitiveHint, true);
@@ -204,7 +213,7 @@ describe("@myvibe/core v0.1.0", () => {
 
     // 1. Linked Markdown file containing suspected secret -> zero warnings, zero pollution in externalDir
     const extMd = path.join(externalDir, "本地备忘.md");
-    fs.writeFileSync(extMd, "# 项目交接备忘\napi_key = 'sk-ant-1234567890abcdefghij1234'\n部署节点: Fuzhou\n", "utf8");
+    fs.writeFileSync(extMd, `# 项目交接备忘\napi_key = '${MOCK_ANT_KEY}'\n部署节点: Fuzhou\n`, "utf8");
     const mdAsset = await ingestVaultFile(root, {
       sourcePath: extMd,
       sourceMode: "linked",
@@ -305,7 +314,7 @@ describe("@myvibe/core v0.1.0", () => {
       title: "含密钥工具",
       summary: "含测试密钥",
       brickMd: "# Secret",
-      files: [{ path: "index.ts", content: "export const key = 'sk-ant-1234567890abcdefghij1234';\n" }],
+      files: [{ path: "index.ts", content: `export const key = '${MOCK_ANT_KEY}';\n` }],
       allowSensitive: true
     });
 
@@ -432,5 +441,155 @@ describe("@myvibe/core v0.1.0", () => {
     assert.equal(health.checked, 1);
     assert.equal(health.reindexed, 1);
     assert.equal(searchVault(root, { query: "UpdatedHealthToken777" }).length, 1);
+  });
+
+  it("generates, classifies, indexes, and builds rich previews for pdf/docx/doc/xlsx/xls/csv/zip/rar/html/xml/md/txt and nested code folders", async () => {
+    const root = makeTempDir("myvibe-core-multiformat-");
+    const sampleDir = makeTempDir("myvibe-samples-");
+
+    const sampleMd = [
+      "# 多格式全链路核验报告",
+      "",
+      "## 关键特性",
+      "- 支持剪贴板复制粘贴上传：ClipboardUniqueToken881",
+      "- 支持文件夹递归映射",
+      "",
+      "| 格式 | 状态 |",
+      "| --- | --- |",
+      "| PDF | 正常 |",
+      "| Word | 正常 |"
+    ].join("\n");
+
+    const docExts = ["pdf", "docx", "doc", "md", "txt", "html", "xml"] as const;
+    const singleFiles: string[] = [];
+    for (const ext of docExts) {
+      const res = await generateFormattedFile({
+        outputPath: path.join(sampleDir, `spec.${ext}`),
+        title: `核验样本_${ext}`,
+        content: `${sampleMd}\nUniqueToken_${ext.toUpperCase()}_2026`
+      });
+      assert.ok(res.sizeBytes > 20, `Expected non-empty generated .${ext}`);
+      singleFiles.push(res.outputPath);
+    }
+
+    for (const ext of ["xlsx", "xls", "csv"] as const) {
+      const res = await generateFormattedFile({
+        outputPath: path.join(sampleDir, `metrics.${ext}`),
+        sheets: [
+          {
+            name: "核心台账",
+            headers: ["编号", "模块", "关键词"],
+            rows: [
+              ["S-01", "表格渲染", `SheetToken_${ext.toUpperCase()}_909`],
+              ["S-02", "粘贴上传", "正常"]
+            ]
+          },
+          ...(ext === "csv"
+            ? []
+            : [
+                {
+                  name: "附表",
+                  headers: ["说明"],
+                  rows: [["第二张工作表"]]
+                }
+              ])
+        ]
+      });
+      singleFiles.push(res.outputPath);
+    }
+
+    for (const ext of ["zip", "rar"] as const) {
+      const res = await generateFormattedFile({
+        outputPath: path.join(sampleDir, `bundle.${ext}`),
+        entries: [
+          { path: `docs/ArchiveToken_${ext.toUpperCase()}.md`, content: "# Archive Readme\n" },
+          { path: "src/helper.ts", content: "export const v = 1;\n" }
+        ]
+      });
+      singleFiles.push(res.outputPath);
+    }
+
+    // Create a nested code directory with diverse code extensions + ignored node_modules & ~$ lock file
+    const codeFolder = path.join(sampleDir, "frontend-module");
+    fs.mkdirSync(path.join(codeFolder, "components"), { recursive: true });
+    fs.mkdirSync(path.join(codeFolder, "node_modules", "ignored-pkg"), { recursive: true });
+    fs.writeFileSync(path.join(codeFolder, "main.ts"), "export const tsToken = 'CodeTsToken55';\n", "utf8");
+    fs.writeFileSync(
+      path.join(codeFolder, "components", "Dialog.vue"),
+      "<template><div>VueComponentToken66</div></template>\n",
+      "utf8"
+    );
+    fs.writeFileSync(path.join(codeFolder, "script.py"), "def run_job():\n    return 'PyToken77'\n", "utf8");
+    fs.writeFileSync(path.join(codeFolder, "query.sql"), "SELECT * FROM users; -- SqlToken88\n", "utf8");
+    fs.writeFileSync(path.join(codeFolder, "~$temp-lock.docx"), "locked", "utf8");
+    fs.writeFileSync(path.join(codeFolder, "node_modules", "ignored-pkg", "index.js"), "ignored", "utf8");
+
+    // Ingest mixed files + folder path in one call
+    const mixedRes = await ingestVaultMixedPaths(root, {
+      paths: [...singleFiles, `"${codeFolder}"`],
+      sourceMode: "linked",
+      tags: ["batch-qa"]
+    });
+    assert.equal(mixedRes.folderCount, 1);
+    assert.equal(mixedRes.skipped.length, 0);
+    // 12 generated files + 4 valid code files (node_modules & ~$temp-lock.docx skipped) = 16
+    assert.equal(mixedRes.imported.length, 16);
+
+    // Also test in-memory clipboard buffer ingestion
+    const bufAssets = await ingestVaultBuffers(root, {
+      files: [{ fileName: "pasted-snippet.json", base64: Buffer.from('{"pasted":true}', "utf8").toString("base64") }],
+      tags: ["clipboard"]
+    });
+    assert.equal(bufAssets.length, 1);
+    assert.equal(bufAssets[0].category, "code");
+    assert.equal(bufAssets[0].formatLabel, "JSON 数据");
+
+    // Verify category & rich preview for every major format
+    const byExt = new Map(mixedRes.imported.map((a) => [a.ext, a]));
+    assert.equal(byExt.get(".pdf")?.category, "pdf");
+    assert.equal(byExt.get(".docx")?.category, "word");
+    assert.equal(byExt.get(".doc")?.category, "word");
+    assert.equal(byExt.get(".xlsx")?.category, "excel");
+    assert.equal(byExt.get(".xls")?.category, "excel");
+    assert.equal(byExt.get(".zip")?.category, "archive");
+    assert.equal(byExt.get(".rar")?.category, "archive");
+    assert.equal(byExt.get(".html")?.category, "html");
+    assert.equal(byExt.get(".xml")?.category, "xml");
+    assert.equal(byExt.get(".vue")?.formatLabel, "Vue 单文件组件");
+
+    const docxDetail = await getVaultFileDetail(root, byExt.get(".docx")!.id);
+    assert.equal(docxDetail.preview?.kind, "word_html");
+    assert.ok(docxDetail.preview?.html?.includes("<table"));
+
+    const xlsxDetail = await getVaultFileDetail(root, byExt.get(".xlsx")!.id);
+    assert.equal(xlsxDetail.preview?.kind, "spreadsheet");
+    assert.equal(xlsxDetail.preview?.sheets?.length, 2);
+
+    const xlsDetail = await getVaultFileDetail(root, byExt.get(".xls")!.id);
+    assert.equal(xlsDetail.preview?.kind, "spreadsheet");
+    assert.ok((xlsDetail.preview?.sheets?.[0]?.rows.length || 0) >= 2);
+
+    const rarDetail = await getVaultFileDetail(root, byExt.get(".rar")!.id);
+    assert.equal(rarDetail.preview?.kind, "archive");
+    assert.equal(rarDetail.preview?.totalArchiveEntries, 2);
+
+    const zipDetail = await getVaultFileDetail(root, byExt.get(".zip")!.id);
+    assert.equal(zipDetail.preview?.kind, "archive");
+    assert.equal(zipDetail.preview?.totalArchiveEntries, 2);
+
+    // Verify FTS5 search hits across PDF, Excel, RAR archive entries, and nested folder Vue code
+    assert.equal(searchVault(root, { query: "UniqueToken_PDF_2026" }).length, 1);
+    assert.equal(searchVault(root, { query: "SheetToken_XLSX_909" }).length, 1);
+    assert.equal(searchVault(root, { query: "SheetToken_XLS_909" }).length, 1);
+    assert.equal(searchVault(root, { query: "ArchiveToken_RAR" }).length, 1);
+    assert.equal(searchVault(root, { query: "VueComponentToken66" }).length, 1);
+
+    // Verify custom app opener registry
+    const fakeApp = path.join(sampleDir, "CustomReader.exe");
+    fs.writeFileSync(fakeApp, "MZ", "utf8");
+    saveCustomOpener(root, { appPath: fakeApp, appName: "Custom PDF Reader", setDefaultForExt: ".pdf" });
+    assert.equal(getPreferredOpenerForExt(root, ".pdf")?.appName, "Custom PDF Reader");
+    clearDefaultOpenerForExt(root, ".pdf");
+    assert.equal(getPreferredOpenerForExt(root, ".pdf"), null);
   });
 });

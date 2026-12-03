@@ -53,7 +53,6 @@
             </button>
             <div class="detail-header-main">
               <div class="detail-title">新建 / 更新代码轮子</div>
-              <div class="detail-sub">本地保存仅作密钥软警告提示，绝不硬拦截开发沉淀</div>
             </div>
           </div>
           <div class="detail-header-actions">

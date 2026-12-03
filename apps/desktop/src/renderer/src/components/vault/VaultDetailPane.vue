@@ -8,7 +8,10 @@
             <span>返回</span>
           </button>
           <div class="detail-header-main">
-            <div class="detail-title">{{ detail.asset.title }}</div>
+            <div class="detail-title">
+              <LineIcon :name="getFileCategoryIcon(detail.asset.category)" :size="16" />
+              <span>{{ detail.asset.title }}</span>
+            </div>
             <div class="detail-sub" :title="detail.asset.resolvedPath">{{ detail.asset.resolvedPath }}</div>
           </div>
         </div>
@@ -20,26 +23,27 @@
             @click="$emit('relocate')"
           >
             <LineIcon name="wrench" :size="14" />
-            <span>重新定位</span>
+            <span>重定位</span>
           </button>
-          <button
-            v-if="detail.asset.openMode === 'external_app' && detail.asset.indexStatus !== 'missing_source'"
-            type="button"
-            class="btn btn-sm btn-primary"
-            @click="$emit('open-asset', detail.asset.id)"
-          >
-            <LineIcon name="external" :size="14" />
-            <span>系统打开</span>
-          </button>
-          <button
-            v-if="detail.asset.indexStatus !== 'missing_source'"
-            type="button"
-            class="btn btn-sm"
-            @click="$emit('reveal-asset', detail.asset.id)"
-          >
-            <LineIcon name="folder-open" :size="14" />
-            <span>定位原件</span>
-          </button>
+          <template v-else>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="{ 'btn-primary': detail.asset.openMode === 'external_app' }"
+              @click="$emit('open-asset', detail.asset.id)"
+            >
+              <LineIcon name="external" :size="14" />
+              <span>打开</span>
+            </button>
+            <button type="button" class="btn btn-sm" @click="$emit('choose-opener')">
+              <LineIcon name="app-window" :size="14" />
+              <span>打开方式</span>
+            </button>
+            <button type="button" class="btn btn-sm" @click="$emit('reveal-asset', detail.asset.id)">
+              <LineIcon name="folder-open" :size="14" />
+              <span>定位</span>
+            </button>
+          </template>
           <button type="button" class="btn btn-sm btn-danger" @click="$emit('remove')">
             <LineIcon name="trash" :size="14" />
             <span>移除</span>
@@ -48,74 +52,34 @@
       </div>
 
       <div class="vault-detail-body">
-        <div class="vault-content-section">
-          <template v-if="detail.asset.openMode === 'inline_edit' && detail.asset.indexStatus !== 'missing_source'">
-            <div class="section-bar">
-              <span class="meta-line">轻文本模式：可直接在拾叶内阅读并实时编辑原文件</span>
-              <div style="display: flex; align-items: center; gap: 8px">
-                <button type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
-                  <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
-                  <span>{{ editingInline ? '阅读预览' : '编辑源码' }}</span>
-                </button>
-                <button v-if="editingInline" type="button" class="btn btn-sm btn-primary" @click="$emit('save-inline')">
-                  保存文件
-                </button>
-              </div>
-            </div>
-            <textarea
-              v-if="editingInline"
-              :value="inlineDraft"
-              class="textarea"
-              style="flex: 1; min-height: 240px; font-family: Consolas, monospace"
-              @input="$emit('update:inlineDraft', ($event.target as HTMLTextAreaElement).value)"
-            />
-            <div v-else class="inline-preview-box md-body" v-html="inlinePreviewHtml" />
-          </template>
-
-          <template v-else>
-            <div class="section-bar">
-              <span class="meta-line">
-                重格式只读索引（{{ formatIndexStatus(detail.asset.indexStatus) }} · 点击右上「系统打开」保留原排版）
-              </span>
-            </div>
-            <div v-if="detail.chunks.length === 0" class="alert-box warn">
-              未提取到可检索纯文本（可能是扫描件或二进制格式），仍可通过下方「伴生便签」与标签检索定位。
-            </div>
-            <div v-else class="prose-wrap">
-              <div
-                v-for="chunk in detail.chunks"
-                :key="chunk.chunkIndex"
-                class="item-card"
-                @click="$emit('load-chunk', chunk.chunkIndex)"
-              >
-                <div class="card-top">
-                  <span class="badge">{{ chunk.locator }}</span>
-                  <span class="meta-line">约 {{ chunk.tokenEstimate }} 词元（点击展开完整分段）</span>
-                </div>
-                <div class="meta-line">
-                  {{ activeChunkIndex === chunk.chunkIndex ? activeChunkText : chunk.preview }}
-                </div>
-              </div>
-            </div>
-          </template>
-        </div>
+        <VaultPreviewStage
+          :detail="detail"
+          :editing-inline="editingInline"
+          :inline-draft="inlineDraft"
+          :active-chunk-index="activeChunkIndex"
+          :active-chunk-text="activeChunkText"
+          @toggle-editing="$emit('toggle-editing')"
+          @save-inline="$emit('save-inline')"
+          @load-chunk="$emit('load-chunk', $event)"
+          @update:inline-draft="$emit('update:inlineDraft', $event)"
+        />
 
         <div class="companion-card prose-wrap">
-          <div class="section-bar">
-            <strong>伴生便签与标签（独立存于数据目录，不修改外部原文件夹）</strong>
-            <button type="button" class="btn btn-sm btn-primary" @click="$emit('save-companion')">保存便签与标签</button>
+          <div class="section-bar" style="margin-bottom: 4px">
+            <strong style="font-size: 13px">伴生便签与标签</strong>
+            <button type="button" class="btn btn-sm btn-primary" @click="$emit('save-companion')">保存便签</button>
           </div>
           <input
             :value="companionTagsText"
             class="input"
-            placeholder="标签，逗号分隔，例如：合同, 架构评审, 资料"
+            placeholder="标签（逗号分隔）"
             @input="$emit('update:companionTagsText', ($event.target as HTMLInputElement).value)"
           />
           <textarea
             :value="companionDraft"
             class="textarea"
-            rows="4"
-            placeholder="记录该文件的摘要、关键结论或个人批注（支持 Markdown）..."
+            rows="3"
+            placeholder="补充摘要或批注（支持 Markdown）..."
             @input="$emit('update:companionDraft', ($event.target as HTMLTextAreaElement).value)"
           />
         </div>
@@ -124,23 +88,21 @@
 
     <div v-else class="empty-state">
       <div class="empty-icon-well"><LineIcon name="folder-open" :size="22" /></div>
-      <div>从左侧选择一个文件查看，或直接拖入拾叶文件台</div>
+      <div>选择左侧文件预览，或按 Ctrl+V 直接粘贴文件 / 文件夹</div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
 /**
- * 文件台右侧分级详情子面板：
- * 轻文本支持内嵌阅读与源码编辑，重格式提供系统打开/定位、按段只读切片浏览与独立伴生便签卡片。
+ * 文件台右侧详情面板：集成多格式预览舞台、一键默认打开、自由选择打开软件以及伴生便签卡片。
  */
 import type { VaultFileDetail } from "@myvibe/core";
-import { computed } from "vue";
-import { formatIndexStatus } from "../../utils/i18nLabels.js";
-import { renderMarkdown } from "../../utils/markdown.js";
+import { getFileCategoryIcon } from "../../utils/i18nLabels.js";
 import LineIcon from "../icons/LineIcon.vue";
+import VaultPreviewStage from "./VaultPreviewStage.vue";
 
-const props = defineProps<{
+defineProps<{
   detail: VaultFileDetail | null;
   editingInline: boolean;
   inlineDraft: string;
@@ -153,6 +115,7 @@ const props = defineProps<{
 defineEmits<{
   (e: "back"): void;
   (e: "open-asset", id: string): void;
+  (e: "choose-opener"): void;
   (e: "reveal-asset", id: string): void;
   (e: "relocate"): void;
   (e: "remove"): void;
@@ -164,13 +127,4 @@ defineEmits<{
   (e: "update:companionDraft", value: string): void;
   (e: "update:companionTagsText", value: string): void;
 }>();
-
-const inlinePreviewHtml = computed(() => {
-  if (!props.detail) return "";
-  const content = props.inlineDraft;
-  if ([".md", ".markdown"].includes(props.detail.asset.ext)) {
-    return renderMarkdown(content);
-  }
-  return renderMarkdown(`\`\`\`\n${content}\n\`\`\``);
-});
 </script>

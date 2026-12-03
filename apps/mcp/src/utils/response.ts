@@ -30,10 +30,10 @@ export function errText(err: unknown) {
 
 export function buildServerInstructions(root: string): string {
   const staticRules = [
-    "MyVibe dual-core local workbench: (1) cross-project source-code bricks & 4-tier knowledge base (`prefs`/`pitfalls`/`patterns`/`refs`) and (2) read-only document vault search.",
+    "MyVibe dual-core local workbench: (1) cross-project source-code bricks & 4-tier knowledge base (`prefs`/`pitfalls`/`patterns`/`refs`) and (2) multi-format document vault & file generator.",
     "Layer 1 (Catalog Scan): Inspect `[Local Catalog]` below first; if summarized (> 30 assets), call `recall_context(intent, cwd)`. Skip immediately when unrelated. For local documents, call `search_vault(query)` only when the user asks about personal files.",
     "Layer 2 (On-Demand Spec / Note / Chunk): When relevant, call `get_brick(id, includeFiles: false)` to read `BRICK.md`, `get_note(id)` for knowledge notes, or `search_vault` / `get_companion_note` for vault documents.",
-    "Layer 3 (Source Copy / Chunk Read): Call `get_brick(id, includeFiles: true)` only after confirming fit; keep reusable code decoupled. Use `read_file_chunk(id, chunkIndex)` for read-only page/section slices of heavy docs (`.docx`/`.pdf`/`.html`).",
+    "Layer 3 (Source Copy / Chunk Read / File Generation): Call `get_brick(id, includeFiles: true)` only after confirming fit; keep reusable code decoupled. Use `read_file_chunk(id, chunkIndex)` for read-only slices of heavy docs (`.docx`/`.doc`/`.xlsx`/`.xls`/`.pdf`/`.html`). Use `generate_file` whenever the user wants to create `.pdf`, `.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.md`, `.txt`, `.html`, `.xml`, `.zip`, or `.rar` files quickly, and `ingest_vault_path` to import files or folders.",
     "Naming & Storage: Brick/Note disk IDs MUST be pure lowercase ASCII `<category>/<name>` or `<topic>/<slug>` matching [a-z0-9-], while human-facing metadata and Markdown bodies use the user's primary language. When updating an existing note, check `list_notes` and pass `append: true`. Before outward sharing or Git push, call `check_outbound_security`."
   ].join("\n");
 

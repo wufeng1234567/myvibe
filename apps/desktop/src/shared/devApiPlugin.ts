@@ -1,13 +1,19 @@
 /**
  * 仅限本地开发调试的 Vite 中间件（`pnpm dev:web` / `electron-vite dev --rendererOnly`）：
- * 在真实浏览器中直接拦截 `/__myvibe_api/:channel` 并路由至 `@myvibe/core` 读写 `myvibe-data`，
- * 使浏览器环境与 Electron 桌面端拥有一致的真实实时数据与热更新调试体验。
+ * - `/__myvibe_api/:channel` 路由至 `@myvibe/core` 读写 `myvibe-data`
+ * - `/__myvibe_file/:id` 提供按 `assetId` 受控流式输出原件（供浏览器端直接预览 PDF 与图片）
  */
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { IPC_CHANNELS } from "./ipcContract.js";
+import {
+  launchFileWithApplication,
+  launchSystemOpenWithDialog,
+  readSystemClipboardPaths
+} from "./osActions.js";
 
 function resolveDevDataRoot(): string {
   if (process.env.MYVIBE_HOME) return path.resolve(process.env.MYVIBE_HOME);
@@ -61,6 +67,37 @@ export function myvibeDevApiPlugin(): Plugin {
         console.error("[myvibe-dev-bridge] init warning:", err);
       }
 
+      // 受控只读原件流端点（承载浏览器内嵌 PDF 预览与图片展示）
+      server.middlewares.use("/__myvibe_file/", (req, res, next) => {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          next();
+          return;
+        }
+        try {
+          const rawId = (req.url || "").split("?")[0].replace(/^\/+/, "");
+          const id = decodeURIComponent(rawId);
+          const info = core.getVaultAssetPath(root, id);
+          if (!info.exists) {
+            res.statusCode = 404;
+            res.end("Not Found");
+            return;
+          }
+          const stat = fs.statSync(info.resolvedPath);
+          res.statusCode = 200;
+          res.setHeader("Content-Type", info.mimeType);
+          res.setHeader("Content-Length", String(stat.size));
+          res.setHeader("Content-Disposition", "inline");
+          if (req.method === "HEAD") {
+            res.end();
+            return;
+          }
+          fs.createReadStream(info.resolvedPath).pipe(res);
+        } catch {
+          res.statusCode = 404;
+          res.end("Not Found");
+        }
+      });
+
       server.middlewares.use("/__myvibe_api/", async (req, res, next) => {
         if (req.method !== "POST") {
           next();
@@ -96,12 +133,47 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.VAULT_SEARCH]: (opts) => core.searchVault(root, opts),
             [IPC_CHANNELS.VAULT_DETAIL]: (id) => core.getVaultFileDetail(root, id),
             [IPC_CHANNELS.VAULT_READ_CHUNK]: (id, chunkIndex) => core.readFileChunk(root, id, chunkIndex),
+            [IPC_CHANNELS.VAULT_INSPECT_PATHS]: (rawPaths: string[]) => {
+              const expanded = core.expandVaultInputPaths(rawPaths || [], { recursive: true });
+              return {
+                fileCount: expanded.files.length,
+                folderCount: expanded.folderCount,
+                validPaths: (rawPaths || []).filter((p) => !expanded.invalidPaths.includes(p.trim())),
+                invalidPaths: expanded.invalidPaths
+              };
+            },
+            [IPC_CHANNELS.VAULT_INGEST_FILES]: async (payload) => {
+              const results = [];
+              for (const fp of payload.paths) {
+                results.push(
+                  await core.ingestVaultFile(root, {
+                    sourcePath: fp,
+                    sourceMode: payload.sourceMode,
+                    tags: payload.tags
+                  })
+                );
+              }
+              return results;
+            },
+            [IPC_CHANNELS.VAULT_INGEST_MIXED]: (payload) => core.ingestVaultMixedPaths(root, payload),
+            [IPC_CHANNELS.VAULT_INGEST_BUFFERS]: (payload) => core.ingestVaultBuffers(root, payload),
+            [IPC_CHANNELS.VAULT_INGEST_DIR]: (payload) => core.ingestVaultDirectory(root, payload),
             [IPC_CHANNELS.VAULT_REFRESH_HEALTH]: () => core.refreshVaultHealth(root),
             [IPC_CHANNELS.VAULT_SAVE_INLINE]: (id, content) => core.saveLightTextContent(root, id, content),
             [IPC_CHANNELS.VAULT_GET_COMPANION]: (id) => core.getCompanionNote(root, id),
             [IPC_CHANNELS.VAULT_SAVE_COMPANION]: (id, markdown, tags) =>
               core.saveCompanionNote(root, id, markdown, tags),
+            [IPC_CHANNELS.VAULT_RELOCATE]: (id, newPath) => core.relocateVaultFile(root, id, newPath),
             [IPC_CHANNELS.VAULT_DELETE]: (id) => core.deleteVaultFile(root, id),
+            [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
+            [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
+            [IPC_CHANNELS.OPENERS_SET_DEFAULT]: (appPath: string | null, ext: string) => {
+              if (!appPath) return core.clearDefaultOpenerForExt(root, ext);
+              return core.saveCustomOpener(root, { appPath, setDefaultForExt: ext });
+            },
+            [IPC_CHANNELS.OPENERS_PICK_APP]: () => {
+              throw new Error("请在桌面客户端中选择本地程序，或直接输入应用程序路径");
+            },
             [IPC_CHANNELS.BRICKS_LIST]: (opts) => core.listBricks(root, opts || {}),
             [IPC_CHANNELS.BRICKS_GET]: (id, includeFiles = true) =>
               core.getBrick(root, id, { includeFiles }),
@@ -114,20 +186,61 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.BUNDLE_EXPORT]: (opts) => core.exportMyVibeBundle(root, opts),
             [IPC_CHANNELS.BUNDLE_IMPORT]: (srcDir) => core.importMyVibeBundle(root, srcDir),
             [IPC_CHANNELS.WINDOW_POPUP_MENU]: () => false,
+            [IPC_CHANNELS.SHELL_OPEN_ASSET]: (assetId: string) => {
+              const info = core.getVaultAssetPath(root, assetId);
+              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+              const preferred = core.getPreferredOpenerForExt(root, info.ext);
+              if (preferred) {
+                launchFileWithApplication(info.resolvedPath, preferred.appPath);
+                return true;
+              }
+              if (process.platform === "win32") {
+                spawn("cmd.exe", ["/c", "start", "", info.resolvedPath], {
+                  detached: true,
+                  stdio: "ignore",
+                  windowsHide: true
+                }).unref();
+                return true;
+              }
+              throw new Error("请在桌面客户端中打开文件");
+            },
+            [IPC_CHANNELS.SHELL_OPEN_WITH_APP]: (assetId: string, appPath: string) => {
+              const info = core.getVaultAssetPath(root, assetId);
+              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+              core.saveCustomOpener(root, { appPath });
+              launchFileWithApplication(info.resolvedPath, appPath);
+              return true;
+            },
+            [IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG]: (assetId: string) => {
+              const info = core.getVaultAssetPath(root, assetId);
+              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+              launchSystemOpenWithDialog(info.resolvedPath);
+              return true;
+            },
+            [IPC_CHANNELS.SHELL_REVEAL_ASSET]: (assetId: string) => {
+              const info = core.getVaultAssetPath(root, assetId);
+              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+              if (process.platform === "win32") {
+                spawn("explorer.exe", [`/select,${info.resolvedPath}`], {
+                  detached: true,
+                  stdio: "ignore"
+                }).unref();
+                return true;
+              }
+              throw new Error("请在桌面客户端中定位文件");
+            },
             [IPC_CHANNELS.SHELL_OPEN_DATA_DIR]: () => {
-              throw new Error("请在桌面客户端中使用原生系统弹窗/菜单");
-            },
-            [IPC_CHANNELS.SHELL_OPEN_ASSET]: () => {
-              throw new Error("请在桌面客户端中使用原生系统弹窗/菜单");
-            },
-            [IPC_CHANNELS.SHELL_REVEAL_ASSET]: () => {
-              throw new Error("请在桌面客户端中使用原生系统弹窗/菜单");
+              if (process.platform === "win32") {
+                spawn("explorer.exe", [root], { detached: true, stdio: "ignore" }).unref();
+                return true;
+              }
+              throw new Error("请在桌面客户端中打开数据目录");
             },
             [IPC_CHANNELS.DIALOG_PICK_FILES]: () => {
-              throw new Error("请在桌面客户端中使用原生系统弹窗/菜单");
+              throw new Error("浏览器模式请直接使用 Ctrl+V 粘贴或输入路径导入");
             },
             [IPC_CHANNELS.DIALOG_PICK_DIRECTORY]: () => {
-              throw new Error("请在桌面客户端中使用原生系统弹窗/菜单");
+              throw new Error("浏览器模式请直接在路径框粘贴文件夹路径导入");
             }
           };
 

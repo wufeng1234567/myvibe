@@ -2,13 +2,13 @@
 name: myvibe-workflow
 description: >-
   Standard operating procedure for the MyVibe dual-core local workbench: reusable code bricks,
-  4-tier knowledge base (prefs, pitfalls, patterns, refs), document vault companion notes, and
-  outbound red-light security audits via the myvibe MCP server.
+  4-tier knowledge base (prefs, pitfalls, patterns, refs), multi-format file generation,
+  document vault companion notes, and outbound red-light security audits via the myvibe MCP server.
 ---
 
 # MyVibe - Dual-Core Workbench Workflow
 
-This skill pairs with the global `myvibe` MCP server.
+This skill pairs with the global `myvibe` MCP server (`call_mcp_tool` with `ServerName: "myvibe"`).
 
 ## 1. Dual-Track Naming & Privacy Rules
 
@@ -46,3 +46,10 @@ This skill pairs with the global `myvibe` MCP server.
 1. Never dump large external documents into context blindly.
 2. Call `search_vault(query)` first to review BM25 snippets and `get_companion_note(id)` for user annotations.
 3. Call `read_file_chunk(id, chunkIndex)` one page/section at a time. Never overwrite heavy binary originals (`.docx` / `.pdf`).
+
+---
+
+## 5. Workflow D: Multi-Format File Generation & Folder Ingestion (`generate_file` / `ingest_vault_path`)
+
+1. When the user asks to create formatted documents or sample files (`.pdf`, `.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.md`, `.txt`, `.html`, `.xml`, `.json`, `.zip`, `.rar`), call `generate_file(outputPath, title, content, sheets, entries)` directly (or reuse brick `utils/multi-format-file-generator`).
+2. When importing local files or folders into the Vault programmatically, call `ingest_vault_path(paths, sourceMode)` to recursively scan directories and map nested files.

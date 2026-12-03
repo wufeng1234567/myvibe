@@ -1,0 +1,310 @@
+<template>
+  <div class="vault-content-section">
+    <!-- 顶部轻量模式切换栏（仅展示当前格式与切换按钮，不堆砌说教提示） -->
+    <div class="section-bar">
+      <div class="preview-meta-group">
+        <span class="badge">{{ detail.asset.formatLabel }}</span>
+        <span v-if="detail.asset.fileSize > 0" class="meta-line" style="margin-top: 0">
+          {{ formatFileSize(detail.asset.fileSize) }}
+        </span>
+        <span
+          v-if="previewKind === 'spreadsheet' && currentSheet"
+          class="meta-line"
+          style="margin-top: 0"
+        >
+          · {{ currentSheet.totalRows }} 行 × {{ currentSheet.totalCols }} 列
+        </span>
+        <span
+          v-else-if="previewKind === 'archive' && detail.preview?.totalArchiveEntries"
+          class="meta-line"
+          style="margin-top: 0"
+        >
+          · 共 {{ detail.preview.totalArchiveEntries }} 项
+        </span>
+      </div>
+
+      <div class="preview-mode-group">
+        <!-- 富格式与提取分段切换 -->
+        <template v-if="hasRichAndChunksToggle">
+          <div class="seg-group">
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ active: viewMode === 'rich' }"
+              @click="viewMode = 'rich'"
+            >
+              {{ richTabLabel }}
+            </button>
+            <button
+              v-if="previewKind === 'html'"
+              type="button"
+              class="seg-btn"
+              :class="{ active: viewMode === 'source' }"
+              @click="viewMode = 'source'"
+            >
+              源码
+            </button>
+            <button
+              v-if="detail.chunks.length > 0"
+              type="button"
+              class="seg-btn"
+              :class="{ active: viewMode === 'chunks' }"
+              @click="viewMode = 'chunks'"
+            >
+              分段 ({{ detail.chunks.length }})
+            </button>
+          </div>
+        </template>
+
+        <!-- 轻文本 / Markdown / 代码 / CSV 可内联编辑切换 -->
+        <template v-if="canInlineEdit">
+          <button type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
+            <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
+            <span>{{ editingInline ? '预览' : '编辑' }}</span>
+          </button>
+          <button
+            v-if="editingInline"
+            type="button"
+            class="btn btn-sm btn-primary"
+            @click="$emit('save-inline')"
+          >
+            保存
+          </button>
+        </template>
+      </div>
+    </div>
+
+    <!-- 1. 内联源码编辑态 -->
+    <textarea
+      v-if="canInlineEdit && editingInline"
+      :value="inlineDraft"
+      class="textarea code-editor-area"
+      @input="$emit('update:inlineDraft', ($event.target as HTMLTextAreaElement).value)"
+    />
+
+    <!-- 2. 分段只读文本浏览态 -->
+    <div v-else-if="viewMode === 'chunks'" class="prose-wrap chunk-list-wrap">
+      <div
+        v-for="chunk in detail.chunks"
+        :key="chunk.chunkIndex"
+        class="item-card"
+        @click="$emit('load-chunk', chunk.chunkIndex)"
+      >
+        <div class="card-top">
+          <span class="badge">{{ chunk.locator }}</span>
+          <span class="meta-line" style="margin-top: 0">约 {{ chunk.tokenEstimate }} 词元</span>
+        </div>
+        <div class="meta-line chunk-text-line">
+          {{ activeChunkIndex === chunk.chunkIndex ? activeChunkText : chunk.preview }}
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. HTML 源码查看态 -->
+    <div v-else-if="viewMode === 'source' && detail.preview?.text" class="code-viewer-box">
+      <div v-for="(line, idx) in sourceLines" :key="idx" class="code-line">
+        <span class="code-gutter">{{ idx + 1 }}</span>
+        <span class="code-content">{{ line || ' ' }}</span>
+      </div>
+    </div>
+
+    <!-- 4. PDF 内嵌阅读器 -->
+    <div v-else-if="previewKind === 'pdf'" class="stage-frame-box">
+      <iframe :src="`${streamUrl}#navpanes=0`" class="stage-iframe" title="PDF 文档预览" />
+    </div>
+
+    <!-- 5. Word (.docx / .doc / .rtf) 排版纸张视图 -->
+    <div v-else-if="previewKind === 'word_html'" class="inline-preview-box doc-paper">
+      <div v-if="detail.preview?.html" class="md-body word-body" v-html="detail.preview.html" />
+      <div v-else class="empty-inline-hint">暂无可提取文本内容，可点击右上「打开」查看原件</div>
+    </div>
+
+    <!-- 6. Excel / CSV 多工作表数据网格 -->
+    <div v-else-if="previewKind === 'spreadsheet'" class="sheet-stage">
+      <div v-if="sheets.length > 1" class="file-tabs" style="margin-bottom: 8px">
+        <button
+          v-for="(sh, idx) in sheets"
+          :key="sh.name"
+          type="button"
+          class="file-tab"
+          :class="{ active: activeSheetIdx === idx }"
+          @click="activeSheetIdx = idx"
+        >
+          {{ sh.name }}
+        </button>
+      </div>
+      <div v-if="currentSheet && currentSheet.rows.length > 0" class="sheet-table-wrap">
+        <table class="sheet-table">
+          <thead>
+            <tr>
+              <th class="sheet-row-idx">#</th>
+              <th v-for="(_, cIdx) in currentSheet.rows[0]" :key="cIdx">
+                {{ toColumnLetters(cIdx) }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, rIdx) in currentSheet.rows" :key="rIdx">
+              <td class="sheet-row-idx">{{ rIdx + 1 }}</td>
+              <td v-for="(cell, cIdx) in row" :key="cIdx">{{ cell }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="inline-preview-box empty-inline-hint">当前工作表为空</div>
+    </div>
+
+    <!-- 7. HTML 零脚本沙箱渲染 -->
+    <div v-else-if="previewKind === 'html'" class="stage-frame-box">
+      <iframe
+        sandbox=""
+        :srcdoc="detail.preview?.html || ''"
+        class="stage-iframe html-sandbox-frame"
+        title="HTML 网页预览"
+      />
+    </div>
+
+    <!-- 8. Markdown 渲染 -->
+    <div v-else-if="previewKind === 'markdown'" class="inline-preview-box md-body" v-html="markdownHtml" />
+
+    <!-- 9. 代码 / 纯文本 / XML 带行号视图 -->
+    <div v-else-if="previewKind === 'code'" class="code-viewer-box">
+      <div v-for="(line, idx) in sourceLines" :key="idx" class="code-line">
+        <span class="code-gutter">{{ idx + 1 }}</span>
+        <span class="code-content">{{ line || ' ' }}</span>
+      </div>
+    </div>
+
+    <!-- 10. 压缩包归档目录列表 (.zip / .rar / .tar) -->
+    <div v-else-if="previewKind === 'archive'" class="sheet-table-wrap">
+      <table v-if="archiveEntries.length > 0" class="sheet-table">
+        <thead>
+          <tr>
+            <th>归档内路径</th>
+            <th style="width: 110px; text-align: right">原始大小</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(entry, idx) in archiveEntries" :key="idx">
+            <td style="font-family: Consolas, monospace">
+              <span style="display: inline-flex; align-items: center; gap: 6px">
+                <LineIcon :name="entry.isDirectory ? 'folder' : 'file-text'" :size="13" />
+                <span>{{ entry.path }}</span>
+              </span>
+            </td>
+            <td style="text-align: right; color: var(--text-2)">
+              {{ entry.isDirectory ? '目录' : formatFileSize(entry.size) }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-else class="inline-preview-box empty-inline-hint">未读取到压缩包目录列表，可点击右上「打开」查看</div>
+    </div>
+
+    <!-- 11. 图片原件预览 -->
+    <div v-else-if="previewKind === 'image'" class="image-stage-box">
+      <img :src="streamUrl" :alt="detail.asset.title" class="image-stage-img" />
+    </div>
+
+    <!-- 12. 兜底分段或二进制提示 -->
+    <div v-else-if="detail.chunks.length > 0" class="prose-wrap chunk-list-wrap">
+      <div
+        v-for="chunk in detail.chunks"
+        :key="chunk.chunkIndex"
+        class="item-card"
+        @click="$emit('load-chunk', chunk.chunkIndex)"
+      >
+        <div class="card-top">
+          <span class="badge">{{ chunk.locator }}</span>
+          <span class="meta-line" style="margin-top: 0">约 {{ chunk.tokenEstimate }} 词元</span>
+        </div>
+        <div class="meta-line chunk-text-line">
+          {{ activeChunkIndex === chunk.chunkIndex ? activeChunkText : chunk.preview }}
+        </div>
+      </div>
+    </div>
+    <div v-else class="inline-preview-box empty-inline-hint">
+      当前格式暂不支持直接渲染正文，可点击右上「打开」调用本地应用查看
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 文件台多格式富预览核心舞台：
+ * 支持 PDF 原版流、Word 净化 HTML、Excel 多表网格、HTML 零脚本沙箱、Markdown、带行号源码及 ZIP/RAR 目录清单。
+ */
+import type { VaultFileDetail } from "@myvibe/core";
+import { computed, ref, watch } from "vue";
+import { formatFileSize } from "../../utils/i18nLabels.js";
+import { renderMarkdown } from "../../utils/markdown.js";
+import LineIcon from "../icons/LineIcon.vue";
+
+const props = defineProps<{
+  detail: VaultFileDetail;
+  editingInline: boolean;
+  inlineDraft: string;
+  activeChunkIndex: number | null;
+  activeChunkText: string;
+}>();
+
+defineEmits<{
+  (e: "toggle-editing"): void;
+  (e: "save-inline"): void;
+  (e: "load-chunk", chunkIndex: number): void;
+  (e: "update:inlineDraft", value: string): void;
+}>();
+
+const viewMode = ref<"rich" | "source" | "chunks">("rich");
+const activeSheetIdx = ref(0);
+
+watch(
+  () => props.detail.asset.id,
+  () => {
+    viewMode.value = "rich";
+    activeSheetIdx.value = 0;
+  }
+);
+
+const previewKind = computed(() => props.detail.preview?.kind || "fallback");
+
+const canInlineEdit = computed(
+  () => props.detail.asset.openMode === "inline_edit" && props.detail.asset.indexStatus !== "missing_source"
+);
+
+const hasRichAndChunksToggle = computed(() =>
+  ["pdf", "word_html", "html"].includes(previewKind.value)
+);
+
+const richTabLabel = computed(() => {
+  if (previewKind.value === "pdf") return "原版视图";
+  if (previewKind.value === "html") return "网页预览";
+  return "排版视图";
+});
+
+const streamUrl = computed(() =>
+  window.myvibe.getAssetStreamUrl(props.detail.asset.id, props.detail.asset.fileMtimeMs)
+);
+
+const sheets = computed(() => props.detail.preview?.sheets || []);
+const currentSheet = computed(() => sheets.value[activeSheetIdx.value] || sheets.value[0] || null);
+const archiveEntries = computed(() => props.detail.preview?.archiveEntries || []);
+
+const markdownHtml = computed(() => renderMarkdown(props.inlineDraft || props.detail.preview?.text || ""));
+
+const sourceLines = computed(() => {
+  const raw = canInlineEdit.value ? props.inlineDraft : props.detail.preview?.text || "";
+  return raw.replace(/\r\n/g, "\n").split("\n");
+});
+
+function toColumnLetters(index: number): string {
+  let n = index + 1;
+  let letters = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters;
+}
+</script>
