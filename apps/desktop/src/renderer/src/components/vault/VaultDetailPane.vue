@@ -106,6 +106,7 @@
         <VaultPreviewStage
           :detail="detail"
           :search-query="searchQuery"
+          :matched-locator="matchedLocator"
           :editing-inline="editingInline"
           :inline-draft="inlineDraft"
           :active-chunk-index="activeChunkIndex"
@@ -177,6 +178,7 @@ const props = withDefaults(
   defineProps<{
     detail: VaultFileDetail | null;
     searchQuery?: string;
+    matchedLocator?: string;
     stageFullscreen: boolean;
     editingInline: boolean;
     inlineDraft: string;
@@ -186,7 +188,8 @@ const props = withDefaults(
     activeChunkText: string;
   }>(),
   {
-    searchQuery: ""
+    searchQuery: "",
+    matchedLocator: ""
   }
 );
 

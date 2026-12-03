@@ -23,6 +23,7 @@
     <VaultDetailPane
       :detail="detail"
       :search-query="searchQuery"
+      :matched-locator="activeMatchedLocator"
       :stage-fullscreen="stageFullscreen"
       :editing-inline="editingInline"
       :inline-draft="inlineDraft"
@@ -91,7 +92,7 @@
  * - 协同左侧多维格式/目录分组筛选列表与右侧富格式预览舞台
  */
 import type { CustomOpenerApp, SourceMode, VaultFileDetail } from "@myvibe/core";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import VaultDetailPane from "./vault/VaultDetailPane.vue";
 import VaultIngestModal from "./vault/VaultIngestModal.vue";
@@ -108,6 +109,7 @@ const emit = defineEmits<{
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const searchQuery = ref("");
+const activeMatchedLocator = ref("");
 const items = ref<VaultDisplayItem[]>([]);
 const selectedId = ref<string | null>(null);
 const detail = ref<VaultFileDetail | null>(null);
@@ -137,6 +139,7 @@ function clearSelection() {
   stageFullscreen.value = false;
   detail.value = null;
   selectedId.value = null;
+  activeMatchedLocator.value = "";
 }
 
 function clearPendingIngest() {
@@ -160,8 +163,9 @@ async function reloadList() {
   }
 }
 
-async function selectItem(id: string) {
+async function selectItem(id: string, matchedLocator?: string) {
   selectedId.value = id;
+  activeMatchedLocator.value = matchedLocator || "";
   editingInline.value = false;
   activeChunkIndex.value = null;
   activeChunkText.value = "";
@@ -172,6 +176,12 @@ async function selectItem(id: string) {
   companionDraft.value = res.companionMarkdown || "";
   companionTagsText.value = (res.asset.tags || []).join(", ");
 }
+
+watch(searchQuery, (q) => {
+  if (!q.trim()) {
+    activeMatchedLocator.value = "";
+  }
+});
 
 function openNewTextFile(target: { isManaged: boolean; dirPath: string; label: string }) {
   newFileTarget.value = target;

@@ -41,15 +41,31 @@
           · 共 {{ totalLineCount }} 行
         </span>
 
-        <!-- PDF 原版视图下由于插件跨进程隔离 DOM，命中关键词时提供一键切换至高亮原文定位 -->
-        <button
-          v-if="previewKind === 'pdf' && viewMode === 'rich' && effectiveQuery && pdfMatchingChunks.length > 0"
-          type="button"
-          class="pdf-hit-jump-pill"
-          @click="jumpToPdfHighlightedChunks"
+        <!-- PDF 原版视图下：提供命中页码直达胶囊 + 一键切换高亮原文定位 -->
+        <div
+          v-if="previewKind === 'pdf' && viewMode === 'rich' && effectiveQuery && pdfHitPages.length > 0"
+          class="pdf-hit-nav-wrap"
         >
-          正文命中 {{ pdfMatchingChunks.length }} 页 · 查看高亮定位
-        </button>
+          <span class="pdf-hit-label">命中页码</span>
+          <button
+            v-for="hp in pdfHitPages.slice(0, 6)"
+            :key="hp.page"
+            type="button"
+            class="pdf-hit-page-pill"
+            :class="{ active: activePdfPage === hp.page }"
+            :title="`直达第 ${hp.page} 页`"
+            @click="jumpToPdfPage(hp.page)"
+          >
+            P.{{ hp.page }}
+          </button>
+          <button
+            type="button"
+            class="pdf-hit-jump-pill"
+            @click="jumpToPdfHighlightedChunks"
+          >
+            正文分段高亮 ({{ pdfHitPages.length }})
+          </button>
+        </div>
       </div>
 
       <div class="preview-mode-group">
@@ -132,6 +148,18 @@
           </div>
         </template>
 
+        <button
+          v-if="hasDocToc"
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'is-menu-open': tocOpen }"
+          title="显示或收起文档章节大纲"
+          @click="tocOpen = !tocOpen"
+        >
+          <LineIcon name="list-tree" :size="13" />
+          <span>大纲 ({{ tocItems.length }})</span>
+        </button>
+
         <template v-if="canInlineEdit">
           <button type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
             <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
@@ -192,15 +220,40 @@
       </div>
     </div>
 
-    <!-- 4. PDF 内嵌阅读器 -->
+    <!-- 4. PDF 内嵌阅读器（支持按搜索命中自动直达第 N 页） -->
     <div v-else-if="previewKind === 'pdf'" class="stage-frame-box">
-      <iframe :src="`${streamUrl}#navpanes=0`" class="stage-iframe" title="PDF 文档预览" />
+      <iframe
+        :key="`${detail.asset.id}-p${activePdfPage}`"
+        :src="`${streamUrl}#page=${activePdfPage}&navpanes=0`"
+        class="stage-iframe"
+        title="PDF 文档预览"
+      />
     </div>
 
-    <!-- 5. Word (.docx / .doc / .rtf) 排版纸张视图 -->
-    <div v-else-if="previewKind === 'word_html'" ref="highlightHostRef" class="inline-preview-box doc-paper">
-      <div v-if="detail.preview?.html" class="md-body word-body" v-html="detail.preview.html" />
-      <div v-else class="empty-inline-hint">暂无可提取文本内容，可点击右上「打开」查看原件</div>
+    <!-- 5. Word (.docx / .doc / .rtf) 排版纸张视图（长文档支持章节大纲联动跳转） -->
+    <div v-else-if="previewKind === 'word_html'" class="doc-stage-with-toc">
+      <div
+        ref="highlightHostRef"
+        class="inline-preview-box doc-paper"
+        @scroll.passive="onDocScroll"
+      >
+        <div v-if="detail.preview?.html" class="md-body word-body" v-html="detail.preview.html" />
+        <div v-else class="empty-inline-hint">暂无可提取文本内容，可点击右上「打开」查看原件</div>
+      </div>
+      <aside v-if="tocItems.length >= 2 && tocOpen" class="doc-toc-rail" aria-label="文档大纲">
+        <div class="doc-toc-title">文档目录</div>
+        <button
+          v-for="item in tocItems"
+          :key="item.idx"
+          type="button"
+          class="doc-toc-item"
+          :class="[`is-l${item.level}`, { active: activeTocIdx === item.idx }]"
+          :title="item.text"
+          @click="scrollToTocHeading(item.idx)"
+        >
+          {{ item.text }}
+        </button>
+      </aside>
     </div>
 
     <!-- 6. Excel / CSV 多工作表数据网格（自动切至命中工作表并高亮单元格） -->
@@ -266,10 +319,30 @@
       />
     </div>
 
-    <!-- 8. Markdown 渲染 -->
-    <div v-else-if="previewKind === 'markdown'" ref="highlightHostRef" class="inline-preview-box md-body">
-      <div v-if="markdownHtml.trim()" v-html="markdownHtml" />
-      <div v-else class="empty-inline-hint">空文档</div>
+    <!-- 8. Markdown 渲染（长文档支持章节大纲联动跳转） -->
+    <div v-else-if="previewKind === 'markdown'" class="doc-stage-with-toc">
+      <div
+        ref="highlightHostRef"
+        class="inline-preview-box md-body"
+        @scroll.passive="onDocScroll"
+      >
+        <div v-if="markdownHtml.trim()" v-html="markdownHtml" />
+        <div v-else class="empty-inline-hint">空文档</div>
+      </div>
+      <aside v-if="tocItems.length >= 2 && tocOpen" class="doc-toc-rail" aria-label="文档大纲">
+        <div class="doc-toc-title">文档目录</div>
+        <button
+          v-for="item in tocItems"
+          :key="item.idx"
+          type="button"
+          class="doc-toc-item"
+          :class="[`is-l${item.level}`, { active: activeTocIdx === item.idx }]"
+          :title="item.text"
+          @click="scrollToTocHeading(item.idx)"
+        >
+          {{ item.text }}
+        </button>
+      </aside>
     </div>
 
     <!-- 9. 代码 / 纯文本 / XML 带行号分段视图 -->
@@ -364,17 +437,25 @@ import LineIcon from "../icons/LineIcon.vue";
 
 const INITIAL_LINE_LIMIT = 800;
 
+interface DocTocItem {
+  idx: number;
+  level: 1 | 2 | 3;
+  text: string;
+}
+
 const props = withDefaults(
   defineProps<{
     detail: VaultFileDetail;
     searchQuery?: string;
+    matchedLocator?: string;
     editingInline: boolean;
     inlineDraft: string;
     activeChunkIndex: number | null;
     activeChunkText: string;
   }>(),
   {
-    searchQuery: ""
+    searchQuery: "",
+    matchedLocator: ""
   }
 );
 
@@ -391,7 +472,11 @@ const findInputRef = ref<HTMLInputElement | null>(null);
 
 const viewMode = ref<"rich" | "source" | "chunks">("rich");
 const activeSheetIdx = ref(0);
+const activePdfPage = ref(1);
 const visibleLineLimit = ref(INITIAL_LINE_LIMIT);
+const tocItems = ref<DocTocItem[]>([]);
+const tocOpen = ref(typeof window === "undefined" ? true : window.innerWidth >= 900);
+const activeTocIdx = ref(0);
 
 const localFindQuery = ref(props.searchQuery || "");
 const findComposing = ref(false);
@@ -400,6 +485,13 @@ const activeMatchIdx = ref(0);
 
 const previewKind = computed(() => props.detail.preview?.kind || "fallback");
 const isSvgAsset = computed(() => props.detail.asset.ext.toLowerCase() === ".svg");
+const hasDocToc = computed(
+  () =>
+    !props.editingInline &&
+    viewMode.value === "rich" &&
+    ["word_html", "markdown"].includes(previewKind.value) &&
+    tocItems.value.length >= 2
+);
 
 const supportsTextFind = computed(() => {
   if (props.detail.asset.indexStatus === "error") return false;
@@ -509,12 +601,97 @@ const pdfMatchingChunks = computed(() => {
   });
 });
 
+function parsePageFromLocator(loc?: string): number | null {
+  const m = String(loc || "").match(/^Page\s+(\d+)/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 1 ? n : null;
+}
+
+const pdfHitPages = computed<Array<{ page: number; chunkIndex: number }>>(() => {
+  const seen = new Set<number>();
+  const out: Array<{ page: number; chunkIndex: number }> = [];
+  const primaryPage = parsePageFromLocator(props.matchedLocator);
+  if (primaryPage) {
+    const chunk = props.detail.chunks.find((c) => parsePageFromLocator(c.locator) === primaryPage);
+    seen.add(primaryPage);
+    out.push({ page: primaryPage, chunkIndex: chunk ? chunk.chunkIndex : 0 });
+  }
+  for (const c of pdfMatchingChunks.value) {
+    const p = parsePageFromLocator(c.locator);
+    if (p && !seen.has(p)) {
+      seen.add(p);
+      out.push({ page: p, chunkIndex: c.chunkIndex });
+    }
+  }
+  return out.sort((a, b) => a.page - b.page);
+});
+
+function jumpToPdfPage(pageNum: number) {
+  activePdfPage.value = Math.max(1, pageNum);
+}
+
 function jumpToPdfHighlightedChunks() {
   viewMode.value = "chunks";
-  const firstHit = pdfMatchingChunks.value[0];
-  if (firstHit) {
-    emit("load-chunk", firstHit.chunkIndex);
+  const targetHit =
+    pdfMatchingChunks.value.find((c) => parsePageFromLocator(c.locator) === activePdfPage.value) ||
+    pdfMatchingChunks.value[0];
+  if (targetHit) {
+    emit("load-chunk", targetHit.chunkIndex);
   }
+}
+
+async function extractDomHeadings() {
+  await nextTick();
+  if (props.editingInline || viewMode.value !== "rich" || !["word_html", "markdown"].includes(previewKind.value)) {
+    tocItems.value = [];
+    return;
+  }
+  const host = highlightHostRef.value;
+  if (!host) {
+    tocItems.value = [];
+    return;
+  }
+  const nodes = Array.from(host.querySelectorAll("h1, h2, h3"));
+  const items: DocTocItem[] = [];
+  nodes.forEach((node) => {
+    const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+    if (!text) return;
+    const idx = items.length;
+    const tag = node.tagName.toUpperCase();
+    const level: 1 | 2 | 3 = tag === "H1" ? 1 : tag === "H2" ? 2 : 3;
+    node.setAttribute("data-toc-idx", String(idx));
+    items.push({ idx, level, text });
+  });
+  tocItems.value = items;
+  if (activeTocIdx.value >= items.length) activeTocIdx.value = 0;
+}
+
+function scrollToTocHeading(idx: number) {
+  activeTocIdx.value = idx;
+  const host = highlightHostRef.value;
+  if (!host) return;
+  const el = host.querySelector(`[data-toc-idx="${idx}"]`);
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function onDocScroll() {
+  const host = highlightHostRef.value;
+  if (!host || tocItems.value.length < 2) return;
+  const hostTop = host.getBoundingClientRect().top;
+  let current = 0;
+  for (const item of tocItems.value) {
+    const el = host.querySelector(`[data-toc-idx="${item.idx}"]`);
+    if (!el) continue;
+    if (el.getBoundingClientRect().top - hostTop <= 56) {
+      current = item.idx;
+    } else {
+      break;
+    }
+  }
+  activeTocIdx.value = current;
 }
 
 function onFindInput(val: string) {
@@ -569,6 +746,15 @@ async function refreshStageHighlights(autoScroll = true) {
 
   const lowerTerms = extractSearchTerms(q).map((t) => t.toLowerCase());
 
+  // 若命中 locator 指定了代码行范围，自动扩容可见行以便直达
+  const lineRangeMatch = props.matchedLocator?.match(/^Lines\s+(\d+)-(\d+)/i);
+  if (lineRangeMatch && (previewKind.value === "code" || viewMode.value === "source")) {
+    const endLine = Number(lineRangeMatch[2]);
+    if (Number.isFinite(endLine) && endLine > visibleLineLimit.value && endLine <= 20000) {
+      visibleLineLimit.value = Math.min(sourceLines.value.length, endLine + 160);
+    }
+  }
+
   // 若在代码/纯文本中命中行超出初始 800 行，自动扩容可见行数以便直接定位
   if ((previewKind.value === "code" || viewMode.value === "source") && sourceLines.value.length > visibleLineLimit.value) {
     const hitLineIdx = sourceLines.value.findIndex((line) => {
@@ -580,19 +766,27 @@ async function refreshStageHighlights(autoScroll = true) {
     }
   }
 
-  // 若当前 Excel 工作表无命中而其他工作表有命中，自动切换至首个命中的工作表
+  // Excel 直达定位：优先切至 matchedLocator 命中的工作表，其次扫描首个含关键词的 Sheet
   if (previewKind.value === "spreadsheet" && sheets.value.length > 1) {
-    const sheetHasHit = (idx: number) =>
-      sheets.value[idx]?.rows.some((r) =>
-        r.some((cell) => {
-          const c = String(cell || "").toLowerCase();
-          return lowerTerms.some((t) => c.includes(t));
-        })
-      );
-    if (!sheetHasHit(activeSheetIdx.value)) {
-      const targetIdx = sheets.value.findIndex((_, i) => sheetHasHit(i));
-      if (targetIdx !== -1) {
-        activeSheetIdx.value = targetIdx;
+    const locSheet = props.matchedLocator?.match(/^Sheet:\s*(.+)$/i)?.[1]?.trim();
+    const locIdx = locSheet
+      ? sheets.value.findIndex((s) => s.name.trim().toLowerCase() === locSheet.toLowerCase())
+      : -1;
+    if (locIdx !== -1 && autoScroll) {
+      activeSheetIdx.value = locIdx;
+    } else {
+      const sheetHasHit = (idx: number) =>
+        sheets.value[idx]?.rows.some((r) =>
+          r.some((cell) => {
+            const c = String(cell || "").toLowerCase();
+            return lowerTerms.some((t) => c.includes(t));
+          })
+        );
+      if (!sheetHasHit(activeSheetIdx.value)) {
+        const targetIdx = sheets.value.findIndex((_, i) => sheetHasHit(i));
+        if (targetIdx !== -1) {
+          activeSheetIdx.value = targetIdx;
+        }
       }
     }
   }
@@ -602,13 +796,29 @@ async function refreshStageHighlights(autoScroll = true) {
   matchMarks.value = marks;
   activeMatchIdx.value = 0;
   focusActiveMark(autoScroll);
+  void extractDomHeadings();
 }
 
 watch(
   () => props.searchQuery,
   (nextQ) => {
     localFindQuery.value = nextQ || "";
+    if (previewKind.value === "pdf") {
+      activePdfPage.value = parsePageFromLocator(props.matchedLocator) || pdfHitPages.value[0]?.page || 1;
+    }
     void refreshStageHighlights(true);
+  }
+);
+
+watch(
+  () => props.matchedLocator,
+  (loc) => {
+    if (previewKind.value === "pdf") {
+      const p = parsePageFromLocator(loc);
+      if (p) activePdfPage.value = p;
+    } else {
+      void refreshStageHighlights(true);
+    }
   }
 );
 
@@ -618,13 +828,17 @@ watch(
     viewMode.value = "rich";
     activeSheetIdx.value = 0;
     visibleLineLimit.value = INITIAL_LINE_LIMIT;
+    activeTocIdx.value = 0;
     localFindQuery.value = props.searchQuery || "";
+    activePdfPage.value = parsePageFromLocator(props.matchedLocator) || pdfHitPages.value[0]?.page || 1;
+    void extractDomHeadings();
     void refreshStageHighlights(true);
   },
   { immediate: true }
 );
 
-watch([viewMode, activeSheetIdx, visibleLineLimit, () => props.activeChunkText, () => props.editingInline], () => {
+watch([viewMode, activeSheetIdx, visibleLineLimit, () => props.activeChunkText, () => props.editingInline, markdownHtml, () => props.detail.preview?.html], () => {
+  void extractDomHeadings();
   void refreshStageHighlights(false);
 });
 

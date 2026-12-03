@@ -157,7 +157,7 @@
               'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
             }"
             :title="entry.item.resolvedPath"
-            @click="$emit('select-item', entry.item.id)"
+            @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
             @contextmenu.prevent="openCtxForFile($event, entry)"
           >
             <span class="file-type-icon">
@@ -212,7 +212,7 @@
             'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
           }"
           :title="entry.item.resolvedPath"
-          @click="$emit('select-item', entry.item.id)"
+          @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
           @contextmenu.prevent="openCtxForFile($event, entry)"
         >
           <span class="file-type-icon">
@@ -368,7 +368,7 @@ const emit = defineEmits<{
   (e: "new-folder", folder: { isManaged: boolean; dirPath: string; label: string }): void;
   (e: "submit-paths", paths: string[]): void;
   (e: "upload-browser-files", files: File[]): void;
-  (e: "select-item", id: string): void;
+  (e: "select-item", id: string, matchedLocator?: string): void;
   (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
 }>();
 
