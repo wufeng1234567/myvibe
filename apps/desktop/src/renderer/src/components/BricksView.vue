@@ -6,16 +6,39 @@
           <div class="search-box">
             <span class="search-icon"><LineIcon name="search" :size="14" /></span>
             <input
-              v-model="query"
+              :value="query"
               class="input"
               placeholder="搜索代码轮子..."
-              @input="onQueryInput"
-              @keydown.enter="reload"
+              @compositionstart="isComposing = true"
+              @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
+              @input="onQueryInput(($event.target as HTMLInputElement).value)"
+              @keydown.enter="onEnterSearch"
             />
           </div>
           <button type="button" class="btn btn-primary" @click="startNew">
             <LineIcon name="plus" :size="14" />
             <span>新建</span>
+          </button>
+        </div>
+
+        <div v-if="knownCategories.length > 0" class="chips">
+          <button
+            type="button"
+            class="chip"
+            :class="{ active: category === '' }"
+            @click="setCategory('')"
+          >
+            全部
+          </button>
+          <button
+            v-for="cat in knownCategories"
+            :key="cat.key"
+            type="button"
+            class="chip"
+            :class="{ active: category === cat.key }"
+            @click="setCategory(cat.key)"
+          >
+            {{ cat.label }}
           </button>
         </div>
       </div>
@@ -185,6 +208,20 @@
             <div v-if="detail.meta.hasSensitiveHint" class="alert-box warn">
               该代码轮子在本地保存时触发了敏感信息软警告（本地允许留存，对外分享或推外部 Git 时将亮红灯提醒）。
             </div>
+            <div v-if="referencingNotes.length > 0" class="knowledge-link-bar">
+              <span class="knowledge-link-label">关联经验笔记</span>
+              <button
+                v-for="note in referencingNotes"
+                :key="note.id"
+                type="button"
+                class="knowledge-jump-pill"
+                :title="note.summary"
+                @click="$emit('jump-note', note.id)"
+              >
+                <LineIcon name="book" :size="12" />
+                <span>{{ note.title }} →</span>
+              </button>
+            </div>
             <div class="md-body" v-html="brickHtml" />
             <h4 style="margin: 20px 0 10px">源码文件（共 {{ detail.files.length }} 个）</h4>
             <div v-for="f in detail.files" :key="f.path" style="margin-bottom: 14px">
@@ -253,7 +290,7 @@
  * 代码轮子管理视图：
  * 支持实时检索、多文件源码标签页新建/更新（保留已有 stack/tags/aliases）、Markdown 契约预览及软警告放行保存。
  */
-import type { BrickFileEntry, BrickMeta, SensitiveWarning } from "@myvibe/core";
+import type { BrickFileEntry, BrickMeta, NoteMeta, SensitiveWarning } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatSecurityRule } from "../utils/i18nLabels.js";
@@ -262,17 +299,23 @@ import LineIcon from "./icons/LineIcon.vue";
 
 const props = defineProps<{
   focusTargetId?: string | null;
+  focusSeq?: number;
 }>();
 
 const emit = defineEmits<{
   (e: "refresh-status"): void;
   (e: "notify", msg: string, isError?: boolean): void;
+  (e: "jump-note", id: string): void;
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const query = ref("");
+const isComposing = ref(false);
+const category = ref("");
+const knownCategories = ref<Array<{ key: string; label: string }>>([]);
 const bricks = ref<BrickMeta[]>([]);
+const allNotes = ref<NoteMeta[]>([]);
 const selectedId = ref<string | null>(null);
 const detail = ref<{ meta: BrickMeta; brickMd: string; files: BrickFileEntry[] } | null>(null);
 const creating = ref(false);
@@ -308,6 +351,11 @@ const form = reactive<{
 
 const activeFile = computed(() => form.files[activeFileIdx.value] || form.files[0]);
 const brickHtml = computed(() => renderMarkdown(detail.value?.brickMd || ""));
+const referencingNotes = computed(() => {
+  if (!detail.value) return [];
+  const bid = detail.value.meta.id;
+  return allNotes.value.filter((n) => Array.isArray(n.relatedBricks) && n.relatedBricks.includes(bid));
+});
 
 function splitList(raw: string): string[] {
   return raw
@@ -321,23 +369,65 @@ function clearSelection() {
   selectedId.value = null;
 }
 
-function onQueryInput() {
+function onQueryInput(val: string) {
+  query.value = val;
+  if (isComposing.value) return;
   if (searchTimer) window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => {
     void reload();
   }, 180);
 }
 
+function onCompositionEnd(val: string) {
+  isComposing.value = false;
+  query.value = val;
+  if (searchTimer) window.clearTimeout(searchTimer);
+  void reload();
+}
+
+function onEnterSearch() {
+  if (isComposing.value) return;
+  if (searchTimer) window.clearTimeout(searchTimer);
+  void reload();
+}
+
+function setCategory(next: string) {
+  category.value = next;
+  void reload();
+}
+
+async function reloadNotesIndex() {
+  try {
+    allNotes.value = await window.myvibe.listNotes();
+  } catch {
+    // 忽略次要反向关联加载异常
+  }
+}
+
 async function reload() {
+  const q = query.value.trim() || undefined;
+  const c = category.value || undefined;
   const res = await runWithErrorToast(notify, () =>
-    window.myvibe.listBricks({ query: query.value.trim() || undefined })
+    window.myvibe.listBricks({ query: q, category: c })
   );
-  if (res) bricks.value = res;
+  if (res) {
+    bricks.value = res;
+    if (!q && !c) {
+      const catMap = new Map<string, string>();
+      for (const b of res) {
+        if (b.category && !catMap.has(b.category)) {
+          catMap.set(b.category, b.categoryLabel || b.category);
+        }
+      }
+      knownCategories.value = [...catMap.entries()].map(([key, label]) => ({ key, label }));
+    }
+  }
 }
 
 async function selectBrick(id: string) {
   creating.value = false;
   selectedId.value = id;
+  void reloadNotesIndex();
   const res = await runWithErrorToast(notify, () => window.myvibe.getBrick(id, true));
   if (res) {
     detail.value = {
@@ -482,8 +572,8 @@ async function confirmWebDeliver() {
 }
 
 watch(
-  () => props.focusTargetId,
-  (id) => {
+  [() => props.focusTargetId, () => props.focusSeq],
+  ([id]) => {
     if (id) {
       void selectBrick(id);
     }
@@ -493,6 +583,7 @@ watch(
 
 onMounted(() => {
   void reload();
+  void reloadNotesIndex();
 });
 
 onBeforeUnmount(() => {

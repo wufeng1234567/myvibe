@@ -6,11 +6,13 @@
           <div class="search-box">
             <span class="search-icon"><LineIcon name="search" :size="14" /></span>
             <input
-              v-model="query"
+              :value="query"
               class="input"
               placeholder="搜索经验笔记..."
-              @input="onQueryInput"
-              @keydown.enter="reload"
+              @compositionstart="isComposing = true"
+              @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
+              @input="onQueryInput(($event.target as HTMLInputElement).value)"
+              @keydown.enter="onEnterSearch"
             />
           </div>
           <button type="button" class="btn btn-primary" @click="startNew">
@@ -135,6 +137,10 @@
             </div>
           </div>
           <div class="detail-header-actions">
+            <button type="button" class="btn btn-sm" @click="copyNoteMarkdown">
+              <LineIcon :name="copiedMarkdown ? 'check' : 'clipboard'" :size="14" />
+              <span>{{ copiedMarkdown ? '已复制' : '复制全文' }}</span>
+            </button>
             <button type="button" class="btn btn-sm" @click="editCurrent">
               <LineIcon name="edit" :size="14" />
               <span>编辑</span>
@@ -150,6 +156,28 @@
           <div class="prose-wrap">
             <div v-if="detail.meta.hasSensitiveHint" class="alert-box warn">
               该笔记包含疑似敏感信息软警告（本地可正常阅读使用，对外分享或推外部 Git 时会触发红灯提醒）。
+            </div>
+            <div
+              v-if="
+                (detail.meta.relatedBricks && detail.meta.relatedBricks.length > 0) ||
+                (detail.meta.tags && detail.meta.tags.length > 0) ||
+                (detail.meta.stack && detail.meta.stack.length > 0)
+              "
+              class="knowledge-link-bar"
+            >
+              <button
+                v-for="bid in detail.meta.relatedBricks || []"
+                :key="bid"
+                type="button"
+                class="knowledge-jump-pill"
+                title="点击跳转到关联的代码轮子"
+                @click="$emit('jump-brick', bid)"
+              >
+                <LineIcon name="blocks" :size="12" />
+                <span>{{ bid }} →</span>
+              </button>
+              <span v-for="st in detail.meta.stack || []" :key="`s-${st}`" class="badge">{{ st }}</span>
+              <span v-for="tg in detail.meta.tags || []" :key="`t-${tg}`" class="badge">{{ tg }}</span>
             </div>
             <div class="md-body" v-html="noteHtml" />
           </div>
@@ -193,26 +221,33 @@ import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatNoteTopic, formatSecurityRule } from "../utils/i18nLabels.js";
 import { renderMarkdown } from "../utils/markdown.js";
 import LineIcon from "./icons/LineIcon.vue";
+import type { NoteDraftSeed } from "./VaultView.vue";
 
 const props = defineProps<{
   focusTargetId?: string | null;
+  focusSeq?: number;
+  draftSeed?: (NoteDraftSeed & { seq: number }) | null;
 }>();
 
 const emit = defineEmits<{
   (e: "refresh-status"): void;
   (e: "notify", msg: string, isError?: boolean): void;
+  (e: "jump-brick", id: string): void;
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const query = ref("");
+const isComposing = ref(false);
 const topic = ref("");
 const notes = ref<NoteMeta[]>([]);
 const selectedId = ref<string | null>(null);
 const detail = ref<{ meta: NoteMeta; content: string; filePath: string } | null>(null);
 const editing = ref(false);
+const copiedMarkdown = ref(false);
 const pendingWarnings = ref<SensitiveWarning[]>([]);
 let searchTimer: number | undefined;
+let copyTimer: number | undefined;
 
 const form = reactive({
   id: "",
@@ -240,11 +275,41 @@ function clearSelection() {
   selectedId.value = null;
 }
 
-function onQueryInput() {
+function onQueryInput(val: string) {
+  query.value = val;
+  if (isComposing.value) return;
   if (searchTimer) window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => {
     void reload();
   }, 180);
+}
+
+function onCompositionEnd(val: string) {
+  isComposing.value = false;
+  query.value = val;
+  if (searchTimer) window.clearTimeout(searchTimer);
+  void reload();
+}
+
+function onEnterSearch() {
+  if (isComposing.value) return;
+  if (searchTimer) window.clearTimeout(searchTimer);
+  void reload();
+}
+
+async function copyNoteMarkdown() {
+  if (!detail.value) return;
+  try {
+    await navigator.clipboard.writeText(detail.value.content);
+    copiedMarkdown.value = true;
+    if (copyTimer) window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => {
+      copiedMarkdown.value = false;
+    }, 1500);
+    notify("已复制笔记 Markdown 全文");
+  } catch {
+    notify("剪贴板写入失败", true);
+  }
 }
 
 async function reload() {
@@ -343,11 +408,33 @@ async function removeNote() {
 }
 
 watch(
-  () => props.focusTargetId,
-  (id) => {
+  [() => props.focusTargetId, () => props.focusSeq],
+  ([id]) => {
     if (id) {
       void selectNote(id);
     }
+  },
+  { immediate: true }
+);
+
+watch(
+  () => props.draftSeed?.seq,
+  () => {
+    const seed = props.draftSeed;
+    if (!seed) return;
+    selectedId.value = null;
+    editing.value = true;
+    Object.assign(form, {
+      id: seed.id,
+      title: seed.title,
+      summary: seed.summary,
+      tagsText: (seed.tags || []).join(", "),
+      stackText: "",
+      aliasesText: "",
+      symptomsText: "",
+      relatedBricksText: "",
+      content: seed.content
+    });
   },
   { immediate: true }
 );
@@ -358,5 +445,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (searchTimer) window.clearTimeout(searchTimer);
+  if (copyTimer) window.clearTimeout(copyTimer);
 });
 </script>

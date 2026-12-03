@@ -110,25 +110,38 @@
             :external-jump="vaultJump"
             @refresh-status="refreshStatus"
             @notify="showToast"
+            @draft-note="onDraftNoteFromVault"
           />
           <BricksView
             v-else-if="activeTab === 'bricks'"
             :focus-target-id="brickTargetId"
+            :focus-seq="brickJumpSeq"
             @refresh-status="refreshStatus"
             @notify="showToast"
+            @jump-note="onJumpNote"
           />
           <NotesView
             v-else-if="activeTab === 'notes'"
             :focus-target-id="noteTargetId"
+            :focus-seq="noteJumpSeq"
+            :draft-seed="noteDraftSeed"
             @refresh-status="refreshStatus"
             @notify="showToast"
+            @jump-brick="onJumpBrick"
           />
           <AiGatewayView
             v-else-if="activeTab === 'ai'"
             @notify="showToast"
             @catalog-updated="gatewayModelCount = $event"
           />
-          <ExportView v-else @refresh-status="refreshStatus" @notify="showToast" />
+          <ExportView
+            v-else
+            @refresh-status="refreshStatus"
+            @notify="showToast"
+            @jump-vault="onJumpVault"
+            @jump-brick="onJumpBrick"
+            @jump-note="onJumpNote"
+          />
         </section>
       </main>
     </div>
@@ -160,7 +173,7 @@ import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ExportView from "./components/ExportView.vue";
 import LineIcon from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
-import VaultView from "./components/VaultView.vue";
+import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
 import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
@@ -184,7 +197,10 @@ const toastIsError = ref(false);
 const globalSearchOpen = ref(false);
 const vaultJump = ref<{ id: string; query?: string; locator?: string; seq: number } | null>(null);
 const noteTargetId = ref<string | null>(null);
+const noteJumpSeq = ref(0);
+const noteDraftSeed = ref<(NoteDraftSeed & { seq: number }) | null>(null);
 const brickTargetId = ref<string | null>(null);
+const brickJumpSeq = ref(0);
 const gatewayModelCount = ref<number | null>(null);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
@@ -236,19 +252,28 @@ async function refreshStatus() {
     .catch(() => {});
 }
 
-function onJumpVault(payload: { id: string; query: string; locator?: string }) {
+function onJumpVault(payload: { id: string; query?: string; locator?: string }) {
   activeTab.value = "vault";
-  vaultJump.value = { ...payload, seq: ++jumpSeq };
+  vaultJump.value = { id: payload.id, query: payload.query ?? "", locator: payload.locator, seq: ++jumpSeq };
 }
 
 function onJumpNote(id: string) {
-  activeTab.value = "notes";
+  noteDraftSeed.value = null;
   noteTargetId.value = id;
+  noteJumpSeq.value = ++jumpSeq;
+  activeTab.value = "notes";
 }
 
 function onJumpBrick(id: string) {
-  activeTab.value = "bricks";
   brickTargetId.value = id;
+  brickJumpSeq.value = ++jumpSeq;
+  activeTab.value = "bricks";
+}
+
+function onDraftNoteFromVault(seed: NoteDraftSeed) {
+  noteTargetId.value = null;
+  noteDraftSeed.value = { ...seed, seq: ++jumpSeq };
+  activeTab.value = "notes";
 }
 
 function onGlobalKeyDown(e: KeyboardEvent) {

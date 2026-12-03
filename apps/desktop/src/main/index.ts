@@ -58,12 +58,14 @@ import {
   listNotes,
   listVaultCustomFolders,
   listVaultFiles,
+  listWatchedFolders,
   publishBrick,
   readFileChunk,
   reconcileDiskAssetsToDb,
   refreshVaultHealth,
   relocateVaultFile,
   relocateVaultFileSmart,
+  removeWatchedFolder,
   saveAiGatewayConfig,
   saveCompanionNote,
   saveCustomOpener,
@@ -710,6 +712,12 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload) => createVaultCustomFolder(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.FOLDERS_DELETE, (key) => deleteVaultCustomFolder(MYVIBE_HOME, key));
+  handleIpc(IPC_CHANNELS.WATCHED_FOLDERS_LIST, () => listWatchedFolders(MYVIBE_HOME));
+  handleIpc(IPC_CHANNELS.WATCHED_FOLDERS_REMOVE, (dirPath) => {
+    const res = removeWatchedFolder(MYVIBE_HOME, dirPath);
+    vaultWatcher?.refreshWatchers();
+    return res;
+  });
 
   // --- 统一多模态大模型网关（Magpie / OpenAI Compatible） ---
   handleIpc(IPC_CHANNELS.AI_GET_CONFIG, () => getAiGatewayConfig(MYVIBE_HOME));

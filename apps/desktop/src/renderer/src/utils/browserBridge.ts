@@ -61,6 +61,8 @@ export function ensureBrowserBridge(): void {
     listFolders: () => postBridge(IPC_CHANNELS.FOLDERS_LIST),
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),
     deleteFolder: (key) => postBridge(IPC_CHANNELS.FOLDERS_DELETE, key),
+    listWatchedFolders: () => postBridge(IPC_CHANNELS.WATCHED_FOLDERS_LIST),
+    removeWatchedFolder: (dirPath) => postBridge(IPC_CHANNELS.WATCHED_FOLDERS_REMOVE, dirPath),
 
     getAiConfig: () => postBridge(IPC_CHANNELS.AI_GET_CONFIG),
     saveAiConfig: (patch) => postBridge(IPC_CHANNELS.AI_SAVE_CONFIG, patch),

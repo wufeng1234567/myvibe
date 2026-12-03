@@ -86,6 +86,11 @@
                 <span v-if="hasRemarkOrTag" class="remark-dot" style="margin-left: auto" />
               </button>
 
+              <button type="button" class="action-menu-item" @click="runMenuAction(() => $emit('distill-note'))">
+                <LineIcon name="book" :size="14" />
+                <span>提炼为经验笔记</span>
+              </button>
+
               <div class="action-menu-sep" />
 
               <button
@@ -222,6 +227,7 @@ const emit = defineEmits<{
   (e: "save-companion"): void;
   (e: "load-chunk", chunkIndex: number): void;
   (e: "analyze-multimodal", modelId?: string): void;
+  (e: "distill-note"): void;
   (e: "update:inlineDraft", value: string): void;
   (e: "update:companionDraft", value: string): void;
   (e: "update:companionTagsText", value: string): void;

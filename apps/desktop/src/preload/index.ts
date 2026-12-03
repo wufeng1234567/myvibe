@@ -75,6 +75,8 @@ const api = {
   createFolder: (...args: IpcContract[typeof IPC_CHANNELS.FOLDERS_CREATE]["args"]) =>
     invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),
   deleteFolder: (key: string) => invokeIpc(IPC_CHANNELS.FOLDERS_DELETE, key),
+  listWatchedFolders: () => invokeIpc(IPC_CHANNELS.WATCHED_FOLDERS_LIST),
+  removeWatchedFolder: (dirPath: string) => invokeIpc(IPC_CHANNELS.WATCHED_FOLDERS_REMOVE, dirPath),
 
   // AI Multimodal Gateway
   getAiConfig: () => invokeIpc(IPC_CHANNELS.AI_GET_CONFIG),

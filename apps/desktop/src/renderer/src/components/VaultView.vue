@@ -61,6 +61,7 @@
       @save-companion="saveCompanion"
       @load-chunk="loadFullChunk"
       @analyze-multimodal="runMultimodalAnalyze"
+      @distill-note="distillCurrentToNote"
     />
 
     <VaultIngestModal
@@ -140,6 +141,14 @@ import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
 import NewTextFileModal from "./vault/NewTextFileModal.vue";
 import NewFolderModal from "./vault/NewFolderModal.vue";
 
+export interface NoteDraftSeed {
+  id: string;
+  title: string;
+  summary: string;
+  tags: string[];
+  content: string;
+}
+
 const props = defineProps<{
   externalJump?: { id: string; query?: string; locator?: string; seq: number } | null;
 }>();
@@ -147,6 +156,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "refresh-status"): void;
   (e: "notify", msg: string, isError?: boolean): void;
+  (e: "draft-note", seed: NoteDraftSeed): void;
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
@@ -570,6 +580,48 @@ async function loadVisionModels() {
   } catch {
     // 网关未启动时静默降级
   }
+}
+
+function distillCurrentToNote() {
+  if (!detail.value) return;
+  const { asset, companionMarkdown, inlineContent, chunks } = detail.value;
+  const rawName = asset.title.replace(/^.*\//, "");
+  const baseTitle = rawName.replace(/\.[^.]+$/, "") || rawName;
+  const asciiSlug = baseTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  const slug = asciiSlug && asciiSlug.length >= 3 ? asciiSlug : `vault-${Date.now().toString(36).slice(-5)}`;
+  const bodySeed = (
+    companionMarkdown.trim() ||
+    (inlineContent || "").trim().slice(0, 1200) ||
+    chunks[0]?.preview ||
+    ""
+  ).trim();
+  const summary =
+    asset.companionPreview.trim() ||
+    asset.summary.trim() ||
+    `提炼自文件《${asset.title}》的核心要点`;
+
+  const lines = [
+    `# ${baseTitle}`,
+    "",
+    `> 来源文件：\`${asset.title}\`（\`${asset.resolvedPath}\`）`,
+    "",
+    "## 核心要点",
+    "",
+    bodySeed || "- 待补充提炼结论",
+    ""
+  ];
+
+  emit("draft-note", {
+    id: `refs/${slug}`,
+    title: baseTitle,
+    summary,
+    tags: [...(asset.tags || [])],
+    content: lines.join("\n")
+  });
 }
 
 async function openInSystem(id: string) {

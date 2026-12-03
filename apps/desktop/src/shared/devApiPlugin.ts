@@ -174,6 +174,8 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),
             [IPC_CHANNELS.FOLDERS_CREATE]: (payload) => core.createVaultCustomFolder(root, payload),
             [IPC_CHANNELS.FOLDERS_DELETE]: (key) => core.deleteVaultCustomFolder(root, key),
+            [IPC_CHANNELS.WATCHED_FOLDERS_LIST]: () => core.listWatchedFolders(root),
+            [IPC_CHANNELS.WATCHED_FOLDERS_REMOVE]: (dirPath) => core.removeWatchedFolder(root, dirPath),
             [IPC_CHANNELS.AI_GET_CONFIG]: () => core.getAiGatewayConfig(root),
             [IPC_CHANNELS.AI_SAVE_CONFIG]: (patch) => {
               core.clearGatewayCatalogCache();

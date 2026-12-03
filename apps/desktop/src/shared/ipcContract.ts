@@ -29,6 +29,7 @@ import type {
   VaultMultimodalAnalyzeResult,
   VaultSearchHit,
   VaultSubKind,
+  WatchedVaultFolder,
   WorkbenchStatus
 } from "@myvibe/core";
 
@@ -55,6 +56,8 @@ export const IPC_CHANNELS = {
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
   FOLDERS_DELETE: "folders:delete",
+  WATCHED_FOLDERS_LIST: "watchedFolders:list",
+  WATCHED_FOLDERS_REMOVE: "watchedFolders:remove",
   AI_GET_CONFIG: "ai:getConfig",
   AI_SAVE_CONFIG: "ai:saveConfig",
   AI_LIST_MODELS: "ai:listModels",
@@ -250,6 +253,14 @@ export interface IpcContract {
   [IPC_CHANNELS.FOLDERS_DELETE]: {
     args: [key: string];
     result: { deleted: boolean; removedCount: number };
+  };
+  [IPC_CHANNELS.WATCHED_FOLDERS_LIST]: {
+    args: [];
+    result: WatchedVaultFolder[];
+  };
+  [IPC_CHANNELS.WATCHED_FOLDERS_REMOVE]: {
+    args: [dirPath: string];
+    result: { removed: boolean };
   };
   [IPC_CHANNELS.AI_GET_CONFIG]: {
     args: [];
