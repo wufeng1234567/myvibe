@@ -429,7 +429,7 @@ watch(
       title: seed.title,
       summary: seed.summary,
       tagsText: (seed.tags || []).join(", "),
-      stackText: "",
+      stackText: (seed.stack || []).join(", "),
       aliasesText: "",
       symptomsText: "",
       relatedBricksText: "",

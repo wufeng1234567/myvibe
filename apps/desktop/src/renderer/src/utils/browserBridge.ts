@@ -69,6 +69,8 @@ export function ensureBrowserBridge(): void {
     listGatewayModels: (opts) => postBridge(IPC_CHANNELS.AI_LIST_MODELS, opts),
     chatWithGateway: (req) => postBridge(IPC_CHANNELS.AI_CHAT, req),
     analyzeVaultMultimodal: (payload) => postBridge(IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL, payload),
+    summarizeVaultWithAi: (payload) => postBridge(IPC_CHANNELS.VAULT_AI_SUMMARIZE, payload),
+    distillVaultToNoteWithAi: (payload) => postBridge(IPC_CHANNELS.VAULT_AI_DISTILL_NOTE, payload),
 
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),

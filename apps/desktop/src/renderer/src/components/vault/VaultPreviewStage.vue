@@ -239,7 +239,7 @@
       @input="$emit('update:inlineDraft', ($event.target as HTMLTextAreaElement).value)"
     />
 
-    <!-- 2. 分段只读文本浏览态（支持完整分页高亮与自动加载命中分段） -->
+    <!-- 2. 分段只读文本浏览态（支持完整分页高亮、多模态 Markdown 富渲染与一键复制） -->
     <div v-else-if="viewMode === 'chunks'" ref="highlightHostRef" class="chunk-scroll-box">
       <div
         v-for="chunk in detail.chunks"
@@ -249,9 +249,25 @@
       >
         <div class="card-top">
           <span class="badge">{{ chunk.locator }}</span>
-          <span class="meta-line" style="margin-top: 0">约 {{ chunk.tokenEstimate }} 词元</span>
+          <div class="chunk-card-actions">
+            <span class="meta-line" style="margin-top: 0">约 {{ chunk.tokenEstimate }} 词元</span>
+            <button
+              type="button"
+              class="gateway-copy-btn"
+              title="复制该段全文"
+              @click.stop="copyChunkText(chunk)"
+            >
+              <LineIcon :name="copiedChunkIdx === chunk.chunkIndex ? 'check' : 'clipboard'" :size="12" />
+              <span>{{ copiedChunkIdx === chunk.chunkIndex ? '已复制' : '复制全文' }}</span>
+            </button>
+          </div>
         </div>
-        <div class="meta-line chunk-text-line">
+        <div
+          v-if="activeChunkIndex === chunk.chunkIndex && chunk.locator.startsWith('多模态解析')"
+          class="md-body chunk-md-body"
+          v-html="renderMarkdown(activeChunkText)"
+        />
+        <div v-else class="meta-line chunk-text-line">
           {{ activeChunkIndex === chunk.chunkIndex ? activeChunkText : chunk.preview }}
         </div>
       </div>
@@ -502,6 +518,7 @@ const props = withDefaults(
     saveState?: "idle" | "saving" | "saved";
     isDirty?: boolean;
     analyzingMultimodal?: boolean;
+    multimodalDoneSeq?: number;
     visionModels?: GatewayModelInfo[];
     defaultVisionModel?: string;
     inlineDraft: string;
@@ -515,6 +532,7 @@ const props = withDefaults(
     saveState: "idle",
     isDirty: false,
     analyzingMultimodal: false,
+    multimodalDoneSeq: 0,
     visionModels: () => [],
     defaultVisionModel: ""
   }
@@ -556,6 +574,8 @@ const localFindQuery = ref(props.searchQuery || "");
 const findComposing = ref(false);
 const matchMarks = ref<HTMLElement[]>([]);
 const activeMatchIdx = ref(0);
+const copiedChunkIdx = ref<number | null>(null);
+let chunkCopyTimer: number | undefined;
 
 const previewKind = computed(() => props.detail.preview?.kind || "fallback");
 const isSvgAsset = computed(() => props.detail.asset.ext.toLowerCase() === ".svg");
@@ -720,6 +740,27 @@ function openChunksView() {
   viewMode.value = "chunks";
   if (props.detail.chunks.length > 0 && props.activeChunkIndex === null) {
     emit("load-chunk", props.detail.chunks[0].chunkIndex);
+  }
+}
+
+async function copyChunkText(chunk: { chunkIndex: number; preview: string }) {
+  try {
+    let text =
+      props.activeChunkIndex === chunk.chunkIndex && props.activeChunkText
+        ? props.activeChunkText
+        : "";
+    if (!text) {
+      const full = await window.myvibe.readFileChunk(props.detail.asset.id, chunk.chunkIndex);
+      text = full.rawText || chunk.preview;
+    }
+    await navigator.clipboard.writeText(text);
+    copiedChunkIdx.value = chunk.chunkIndex;
+    if (chunkCopyTimer) window.clearTimeout(chunkCopyTimer);
+    chunkCopyTimer = window.setTimeout(() => {
+      copiedChunkIdx.value = null;
+    }, 1500);
+  } catch {
+    // 剪贴板失败静默兜底
   }
 }
 
@@ -917,24 +958,35 @@ watch(
 watch(
   () => props.detail.asset.id,
   () => {
-    const autoShowOcrChunks =
+    const autoShowParsedChunks =
       previewKind.value === "image" &&
       !isSvgAsset.value &&
       props.detail.chunks.length > 0 &&
       Boolean(props.searchQuery.trim());
-    viewMode.value = autoShowOcrChunks ? "chunks" : "rich";
+    viewMode.value = autoShowParsedChunks ? "chunks" : "rich";
     activeSheetIdx.value = 0;
     visibleLineLimit.value = INITIAL_LINE_LIMIT;
     activeTocIdx.value = 0;
     localFindQuery.value = props.searchQuery || "";
     activePdfPage.value = parsePageFromLocator(props.matchedLocator) || pdfHitPages.value[0]?.page || 1;
-    if (autoShowOcrChunks) {
+    if (autoShowParsedChunks) {
       emit("load-chunk", 0);
     }
     void extractDomHeadings();
     void refreshStageHighlights(true);
   },
   { immediate: true }
+);
+
+watch(
+  () => props.multimodalDoneSeq,
+  (seq, prev) => {
+    if (!seq || seq === prev) return;
+    if (props.detail.chunks.length > 0) {
+      viewMode.value = "chunks";
+      emit("load-chunk", 0);
+    }
+  }
 );
 
 watch([viewMode, activeSheetIdx, visibleLineLimit, () => props.activeChunkText, () => props.editingInline, markdownHtml, () => props.detail.preview?.html], () => {
@@ -965,6 +1017,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onWindowKeyDown);
+  if (chunkCopyTimer) window.clearTimeout(chunkCopyTimer);
 });
 
 function toColumnLetters(index: number): string {

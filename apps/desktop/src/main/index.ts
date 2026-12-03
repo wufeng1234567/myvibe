@@ -33,6 +33,7 @@ import {
   deleteNote,
   deleteVaultCustomFolder,
   deleteVaultFile,
+  distillVaultFileToNoteWithAi,
   ensureNotesInitialized,
   ensureRepoInitialized,
   expandVaultInputPaths,
@@ -73,6 +74,7 @@ import {
   saveNote,
   searchVault,
   startVaultFolderWatcher,
+  summarizeVaultFileWithAi,
   type VaultAsset,
   type VaultFolderWatcherHandle
 } from "@myvibe/core";
@@ -729,6 +731,12 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.AI_CHAT, (req) => invokeGatewayChat(MYVIBE_HOME, req));
   handleIpc(IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL, (payload) =>
     analyzeVaultFileWithMultimodal(MYVIBE_HOME, payload)
+  );
+  handleIpc(IPC_CHANNELS.VAULT_AI_SUMMARIZE, (payload) =>
+    summarizeVaultFileWithAi(MYVIBE_HOME, payload)
+  );
+  handleIpc(IPC_CHANNELS.VAULT_AI_DISTILL_NOTE, (payload) =>
+    distillVaultFileToNoteWithAi(MYVIBE_HOME, payload)
   );
 
   // --- 剪贴板与自定义打开程序 ---

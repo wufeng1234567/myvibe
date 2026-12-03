@@ -36,6 +36,9 @@
       :save-state="savingInlineState"
       :is-dirty="inlineDraft !== savedInlineBaseline"
       :analyzing-multimodal="analyzingMultimodal"
+      :multimodal-done-seq="multimodalDoneSeq"
+      :ai-summarizing="aiSummarizing"
+      :ai-distilling="aiDistilling"
       :vision-models="visionModels"
       :default-vision-model="defaultVisionModel"
       :inline-draft="inlineDraft"
@@ -61,6 +64,8 @@
       @save-companion="saveCompanion"
       @load-chunk="loadFullChunk"
       @analyze-multimodal="runMultimodalAnalyze"
+      @ai-summarize="runAiSummarize"
+      @ai-distill-note="runAiDistillToNote"
       @distill-note="distillCurrentToNote"
     />
 
@@ -146,6 +151,7 @@ export interface NoteDraftSeed {
   title: string;
   summary: string;
   tags: string[];
+  stack?: string[];
   content: string;
 }
 
@@ -177,6 +183,9 @@ const companionTagsText = ref("");
 const activeChunkIndex = ref<number | null>(null);
 const activeChunkText = ref("");
 const analyzingMultimodal = ref(false);
+const multimodalDoneSeq = ref(0);
+const aiSummarizing = ref(false);
+const aiDistilling = ref(false);
 const visionModels = ref<GatewayModelInfo[]>([]);
 const defaultVisionModel = ref("");
 let inlineAutoSaveTimer: number | undefined;
@@ -561,9 +570,57 @@ async function runMultimodalAnalyze(modelId?: string) {
     if (!res) return;
     await selectItem(id, activeMatchedLocator.value);
     await reloadList();
+    multimodalDoneSeq.value += 1;
+    await loadFullChunk(0);
     notify(`多模态解析完成（${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s），已提取 ${res.charCount} 字并建立索引`);
   } finally {
     analyzingMultimodal.value = false;
+  }
+}
+
+async function runAiSummarize() {
+  if (!detail.value || aiSummarizing.value) return;
+  const id = detail.value.asset.id;
+  aiSummarizing.value = true;
+  try {
+    const res = await runWithErrorToast(notify, () =>
+      window.myvibe.summarizeVaultWithAi({ id, save: false })
+    );
+    if (!res) return;
+    const existingTags = companionTagsText.value
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const mergedTags = [...new Set([...existingTags, ...res.tags])];
+    companionTagsText.value = mergedTags.join(", ");
+    companionDraft.value = res.companionMarkdown;
+    notify(`已由 ${res.model} 提炼标签与摘要，确认后点击「保存」生效`);
+  } finally {
+    aiSummarizing.value = false;
+  }
+}
+
+async function runAiDistillToNote() {
+  if (!detail.value || aiDistilling.value) return;
+  const id = detail.value.asset.id;
+  aiDistilling.value = true;
+  try {
+    notify("正在调用网关提炼四层经验笔记…");
+    const draft = await runWithErrorToast(notify, () =>
+      window.myvibe.distillVaultToNoteWithAi({ id })
+    );
+    if (!draft) return;
+    emit("draft-note", {
+      id: draft.id,
+      title: draft.title,
+      summary: draft.summary,
+      tags: draft.tags,
+      stack: draft.stack,
+      content: draft.content
+    });
+    notify(`已由 ${draft.model} 生成经验笔记草稿，请核对后保存`);
+  } finally {
+    aiDistilling.value = false;
   }
 }
 

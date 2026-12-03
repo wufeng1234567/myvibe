@@ -18,6 +18,7 @@ import {
   createVaultTextFile,
   deleteVaultCustomFolder,
   deleteVaultFile,
+  distillVaultFileToNoteWithAi,
   exportMyVibeBundle,
   extractFileInBackground,
   fetchGatewayModels,
@@ -48,7 +49,8 @@ import {
   saveCustomOpener,
   saveLightTextContent,
   saveNote,
-  searchVault
+  searchVault,
+  summarizeVaultFileWithAi
 } from "../src/index.js";
 
 const tempDirs: string[] = [];
@@ -838,6 +840,29 @@ describe("@myvibe/core v0.1.0", () => {
         req.on("data", (c: Buffer) => chunks.push(c));
         req.on("end", () => {
           lastChatBody = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+          const promptJson = JSON.stringify(lastChatBody.messages || []);
+          let replyText = "# 发票架构图解析\n包含多模态关键凭证 `GatewayVisionToken771`。";
+          if (promptJson.includes("companionMarkdown")) {
+            replyText = [
+              "```json",
+              JSON.stringify({
+                summary: "自动归纳发票架构核心凭证摘要",
+                tags: ["发票", "架构图", "AI提炼"],
+                companionMarkdown: "- 凭证：GatewayVisionToken771\n- 状态：已核验"
+              }),
+              "```"
+            ].join("\n");
+          } else if (promptJson.includes("lowercase-ascii-slug")) {
+            replyText = JSON.stringify({
+              topic: "patterns",
+              slug: "Gateway Vision Flow!!",
+              title: "多模态文档索引方案",
+              summary: "利用统一网关完成非文本识别与全文检索闭环",
+              tags: ["multimodal", "fts5"],
+              stack: ["TypeScript", "SQLite"],
+              content: "# 多模态文档索引方案\n\n## 核心设计\n- 图片转 DataURL 送入网关"
+            });
+          }
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(
             JSON.stringify({
@@ -846,7 +871,7 @@ describe("@myvibe/core v0.1.0", () => {
                 {
                   message: {
                     role: "assistant",
-                    content: "# 发票架构图解析\n包含多模态关键凭证 `GatewayVisionToken771`。"
+                    content: replyText
                   }
                 }
               ],
@@ -946,6 +971,25 @@ describe("@myvibe/core v0.1.0", () => {
       const hits = searchVault(root, { query: "GatewayVisionToken771" });
       assert.equal(hits.length, 1);
       assert.equal(hits[0].id, imgAsset.id);
+
+      // AI 摘要/标签提炼（验证 Markdown JSON 围栏容错与持久化写入）
+      const aiSum = await summarizeVaultFileWithAi(root, {
+        id: imgAsset.id,
+        save: true
+      });
+      assert.deepEqual(aiSum.tags, ["发票", "架构图", "AI提炼"]);
+      assert.equal(aiSum.saved, true);
+      const compAfter = getCompanionNote(root, imgAsset.id);
+      assert.ok(compAfter.markdown.includes("GatewayVisionToken771"));
+
+      // AI 经验笔记提炼（验证专题、slug 纯 ASCII 规范化与来源引用）
+      const aiNote = await distillVaultFileToNoteWithAi(root, {
+        id: imgAsset.id
+      });
+      assert.equal(aiNote.id, "patterns/gateway-vision-flow");
+      assert.equal(aiNote.topic, "patterns");
+      assert.deepEqual(aiNote.stack, ["TypeScript", "SQLite"]);
+      assert.ok(aiNote.content.includes(pngPath));
     } finally {
       server.close();
       clearGatewayCatalogCache();

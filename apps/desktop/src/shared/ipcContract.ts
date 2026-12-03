@@ -15,6 +15,7 @@ import type {
   GatewayChatRequest,
   GatewayChatResponse,
   NoteMeta,
+  NoteTopic,
   OutboundSecurityReport,
   PublishBrickPayload,
   PublishBrickResult,
@@ -22,11 +23,14 @@ import type {
   SaveNoteResult,
   SmartRelocateResult,
   SourceMode,
+  VaultAiNoteDraft,
+  VaultAiSummaryResult,
   VaultAsset,
   VaultFileDetail,
   VaultHealthReport,
   VaultListFilters,
   VaultMultimodalAnalyzeResult,
+  VaultMultimodalMode,
   VaultSearchHit,
   VaultSubKind,
   WatchedVaultFolder,
@@ -63,6 +67,8 @@ export const IPC_CHANNELS = {
   AI_LIST_MODELS: "ai:listModels",
   AI_CHAT: "ai:chat",
   VAULT_ANALYZE_MULTIMODAL: "vault:analyzeMultimodal",
+  VAULT_AI_SUMMARIZE: "vault:aiSummarize",
+  VAULT_AI_DISTILL_NOTE: "vault:aiDistillNote",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -279,8 +285,16 @@ export interface IpcContract {
     result: GatewayChatResponse;
   };
   [IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL]: {
-    args: [payload: { id: string; model?: string; prompt?: string }];
+    args: [payload: { id: string; model?: string; mode?: VaultMultimodalMode; prompt?: string; maxPages?: number }];
     result: VaultMultimodalAnalyzeResult;
+  };
+  [IPC_CHANNELS.VAULT_AI_SUMMARIZE]: {
+    args: [payload: { id: string; model?: string; save?: boolean }];
+    result: VaultAiSummaryResult;
+  };
+  [IPC_CHANNELS.VAULT_AI_DISTILL_NOTE]: {
+    args: [payload: { id: string; model?: string; preferredTopic?: NoteTopic }];
+    result: VaultAiNoteDraft;
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];

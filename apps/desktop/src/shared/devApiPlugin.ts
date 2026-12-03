@@ -185,6 +185,10 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.AI_CHAT]: (req) => core.invokeGatewayChat(root, req),
             [IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL]: (payload) =>
               core.analyzeVaultFileWithMultimodal(root, payload),
+            [IPC_CHANNELS.VAULT_AI_SUMMARIZE]: (payload) =>
+              core.summarizeVaultFileWithAi(root, payload),
+            [IPC_CHANNELS.VAULT_AI_DISTILL_NOTE]: (payload) =>
+              core.distillVaultFileToNoteWithAi(root, payload),
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,

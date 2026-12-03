@@ -90,6 +90,12 @@ const api = {
   analyzeVaultMultimodal: (
     payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL>>[1]
   ) => invokeIpc(IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL, payload),
+  summarizeVaultWithAi: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.VAULT_AI_SUMMARIZE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.VAULT_AI_SUMMARIZE, payload),
+  distillVaultToNoteWithAi: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.VAULT_AI_DISTILL_NOTE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.VAULT_AI_DISTILL_NOTE, payload),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),

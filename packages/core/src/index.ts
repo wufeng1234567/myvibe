@@ -154,4 +154,8 @@ export {
   parseModelPricing
 } from "./ai/magpieGateway.js";
 export { renderPdfPagesAsPngDataUrls } from "./ai/pdfRasterizer.js";
-export { analyzeVaultFileWithMultimodal } from "./vault/vaultMultimodal.js";
+export {
+  analyzeVaultFileWithMultimodal,
+  distillVaultFileToNoteWithAi,
+  summarizeVaultFileWithAi
+} from "./vault/vaultMultimodal.js";

@@ -91,6 +91,16 @@
                 <span>提炼为经验笔记</span>
               </button>
 
+              <button
+                type="button"
+                class="action-menu-item"
+                :disabled="aiDistilling"
+                @click="runMenuAction(() => $emit('ai-distill-note'))"
+              >
+                <LineIcon name="sparkles" :size="14" />
+                <span>{{ aiDistilling ? 'AI 提炼中…' : 'AI 智能提炼笔记' }}</span>
+              </button>
+
               <div class="action-menu-sep" />
 
               <button
@@ -117,6 +127,7 @@
           :save-state="saveState"
           :is-dirty="isDirty"
           :analyzing-multimodal="analyzingMultimodal"
+          :multimodal-done-seq="multimodalDoneSeq"
           :vision-models="visionModels"
           :default-vision-model="defaultVisionModel"
           :inline-draft="inlineDraft"
@@ -134,8 +145,20 @@
       <div v-if="remarkModalOpen" class="modal-mask" @click.self="remarkModalOpen = false">
         <div class="modal-card">
           <div class="section-bar" style="margin-bottom: 10px">
-            <h3 style="margin: 0; font-size: 15px">文件标签与检索备注</h3>
-            <span class="meta-line" style="margin-top: 0">可用于检索无文字的图片或扫描件</span>
+            <div>
+              <h3 style="margin: 0; font-size: 15px">文件标签与检索备注</h3>
+              <span class="meta-line" style="margin-top: 2px; display: block">可用于检索无文字的图片或扫描件</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :disabled="aiSummarizing"
+              title="调用 Magpie 网关自动提取检索标签与内容摘要"
+              @click="$emit('ai-summarize')"
+            >
+              <LineIcon name="sparkles" :size="13" />
+              <span>{{ aiSummarizing ? 'AI 提炼中…' : 'AI 提炼标签与摘要' }}</span>
+            </button>
           </div>
           <div class="form-stack">
             <div class="field-group">
@@ -197,6 +220,9 @@ const props = withDefaults(
     saveState?: "idle" | "saving" | "saved";
     isDirty?: boolean;
     analyzingMultimodal?: boolean;
+    multimodalDoneSeq?: number;
+    aiSummarizing?: boolean;
+    aiDistilling?: boolean;
     visionModels?: GatewayModelInfo[];
     defaultVisionModel?: string;
     inlineDraft: string;
@@ -227,6 +253,8 @@ const emit = defineEmits<{
   (e: "save-companion"): void;
   (e: "load-chunk", chunkIndex: number): void;
   (e: "analyze-multimodal", modelId?: string): void;
+  (e: "ai-summarize"): void;
+  (e: "ai-distill-note"): void;
   (e: "distill-note"): void;
   (e: "update:inlineDraft", value: string): void;
   (e: "update:companionDraft", value: string): void;

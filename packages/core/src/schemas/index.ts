@@ -358,12 +358,36 @@ export interface GatewayChatResponse {
   latencyMs: number;
 }
 
+export type VaultMultimodalMode = "transcribe" | "summary" | "structured";
+
 export interface VaultMultimodalAnalyzeResult {
   asset: VaultAsset;
   model: string;
   content: string;
   charCount: number;
   chunkCount: number;
+  latencyMs: number;
+}
+
+export interface VaultAiSummaryResult {
+  assetId: string;
+  model: string;
+  summary: string;
+  tags: string[];
+  companionMarkdown: string;
+  latencyMs: number;
+  saved: boolean;
+}
+
+export interface VaultAiNoteDraft {
+  id: string;
+  topic: NoteTopic;
+  title: string;
+  summary: string;
+  tags: string[];
+  stack: string[];
+  content: string;
+  model: string;
   latencyMs: number;
 }
 
