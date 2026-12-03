@@ -108,6 +108,9 @@
           :search-query="searchQuery"
           :matched-locator="matchedLocator"
           :editing-inline="editingInline"
+          :is-direct-text="isDirectText"
+          :save-state="saveState"
+          :is-dirty="isDirty"
           :inline-draft="inlineDraft"
           :active-chunk-index="activeChunkIndex"
           :active-chunk-text="activeChunkText"
@@ -181,6 +184,9 @@ const props = withDefaults(
     matchedLocator?: string;
     stageFullscreen: boolean;
     editingInline: boolean;
+    isDirectText?: boolean;
+    saveState?: "idle" | "saving" | "saved";
+    isDirty?: boolean;
     inlineDraft: string;
     companionDraft: string;
     companionTagsText: string;

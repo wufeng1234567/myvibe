@@ -26,6 +26,9 @@
       :matched-locator="activeMatchedLocator"
       :stage-fullscreen="stageFullscreen"
       :editing-inline="editingInline"
+      :is-direct-text="Boolean(detail && isDirectEditableAsset(detail.asset))"
+      :save-state="savingInlineState"
+      :is-dirty="inlineDraft !== savedInlineBaseline"
       :inline-draft="inlineDraft"
       :companion-draft="companionDraft"
       :companion-tags-text="companionTagsText"
@@ -33,7 +36,7 @@
       :active-chunk-text="activeChunkText"
       @back="clearSelection"
       @toggle-fullscreen="stageFullscreen = !stageFullscreen"
-      @update:inline-draft="inlineDraft = $event"
+      @update:inline-draft="onInlineDraftUpdate"
       @update:companion-draft="companionDraft = $event"
       @update:companion-tags-text="companionTagsText = $event"
       @open-asset="openInSystem"
@@ -111,7 +114,7 @@
  * - 全局监听 `Ctrl+V` / `Cmd+V`（兼容系统资源管理器文件/文件夹复制、文本路径粘贴与内存文件流粘贴）
  * - 协同左侧多维格式/目录分组筛选列表与右侧富格式预览舞台
  */
-import type { CustomOpenerApp, SourceMode, VaultFileDetail } from "@myvibe/core";
+import type { CustomOpenerApp, SourceMode, VaultAsset, VaultFileDetail } from "@myvibe/core";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import VaultDetailPane from "./vault/VaultDetailPane.vue";
@@ -141,10 +144,22 @@ const detail = ref<VaultFileDetail | null>(null);
 const editingInline = ref(false);
 const stageFullscreen = ref(false);
 const inlineDraft = ref("");
+const savedInlineBaseline = ref("");
+const savingInlineState = ref<"idle" | "saving" | "saved">("idle");
 const companionDraft = ref("");
 const companionTagsText = ref("");
 const activeChunkIndex = ref<number | null>(null);
 const activeChunkText = ref("");
+let inlineAutoSaveTimer: number | undefined;
+
+function isDirectEditableAsset(asset: VaultAsset): boolean {
+  return (
+    asset.openMode === "inline_edit" &&
+    asset.indexStatus !== "missing_source" &&
+    !["markdown", "excel", "image"].includes(asset.category) &&
+    asset.fileSize <= 512 * 1024
+  );
+}
 
 const pendingPaths = ref<string[]>([]);
 const pendingFileCount = ref(0);
@@ -162,11 +177,28 @@ const foldersVersion = ref(0);
 let reloadSeq = 0;
 let stopAutoSyncListener: (() => void) | undefined;
 
+function flushPendingInlineSave() {
+  if (inlineAutoSaveTimer) {
+    window.clearTimeout(inlineAutoSaveTimer);
+    inlineAutoSaveTimer = undefined;
+  }
+  if (!detail.value || inlineDraft.value === savedInlineBaseline.value) return;
+  const prevId = detail.value.asset.id;
+  const prevDraft = inlineDraft.value;
+  if (!isDirectEditableAsset(detail.value.asset)) return;
+  savedInlineBaseline.value = prevDraft;
+  void window.myvibe.saveLightText(prevId, prevDraft).catch(() => {});
+}
+
 function clearSelection() {
+  flushPendingInlineSave();
   stageFullscreen.value = false;
   detail.value = null;
   selectedId.value = null;
   activeMatchedLocator.value = "";
+  inlineDraft.value = "";
+  savedInlineBaseline.value = "";
+  savingInlineState.value = "idle";
 }
 
 function clearPendingIngest() {
@@ -191,17 +223,25 @@ async function reloadList() {
 }
 
 async function selectItem(id: string, matchedLocator?: string) {
+  if (selectedId.value && selectedId.value !== id) {
+    flushPendingInlineSave();
+  }
   selectedId.value = id;
   activeMatchedLocator.value = matchedLocator || "";
   editingInline.value = false;
+  savingInlineState.value = "idle";
   activeChunkIndex.value = null;
   activeChunkText.value = "";
   const res = await runWithErrorToast(notify, () => window.myvibe.getVaultDetail(id));
   if (!res) return;
   detail.value = res;
-  inlineDraft.value = res.inlineContent || "";
+  inlineDraft.value = res.inlineContent ?? "";
+  savedInlineBaseline.value = inlineDraft.value;
   companionDraft.value = res.companionMarkdown || "";
   companionTagsText.value = (res.asset.tags || []).join(", ");
+  if (isDirectEditableAsset(res.asset) && !searchQuery.value.trim()) {
+    editingInline.value = true;
+  }
 }
 
 watch(searchQuery, (q) => {
@@ -396,14 +436,64 @@ async function runHealthCheck() {
   notify(`已校验 ${report.checked} 项：${addedPart}更新 ${report.reindexed} 项，断链 ${report.missing} 项`);
 }
 
-async function saveInline() {
+function onInlineDraftUpdate(val: string) {
+  inlineDraft.value = val;
+  if (!detail.value || !isDirectEditableAsset(detail.value.asset)) return;
+  if (savingInlineState.value === "saved") {
+    savingInlineState.value = "idle";
+  }
+  if (inlineAutoSaveTimer) window.clearTimeout(inlineAutoSaveTimer);
+  inlineAutoSaveTimer = window.setTimeout(() => {
+    inlineAutoSaveTimer = undefined;
+    void saveInlineCore(true);
+  }, 900);
+}
+
+async function saveInlineCore(silent: boolean) {
   if (!detail.value) return;
-  const id = detail.value.asset.id;
-  const saved = await runWithErrorToast(notify, () => window.myvibe.saveLightText(id, inlineDraft.value));
-  if (!saved) return;
-  await selectItem(id);
-  await reloadList();
-  notify("文件已保存");
+  const targetId = detail.value.asset.id;
+  const sentContent = inlineDraft.value;
+  if (silent && sentContent === savedInlineBaseline.value) return;
+
+  savingInlineState.value = "saving";
+  const saved = await runWithErrorToast(notify, () => window.myvibe.saveLightText(targetId, sentContent));
+  if (!saved) {
+    savingInlineState.value = "idle";
+    return;
+  }
+
+  savedInlineBaseline.value = sentContent;
+  if (detail.value && detail.value.asset.id === targetId) {
+    detail.value.asset = saved;
+    if (isDirectEditableAsset(saved)) {
+      detail.value.inlineContent = sentContent;
+    } else if (detail.value.preview && typeof detail.value.preview.text === "string") {
+      detail.value.preview.text = sentContent;
+    }
+  }
+  items.value = items.value.map((item) =>
+    item.id === targetId
+      ? {
+          ...item,
+          fileSize: saved.fileSize,
+          fileMtimeMs: saved.fileMtimeMs,
+          indexStatus: saved.indexStatus,
+          updatedAt: saved.updatedAt
+        }
+      : item
+  );
+  savingInlineState.value = "saved";
+  if (!silent) {
+    notify("文件已保存");
+  }
+}
+
+async function saveInline() {
+  if (inlineAutoSaveTimer) {
+    window.clearTimeout(inlineAutoSaveTimer);
+    inlineAutoSaveTimer = undefined;
+  }
+  await saveInlineCore(false);
 }
 
 async function saveCompanion() {
@@ -569,6 +659,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  flushPendingInlineSave();
   window.removeEventListener("paste", onWindowPaste);
   window.removeEventListener("keydown", onWindowKeyDown);
   stopAutoSyncListener?.();

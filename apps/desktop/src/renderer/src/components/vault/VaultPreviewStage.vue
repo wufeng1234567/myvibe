@@ -70,7 +70,7 @@
 
       <div class="preview-mode-group">
         <!-- 页内查找与高亮上下跳转控件（自动继承左侧搜索词，也可按 Ctrl+F 随时查找当前文档） -->
-        <div v-if="supportsTextFind && !editingInline" class="stage-find-bar">
+        <div v-if="supportsTextFind && (!editingInline || isDirectText)" class="stage-find-bar">
           <LineIcon name="search" :size="12" />
           <input
             ref="findInputRef"
@@ -160,7 +160,31 @@
           <span>大纲 ({{ tocItems.length }})</span>
         </button>
 
-        <template v-if="canInlineEdit">
+        <!-- 文本/代码打开即直接编辑：无需点击「编辑」按钮；仅在查找高亮态提供一键切回编辑，并显示无感自动保存状态 -->
+        <template v-if="isDirectText">
+          <span v-if="saveState === 'saving'" class="save-state-hint">保存中…</span>
+          <button
+            v-else-if="isDirty"
+            type="button"
+            class="btn btn-sm btn-primary"
+            title="立即保存 (Ctrl+S)"
+            @click="$emit('save-inline')"
+          >
+            保存
+          </button>
+          <span v-else-if="saveState === 'saved'" class="save-state-hint is-ok">已自动保存</span>
+          <button
+            v-if="effectiveQuery"
+            type="button"
+            class="btn btn-sm"
+            @click="clearLocalFind"
+          >
+            <LineIcon name="edit" :size="14" />
+            <span>直接编辑</span>
+          </button>
+        </template>
+
+        <template v-else-if="canInlineEdit">
           <button type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
             <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
             <span>{{ editingInline ? '预览' : '编辑' }}</span>
@@ -182,11 +206,12 @@
       文件结构损坏或格式异常，无法解析内容预览。
     </div>
 
-    <!-- 1. 内联源码编辑态 -->
+    <!-- 1. 内联源码编辑态（纯文本等可直编文件打开即直接进入可编辑状态） -->
     <textarea
-      v-else-if="canInlineEdit && editingInline"
+      v-else-if="(canInlineEdit && editingInline) || showDirectEditor"
       :value="inlineDraft"
       class="textarea code-editor-area"
+      placeholder="在此直接输入或编辑文本内容，停顿即自动保存（Ctrl+S 立即保存）..."
       @input="$emit('update:inlineDraft', ($event.target as HTMLTextAreaElement).value)"
     />
 
@@ -449,13 +474,19 @@ const props = withDefaults(
     searchQuery?: string;
     matchedLocator?: string;
     editingInline: boolean;
+    isDirectText?: boolean;
+    saveState?: "idle" | "saving" | "saved";
+    isDirty?: boolean;
     inlineDraft: string;
     activeChunkIndex: number | null;
     activeChunkText: string;
   }>(),
   {
     searchQuery: "",
-    matchedLocator: ""
+    matchedLocator: "",
+    isDirectText: false,
+    saveState: "idle",
+    isDirty: false
   }
 );
 
@@ -500,6 +531,8 @@ const supportsTextFind = computed(() => {
 });
 
 const effectiveQuery = computed(() => localFindQuery.value.trim());
+
+const showDirectEditor = computed(() => Boolean(props.isDirectText) && !effectiveQuery.value);
 
 const canInlineEdit = computed(
   () => props.detail.asset.openMode === "inline_edit" && props.detail.asset.indexStatus !== "missing_source"
@@ -736,7 +769,7 @@ function stepMatch(delta: number) {
 /** 根据当前查询自动展开超长代码行或切换至含匹配项的 Excel 工作表，随后渲染 DOM 高亮并滚动定位 */
 async function refreshStageHighlights(autoScroll = true) {
   const q = effectiveQuery.value;
-  if (!q || props.editingInline) {
+  if (!q || (props.editingInline && !props.isDirectText) || showDirectEditor.value) {
     await nextTick();
     clearDomTextHighlights(highlightHostRef.value);
     matchMarks.value = [];
@@ -843,8 +876,15 @@ watch([viewMode, activeSheetIdx, visibleLineLimit, () => props.activeChunkText, 
 });
 
 function onWindowKeyDown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    if (canInlineEdit.value && (props.editingInline || showDirectEditor.value)) {
+      e.preventDefault();
+      emit("save-inline");
+    }
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-    if (supportsTextFind.value && !props.editingInline) {
+    if (supportsTextFind.value && (!props.editingInline || props.isDirectText)) {
       e.preventDefault();
       findInputRef.value?.focus();
       findInputRef.value?.select();
