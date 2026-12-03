@@ -33,6 +33,8 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 
 import openpyxl
+from openpyxl.chart import BarChart, LineChart, PieChart, AreaChart, ScatterChart, Reference, Series
+from openpyxl.styles import Alignment, Font, PatternFill
 
 # ----------------------------------------------------------------------------
 # 路径与全局
@@ -181,12 +183,12 @@ def pandoc_convert(md_text, out_path, fmt=None, media=None, extra=None):
     if media:
         for name, blob in media.items():
             write_bytes(os.path.join(td, name), blob)
-    cmd = ["pandoc", md_path, "-o", out_path]
+    cmd = ["pandoc", "in.md", "-o", os.path.abspath(out_path)]
     if fmt:
         cmd += ["-t", fmt]
     if extra:
         cmd += extra
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, cwd=td, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError("pandoc failed: %s" % (r.stderr or "")[:400])
 
@@ -820,6 +822,472 @@ def gen_core():
 
 
 # ----------------------------------------------------------------------------
+# 14) 贴近真实用户场景的综合图文表数与统计图表样本（完整公式 + 内嵌图片 + 合并表格 + 多类统计图表）
+# ----------------------------------------------------------------------------
+def _make_chart_combo_png():
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.6, 2.8), dpi=130)
+    models = ["Base", "V2", "V3", "Ours"]
+    acc = [78.4, 84.2, 88.9, 93.6]
+    ax1.bar(models, acc, color=["#94a3b8", "#64748b", "#2563eb", "#0f172a"])
+    ax1.set_ylim(60, 100)
+    ax1.set_title("Model Accuracy (%)")
+    ax1.grid(axis="y", linestyle="--", alpha=0.4)
+
+    steps = np.arange(1, 9)
+    loss_a = 1.8 * np.exp(-0.28 * steps) + 0.18
+    loss_b = 1.8 * np.exp(-0.45 * steps) + 0.09
+    ax2.plot(steps, loss_a, marker="o", label="Baseline", color="#64748b")
+    ax2.plot(steps, loss_b, marker="s", label="Proposed", color="#0d9488")
+    ax2.set_title("Training Convergence")
+    ax2.legend(fontsize=8)
+    ax2.grid(linestyle="--", alpha=0.4)
+    fig.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def _make_arch_diagram_png():
+    img = Image.new("RGB", (680, 220), "#f8fafc")
+    dr = ImageDraw.Draw(img)
+    f_title = get_font(18)
+    f_sub = get_font(14)
+    boxes = [
+        (24, 60, 184, 165, "#1e293b", "多源文档输入", "PDF / Word / Excel"),
+        (248, 60, 428, 165, "#2563eb", "结构化解析内核", "OMML公式 + 图表SVG"),
+        (492, 60, 656, 165, "#0d9488", "全屏富预览舞台", "全文检索 + 定位高亮"),
+    ]
+    dr.text((24, 18), "拾叶双核文档解析与渲染架构图", font=f_title, fill="#0f172a")
+    for x1, y1, x2, y2, color, t1, t2 in boxes:
+        dr.rectangle([x1, y1, x2, y2], fill="#ffffff", outline=color, width=3)
+        dr.text((x1 + 16, y1 + 24), t1, font=f_title, fill=color)
+        dr.text((x1 + 16, y1 + 64), t2, font=f_sub, fill="#475569")
+    dr.line([184, 112, 248, 112], fill="#64748b", width=3)
+    dr.line([428, 112, 492, 112], fill="#64748b", width=3)
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _inject_ooxml_charts_and_merged_table_into_docx(docx_path):
+    """向 pandoc 生成的 docx 注入真实 OOXML 柱状图 + 饼图 (word/charts/*.xml) 及跨行跨列合并财务表"""
+    chart1_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    <c:title><c:tx><c:rich><a:p><a:r><a:t>2026 各季度营收与净利润对比（万元）</a:t></a:r></a:p></c:rich></c:tx></c:title>
+    <c:plotArea>
+      <c:barChart>
+        <c:barDir val="col"/>
+        <c:ser>
+          <c:idx val="0"/><c:tx><c:v>营业收入</c:v></c:tx>
+          <c:cat><c:strRef><c:strCache><c:ptCount val="4"/>
+            <c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt>
+            <c:pt idx="2"><c:v>Q3</c:v></c:pt><c:pt idx="3"><c:v>Q4</c:v></c:pt>
+          </c:strCache></c:strRef></c:cat>
+          <c:val><c:numRef><c:numCache><c:ptCount val="4"/>
+            <c:pt idx="0"><c:v>1280</c:v></c:pt><c:pt idx="1"><c:v>1650</c:v></c:pt>
+            <c:pt idx="2"><c:v>1920</c:v></c:pt><c:pt idx="3"><c:v>2460</c:v></c:pt>
+          </c:numCache></c:numRef></c:val>
+        </c:ser>
+        <c:ser>
+          <c:idx val="1"/><c:tx><c:v>净利润</c:v></c:tx>
+          <c:cat><c:strRef><c:strCache><c:ptCount val="4"/>
+            <c:pt idx="0"><c:v>Q1</c:v></c:pt><c:pt idx="1"><c:v>Q2</c:v></c:pt>
+            <c:pt idx="2"><c:v>Q3</c:v></c:pt><c:pt idx="3"><c:v>Q4</c:v></c:pt>
+          </c:strCache></c:strRef></c:cat>
+          <c:val><c:numRef><c:numCache><c:ptCount val="4"/>
+            <c:pt idx="0"><c:v>310</c:v></c:pt><c:pt idx="1"><c:v>445</c:v></c:pt>
+            <c:pt idx="2"><c:v>560</c:v></c:pt><c:pt idx="3"><c:v>780</c:v></c:pt>
+          </c:numCache></c:numRef></c:val>
+        </c:ser>
+      </c:barChart>
+    </c:plotArea>
+  </c:chart>
+</c:chartSpace>"""
+
+    chart2_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+              xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    <c:title><c:tx><c:rich><a:p><a:r><a:t>核心业务线年度营收占比分布</a:t></a:r></a:p></c:rich></c:tx></c:title>
+    <c:plotArea>
+      <c:pieChart>
+        <c:ser>
+          <c:idx val="0"/><c:tx><c:v>营收占比</c:v></c:tx>
+          <c:cat><c:strRef><c:strCache><c:ptCount val="4"/>
+            <c:pt idx="0"><c:v>企业版订阅</c:v></c:pt><c:pt idx="1"><c:v>私有化部署</c:v></c:pt>
+            <c:pt idx="2"><c:v>API 平台调用</c:v></c:pt><c:pt idx="3"><c:v>定制咨询</c:v></c:pt>
+          </c:strCache></c:strRef></c:cat>
+          <c:val><c:numRef><c:numCache><c:ptCount val="4"/>
+            <c:pt idx="0"><c:v>3420</c:v></c:pt><c:pt idx="1"><c:v>2190</c:v></c:pt>
+            <c:pt idx="2"><c:v>1180</c:v></c:pt><c:pt idx="3"><c:v>520</c:v></c:pt>
+          </c:numCache></c:numRef></c:val>
+        </c:ser>
+      </c:pieChart>
+    </c:plotArea>
+  </c:chart>
+</c:chartSpace>"""
+
+    merged_tbl_xml = """
+    <w:tbl>
+      <w:tr>
+        <w:tc><w:tcPr><w:gridSpan w:val="4"/></w:tcPr><w:p><w:r><w:t>2026 年度大区经营考核汇总表（含跨列与跨行合并单元格）</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>华东战区</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>上海分部</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>1,860 万</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>+28.4%</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>
+        <w:tc><w:p><w:r><w:t>杭州分部</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>1,420 万</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>+31.2%</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:p><w:r><w:drawing><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdMvChart1"/></w:drawing></w:r></w:p>
+    <w:p><w:r><w:drawing><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdMvChart2"/></w:drawing></w:r></w:p>
+    """
+
+    with zipfile.ZipFile(docx_path, "r") as zin:
+        items = {name: zin.read(name) for name in zin.namelist()}
+
+    doc_xml = items["word/document.xml"].decode("utf-8")
+    doc_xml = doc_xml.replace("</w:body>", merged_tbl_xml + "</w:body>")
+    items["word/document.xml"] = doc_xml.encode("utf-8")
+
+    rels_xml = items["word/_rels/document.xml.rels"].decode("utf-8")
+    rels_add = (
+        '<Relationship Id="rIdMvChart1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>'
+        '<Relationship Id="rIdMvChart2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart2.xml"/>'
+    )
+    rels_xml = rels_xml.replace("</Relationships>", rels_add + "</Relationships>")
+    items["word/_rels/document.xml.rels"] = rels_xml.encode("utf-8")
+
+    ct_xml = items["[Content_Types].xml"].decode("utf-8")
+    ct_add = (
+        '<Override PartName="/word/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>'
+        '<Override PartName="/word/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>'
+    )
+    ct_xml = ct_xml.replace("</Types>", ct_add + "</Types>")
+    items["[Content_Types].xml"] = ct_xml.encode("utf-8")
+
+    items["word/charts/chart1.xml"] = chart1_xml.encode("utf-8")
+    items["word/charts/chart2.xml"] = chart2_xml.encode("utf-8")
+
+    with zipfile.ZipFile(docx_path, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name, data in items.items():
+            zout.writestr(name, data)
+
+
+def gen_realistic():
+    import base64
+    d_doc = os.path.join(SAMPLES, "documents")
+    d_web = os.path.join(SAMPLES, "web")
+
+    combo_png = _make_chart_combo_png()
+    arch_png = _make_arch_diagram_png()
+
+    # 1. Word 综合科研论文报告（完整多行复杂数学公式 + 2张内嵌高清图 + 多列实验对照表格）
+    research_md = """# 多模态文档智能检索与数学公式无损渲染技术白皮书
+
+本文档模拟真实科研与工程交付场景，同时包含**完整复杂数学公式**、**内嵌架构与实验统计图**以及**多维评估指标表格**。
+
+## 一、系统总体架构图
+
+![系统架构图](arch.png)
+
+## 二、核心数学建模公式
+
+1. **多维高斯分布概率密度与对数似然函数**：
+
+$$f(x; \\mu, \\sigma) = \\frac{1}{\\sigma \\sqrt{2\\pi}} e^{-\\frac{(x - \\mu)^{2}}{2\\sigma^{2}}}, \\quad \\mathcal{L}(\\theta) = \\sum_{i=1}^{N} \\ln P(y_i \\mid x_i; \\theta)$$
+
+2. **贝叶斯后验推断与柯西-施瓦茨上界约束**：
+
+$$P(H_k \\mid D) = \\frac{P(D \\mid H_k) P(H_k)}{\\sum_{j=1}^{M} P(D \\mid H_j) P(H_j)}, \\quad \\left( \\sum_{i=1}^{n} u_i v_i \\right)^{2} \\leq \\left( \\sum_{i=1}^{n} u_i^{2} \\right) \\left( \\sum_{i=1}^{n} v_i^{2} \\right)$$
+
+3. **带正则惩罚项的傅里叶频域能量积分**：
+
+$$E(\\omega) = \\int_{-\\infty}^{\\infty} g(t) e^{-2\\pi i \\omega t}\\,dt + \\lambda \\sqrt{\\sum_{k=1}^{K} w_k^{2}}$$
+
+## 三、多数据集基准实验对比表
+
+| 评测维度 | 传统纯文本方案 | OCR 切片方案 | 拾叶双核引擎 (Ours) | 相对提升 |
+|----------|----------------|--------------|---------------------|----------|
+| 公式保真度 (%) | 31.5 | 68.0 | 98.4 | +30.4% |
+| 图表还原率 (%) | 0.0 | 45.2 | 96.8 | +51.6% |
+| 检索首屏耗时 (ms) | 420.0 | 185.0 | 11.8 | 15.6x |
+| 内存峰值占用 (MB) | 310 | 640 | 92 | -85.6% |
+
+## 四、模型精度与训练收敛曲线图
+
+![实验统计图](combo.png)
+"""
+    p_res = os.path.join(d_doc, "word-research-full.docx")
+    pandoc_convert(research_md, p_res, media={"arch.png": arch_png, "combo.png": combo_png})
+    add(p_res, "documents", ".docx", "word", "word_html",
+        "真实科研报告 Word（完整复杂公式 + 内嵌双图 + 多列实验表格）", "ready", "P0")
+
+    # 2. Word 企业季度经营分析报告（内嵌原生 OOXML 柱状图 & 饼图 + 跨列/跨行合并单元格大表 + 复合增长率公式）
+    biz_md = """# 2026 年度企业经营分析与增长预测报告
+
+本报告包含复合年均增长率（CAGR）核算公式、跨行跨列合并财务报表以及两个 Word 原生可编辑统计图表（柱状图与饼图）。
+
+$$\\text{CAGR} = \\left( \\frac{R_{2026}}{R_{2023}} \\right)^{\\frac{1}{3}} - 1 = \\frac{\\Delta R}{R_0}$$
+"""
+    p_biz = os.path.join(d_doc, "word-business-charts.docx")
+    pandoc_convert(biz_md, p_biz)
+    _inject_ooxml_charts_and_merged_table_into_docx(p_biz)
+    add(p_biz, "documents", ".docx", "word", "word_html",
+        "真实经营报告 Word（原生 OOXML 柱状图/饼图 + 合并单元格报表 + 公式）", "ready", "P0")
+
+    # 3. Excel 多图表统计分析看板（含柱状图、折线图、饼图、面积图、散点图 + 合并表头 + 汇总公式）
+    p_xls = os.path.join(d_doc, "excel-charts-dashboard.xlsx")
+    wb = openpyxl.Workbook()
+
+    ws1 = wb.active
+    ws1.title = "年度经营总览"
+    ws1.merge_cells("A1:E1")
+    ws1["A1"] = "2026 年度各季度营收、成本与利润统计总表（万元）"
+    ws1["A1"].font = Font(bold=True, size=13)
+    ws1["A1"].alignment = Alignment(horizontal="center")
+    ws1.append(["季度", "营业收入", "研发投入", "营业成本", "净利润"])
+    q_rows = [
+        ["2026-Q1", 1280, 260, 710, "=B3-C3-D3"],
+        ["2026-Q2", 1650, 310, 895, "=B4-C4-D4"],
+        ["2026-Q3", 1920, 350, 1010, "=B5-C5-D5"],
+        ["2026-Q4", 2460, 420, 1260, "=B6-C6-D6"],
+    ]
+    for r in q_rows:
+        ws1.append(r)
+    ws1.append(["全年合计", "=SUM(B3:B6)", "=SUM(C3:C6)", "=SUM(D3:D6)", "=SUM(E3:E6)"])
+    ws1.append(["季度均值", "=AVERAGE(B3:B6)", "=AVERAGE(C3:C6)", "=AVERAGE(D3:D6)", "=AVERAGE(E3:E6)"])
+
+    bar = BarChart()
+    bar.type = "col"
+    bar.title = "各季度营业收入与研发投入对比"
+    bar.add_data(Reference(ws1, min_col=2, max_col=3, min_row=2, max_row=6), titles_from_data=True)
+    bar.set_categories(Reference(ws1, min_col=1, min_row=3, max_row=6))
+    ws1.add_chart(bar, "G2")
+
+    line = LineChart()
+    line.title = "各季度净利润增长趋势"
+    line.add_data(Reference(ws1, min_col=5, max_col=5, min_row=2, max_row=6), titles_from_data=True)
+    line.set_categories(Reference(ws1, min_col=1, min_row=3, max_row=6))
+    ws1.add_chart(line, "G18")
+
+    ws2 = wb.create_sheet("产品线占比")
+    ws2.merge_cells("A1:C1")
+    ws2["A1"] = "核心产品线年度营收结构分析"
+    ws2.append(["产品线", "年度营收(万)", "毛利率(%)"])
+    for row in [["企业版订阅", 3420, 82.5], ["私有化部署", 2190, 68.0], ["API 平台调用", 1180, 76.4], ["技术咨询服务", 520, 54.0]]:
+        ws2.append(row)
+    pie = PieChart()
+    pie.title = "各产品线营收贡献占比"
+    pie.add_data(Reference(ws2, min_col=2, min_row=2, max_row=6), titles_from_data=True)
+    pie.set_categories(Reference(ws2, min_col=1, min_row=3, max_row=6))
+    ws2.add_chart(pie, "E2")
+
+    ws3 = wb.create_sheet("留存面积与散点")
+    ws3.append(["周次", "活跃留存数", "响应耗时ms", "转化率"])
+    for w_idx, (act, lat, conv) in enumerate([(980, 12, 9.4), (910, 18, 8.9), (865, 25, 8.1), (840, 31, 7.6), (825, 42, 6.8)], start=1):
+        ws3.append(["第%d周" % w_idx, act, lat, conv])
+    area = AreaChart()
+    area.title = "周度活跃用户留存面积趋势"
+    area.add_data(Reference(ws3, min_col=2, min_row=1, max_row=6), titles_from_data=True)
+    area.set_categories(Reference(ws3, min_col=1, min_row=2, max_row=6))
+    ws3.add_chart(area, "F2")
+
+    scat = ScatterChart()
+    scat.title = "接口响应耗时与转化率散点分布"
+    xvals = Reference(ws3, min_col=3, min_row=2, max_row=6)
+    yvals = Reference(ws3, min_col=4, min_row=2, max_row=6)
+    scat.series.append(Series(yvals, xvals, title="转化率分布"))
+    ws3.add_chart(scat, "F18")
+
+    wb.save(p_xls)
+    add(p_xls, "documents", ".xlsx", "excel", "spreadsheet",
+        "真实多图表经营看板 Excel（柱状/折线/饼图/面积/散点 + 合并表头 + 未缓存公式）", "ready", "P0")
+
+    # 4. PDF 综合图文表数与统计图表多页报告
+    p_pdf = os.path.join(d_doc, "pdf-analytics-charts-report.pdf")
+    with PdfPages(p_pdf) as pdf:
+        fig = plt.figure(figsize=(8.27, 11.69))
+        fig.suptitle("2026 Quantitative Analytics & Statistical Charts Report", fontsize=14, weight="bold", y=0.96)
+        gs = fig.add_gridspec(3, 2, top=0.90, bottom=0.08, left=0.10, right=0.92, hspace=0.42, wspace=0.28)
+
+        ax_bar = fig.add_subplot(gs[0, 0])
+        ax_bar.bar(["Q1", "Q2", "Q3", "Q4"], [128, 165, 192, 246], color="#1e293b", label="Revenue")
+        ax_bar.plot(["Q1", "Q2", "Q3", "Q4"], [31, 45, 56, 78], color="#0d9488", marker="o", linewidth=2, label="Profit")
+        ax_bar.set_title("Quarterly Revenue & Profit")
+        ax_bar.legend(fontsize=8)
+
+        ax_pie = fig.add_subplot(gs[0, 1])
+        ax_pie.pie([46, 30, 16, 8], labels=["SaaS", "On-Prem", "API", "Other"], autopct="%1.0f%%",
+                   colors=["#1e293b", "#2563eb", "#0d9488", "#d97706"])
+        ax_pie.set_title("Revenue Share by Segment")
+
+        ax_sc = fig.add_subplot(gs[1, :])
+        xx = np.linspace(0, 10, 60)
+        ax_sc.fill_between(xx, np.sin(xx) + 2.2, alpha=0.18, color="#2563eb")
+        ax_sc.plot(xx, np.sin(xx) + 2.2, color="#2563eb", label="Seasonal Demand Index")
+        ax_sc.set_title("Continuous Demand Curve & Confidence Band")
+        ax_sc.legend(fontsize=8)
+
+        ax_tbl = fig.add_subplot(gs[2, :])
+        ax_tbl.axis("off")
+        ax_tbl.text(0.0, 0.88, r"Regression Goodness-of-Fit:  $R^{2} = 1 - \frac{\sum_{i=1}^{n}(y_i - \hat{y}_i)^{2}}{\sum_{i=1}^{n}(y_i - \bar{y})^{2}} = 0.964$", fontsize=12)
+        tbl_data = [
+            ["Region", "Samples", "Mean Latency", "P99 Latency", "SLA Pass"],
+            ["East China", "12,400", "11.8 ms", "29.4 ms", "99.95%"],
+            ["North China", "9,850", "13.2 ms", "34.1 ms", "99.91%"],
+            ["South China", "11,200", "12.5 ms", "31.0 ms", "99.94%"],
+        ]
+        t_obj = ax_tbl.table(cellText=tbl_data[1:], colLabels=tbl_data[0], loc="lower center", bbox=[0, 0.05, 1, 0.68])
+        t_obj.auto_set_font_size(False)
+        t_obj.set_fontsize(9)
+        pdf.savefig(fig)
+        plt.close(fig)
+    add(p_pdf, "documents", ".pdf", "pdf", "pdf",
+        "真实多图表统计分析报告 PDF（柱线组合图/饼图/面积图 + 统计表格 + 回归公式）", "ready", "P0")
+
+    # 5. Markdown 综合科研与数据看板笔记（LaTeX 行内/块级/矩阵/分段函数 + chart 统计图表块 + 内嵌图片 + GFM 表格）
+    arch_b64 = base64.b64encode(arch_png).decode("ascii")
+    realistic_md = """# 拾叶算法与经营分析综合笔记（公式 + 统计图表 + 内嵌图 + 表格）
+
+本文档用于测试 Markdown 预览器对**完整 LaTeX 数学公式**（含矩阵与分段函数）、**`chart` 矢量统计图表块**、**内嵌图片**及**复杂表格**的一体化渲染效果。
+
+## 1. 完整数学公式与矩阵/分段函数
+
+行内注意力缩放点积公式：$\\text{Attention}(Q, K, V) = \\text{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V$，其中维度 $d_k = 64$。
+
+块级多变量正态分布与状态转移矩阵：
+
+$$p(x) = \\frac{1}{(2\\pi)^{d/2} |\\Sigma|^{1/2}} \\exp\\left( -\\frac{1}{2}(x - \\mu)^T \\Sigma^{-1} (x - \\mu) \\right)$$
+
+$$A = \\begin{pmatrix} \\alpha_{11} & \\alpha_{12} & 0 \\\\ \\beta_{21} & \\beta_{22} & \\gamma \\\\ 0 & 0 & \\lambda_n \\end{pmatrix}, \\quad \\mathcal{L}_{\\delta}(r) = \\begin{cases} \\frac{1}{2} r^2, & |r| \\leq \\delta \\\\ \\delta \\left( |r| - \\frac{1}{2}\\delta \\right), & |r| > \\delta \\end{cases}$$
+
+## 2. 矢量统计图表渲染（柱状对比图与环形占比图）
+
+```chart
+{
+  "title": "2026 各季度知识库检索吞吐量与命中率",
+  "kind": "bar",
+  "categories": ["Q1", "Q2", "Q3", "Q4"],
+  "series": [
+    { "name": "吞吐量(QPS)", "values": [420, 680, 950, 1340] },
+    { "name": "缓存命中", "values": [310, 540, 810, 1190] }
+  ]
+}
+```
+
+```chart
+{
+  "title": "入库文档格式分布占比",
+  "kind": "doughnut",
+  "categories": ["PDF 论文", "Word 报告", "Excel 报表", "Markdown 笔记", "代码归档"],
+  "series": [
+    { "name": "文件数", "values": [38, 29, 22, 19, 12] }
+  ]
+}
+```
+
+## 3. 多格式解析性能基准表
+
+| 文档类型 | 样本规模 | 提取耗时 | 富预览模式 | 公式/图表支持 |
+|----------|----------|----------|------------|---------------|
+| Word (`.docx`) | 20 页含图表公式 | `18 ms` | 语义纸张 HTML | 原生 MathML + OOXML 图表 |
+| Excel (`.xlsx`) | 多表含 5 类统计图 | `14 ms` | 冻结表头网格 | 图表画廊 + 合并单元格 + 公式求值 |
+| Markdown (`.md`) | 含矩阵与图表块 | `3 ms` | 安全富文本 | LaTeX MathML + 矢量图表 |
+
+## 4. 内嵌架构示意图
+
+![内嵌架构图](data:image/png;base64,""" + arch_b64 + """)
+"""
+    p_md_real = os.path.join(d_web, "md-realistic-paper.md")
+    write_text(p_md_real, realistic_md)
+    add(p_md_real, "web", ".md", "markdown", "markdown",
+        "真实科研数据看板 Markdown（完整 LaTeX 矩阵/分段公式 + chart 柱状/环形图 + 内嵌图 + 表格）", "ready", "P0")
+
+    # 6. HTML 数据分析大屏报告（内联 SVG 折线/柱状图 + rowspan/colspan 合并单元格财务表 + MathML 公式 + 内嵌图）
+    combo_b64 = base64.b64encode(combo_png).decode("ascii")
+    realistic_html = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <title>2026 拾叶数据洞察与统计图表大屏报告</title>
+  <style>
+    body { font-family: "Segoe UI", "PingFang SC", sans-serif; color: #1e293b; padding: 20px 28px; line-height: 1.6; max-width: 920px; margin: 0 auto; }
+    h1 { font-size: 20px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; }
+    h2 { font-size: 15px; margin-top: 22px; color: #0f172a; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
+    .kpi { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; background: #f8fafc; }
+    .kpi b { font-size: 20px; color: #0f172a; display: block; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+    th { background: #f1f5f9; }
+    img { max-width: 100%; border-radius: 8px; border: 1px solid #e2e8f0; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>2026 拾叶数据洞察与统计图表大屏报告</h1>
+  <div class="kpi-grid">
+    <div class="kpi"><span>全年总营收</span><b>¥ 7,310 万</b><small>同比 +32.4%</small></div>
+    <div class="kpi"><span>综合净利率</span><b>28.6%</b><small>较去年 +4.1 pct</small></div>
+    <div class="kpi"><span>检索 P99 延迟</span><b>11.8 ms</b><small>零阻塞达标</small></div>
+  </div>
+
+  <h2>一、核心评估指标数学定义（原生 MathML）</h2>
+  <p>加权调和 F1 分数与夏普比率定义如下：</p>
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="block">
+    <msub><mi>F</mi><mi>β</mi></msub><mo>=</mo><mrow><mo>(</mo><mn>1</mn><mo>+</mo><msup><mi>β</mi><mn>2</mn></msup><mo>)</mo></mrow>
+    <mfrac><mrow><mi>P</mi><mo>⋅</mo><mi>R</mi></mrow><mrow><msup><mi>β</mi><mn>2</mn></msup><mi>P</mi><mo>+</mo><mi>R</mi></mrow></mfrac>
+    <mo>,</mo><mspace width="1.5em"/>
+    <mi>S</mi><mo>=</mo><mfrac><mrow><mi>E</mi><mo>(</mo><msub><mi>R</mi><mi>p</mi></msub><mo>−</mo><msub><mi>R</mi><mi>f</mi></msub><mo>)</mo></mrow><msub><mi>σ</mi><mi>p</mi></msub></mfrac>
+  </math>
+
+  <h2>二、月度流量趋势矢量统计图（SVG）</h2>
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 210" style="width:100%;border:1px solid #e2e8f0;border-radius:8px;background:#fff">
+    <line x1="50" y1="175" x2="570" y2="175" stroke="#cbd5e1"/>
+    <rect x="80" y="105" width="44" height="70" rx="4" fill="#1e293b"/>
+    <rect x="190" y="82" width="44" height="93" rx="4" fill="#1e293b"/>
+    <rect x="300" y="58" width="44" height="117" rx="4" fill="#2563eb"/>
+    <rect x="410" y="34" width="44" height="141" rx="4" fill="#0d9488"/>
+    <polyline fill="none" stroke="#d97706" stroke-width="2.5" points="102,95 212,72 322,48 432,26"/>
+    <text x="102" y="194" font-size="12" text-anchor="middle" fill="#475569">Q1</text>
+    <text x="212" y="194" font-size="12" text-anchor="middle" fill="#475569">Q2</text>
+    <text x="322" y="194" font-size="12" text-anchor="middle" fill="#475569">Q3</text>
+    <text x="432" y="194" font-size="12" text-anchor="middle" fill="#475569">Q4</text>
+  </svg>
+
+  <h2>三、跨行跨列合并财务明细表</h2>
+  <table>
+    <thead>
+      <tr><th rowspan="2">大区</th><th rowspan="2">城市分部</th><th colspan="2">2026 业绩指标</th></tr>
+      <tr><th>营收（万元）</th><th>达成率</th></tr>
+    </thead>
+    <tbody>
+      <tr><td rowspan="2">华东大区</td><td>上海研发与交付中心</td><td>2,450</td><td>116.7%</td></tr>
+      <tr><td>杭州云原生事业部</td><td>1,820</td><td>109.4%</td></tr>
+      <tr><td>华南大区</td><td>深圳政企事业部</td><td>3,040</td><td>121.6%</td></tr>
+    </tbody>
+  </table>
+
+  <h2>四、内嵌模型实验对比图</h2>
+  <img src="data:image/png;base64,""" + combo_b64 + """" alt="模型对比图"/>
+</body>
+</html>"""
+    p_html_real = os.path.join(d_web, "html-analytics-report.html")
+    write_text(p_html_real, realistic_html)
+    add(p_html_real, "web", ".html", "html", "html",
+        "真实数据洞察大屏 HTML（SVG 柱线图 + rowspan/colspan 合并报表 + MathML 公式 + 内嵌图）", "ready", "P0")
+
+
+# ----------------------------------------------------------------------------
 # main
 # ----------------------------------------------------------------------------
 def main():
@@ -834,8 +1302,9 @@ def main():
     print("[9/12] Security ..."); gen_security()
     print("[10/12] Naming ..."); gen_naming()
     print("[11/12] Boundary ..."); gen_boundary()
-    print("[12/12] Perf ..."); gen_perf()
-    print("[13] Core generator (pdfkit/xls/rar) ..."); gen_core()
+    print("[12/14] Perf ..."); gen_perf()
+    print("[13/14] Core generator (pdfkit/xls/rar) ..."); gen_core()
+    print("[14/14] Realistic rich formulas, images, tables & charts ..."); gen_realistic()
 
     manifest_path = os.path.join(BASE, "manifest.json")
     with open(manifest_path, "w", encoding="utf-8") as f:

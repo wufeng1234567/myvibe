@@ -1,16 +1,16 @@
 # MyVibe 夹具能力验证报告
 
-> 生成时间：2026-12-03T04:53:58.455Z
+> 生成时间：2026-12-03T08:51:54.775Z
 > 管线：`@myvibe/core` 的 `extractFileText` + `buildVaultRichPreview`（项目真实代码）
 
 ## 一、总览
 
 | 指标 | 值 |
 |---|---|
-| 夹具总数 | 75 |
+| 夹具总数 | 81 |
 | 分组数 | 11 |
-| 预览 kind 符合预期 | 75 / 75 |
-| 文本状态符合预期 | 72 / 72 |
+| 预览 kind 符合预期 | 81 / 81 |
+| 文本状态符合预期 | 78 / 78 |
 | 解析异常 error | 0 |
 | 预览安全告警 | 0 |
 | missing_source 分支 | ✅ 正确 |
@@ -19,8 +19,8 @@
 
 | 分组 | 数量 | kind 符合 | 状态符合 | error |
 |---|---|---|---|---|
-| documents | 23 | 23/23 | 22/22 | 0 |
-| web | 7 | 7/7 | 7/7 | 0 |
+| documents | 27 | 27/27 | 26/26 | 0 |
+| web | 9 | 9/9 | 9/9 | 0 |
 | text | 2 | 2/2 | 2/2 | 0 |
 | code | 10 | 10/10 | 10/10 | 0 |
 | images | 5 | 5/5 | 5/5 | 0 |
@@ -40,18 +40,18 @@
 | 3 | documents/doc-formula-sheet.pdf | documents | 1048.4 | pdf | pdf | ✅ | ready | ready | ✅ | 1 | 231 | pdf(需前端渲染) |
 | 4 | documents/doc-math-symbols.pdf | documents | 717 | pdf | pdf | ✅ | ready | ready | ✅ | 1 | 230 | pdf(需前端渲染) |
 | 5 | documents/word-normal.docx | documents | 10 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 154 | html=419 |
-| 6 | documents/word-inline-eq.docx | documents | 9.5 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 47 | html=103 |
-| 7 | documents/word-display-eq.docx | documents | 9.7 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 65 | html=147 |
-| 8 | documents/word-complex-eq.docx | documents | 9.7 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 70 | html=179 |
-| 9 | documents/word-eq-as-image.docx | documents | 9.4 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 34 | html=77 |
-| 10 | documents/word-eq-in-table.docx | documents | 9.7 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 49 | html=220 |
-| 11 | documents/word-eq-bilingual.docx | documents | 9.6 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 70 | html=126 |
+| 6 | documents/word-inline-eq.docx | documents | 9.5 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 47 | html=397 |
+| 7 | documents/word-display-eq.docx | documents | 9.7 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 65 | html=714 |
+| 8 | documents/word-complex-eq.docx | documents | 9.7 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 70 | html=800 |
+| 9 | documents/word-eq-as-image.docx | documents | 18.6 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 32 | html=12592 |
+| 10 | documents/word-eq-in-table.docx | documents | 9.7 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 49 | html=644 |
+| 11 | documents/word-eq-bilingual.docx | documents | 9.6 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 70 | html=344 |
 | 12 | documents/word-normal.rtf | documents | 0.3 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 298 | html=308 |
 | 13 | documents/word-rtf-misnamed.doc | documents | 0.3 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 298 | html=308 |
 | 14 | documents/word-html-disguised.doc | documents | 0.2 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 45 | html=136 |
 | 15 | documents/doc-sheet-multisheet.xlsx | documents | 5.3 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 2 | 205 | sheets=2 firstRows=7 |
-| 16 | documents/doc-sheet-formulas.xlsx | documents | 4.8 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 1 | 72 | sheets=1 firstRows=7 |
-| 17 | documents/doc-sheet-crosssheet.xlsx | documents | 5.1 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 2 | 40 | sheets=2 firstRows=1 |
+| 16 | documents/doc-sheet-formulas.xlsx | documents | 4.8 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 1 | 167 | sheets=1 firstRows=7 |
+| 17 | documents/doc-sheet-crosssheet.xlsx | documents | 5.1 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 2 | 45 | sheets=2 firstRows=1 |
 | 18 | documents/doc-sheet-wide.xlsx | documents | 52.9 | spreadsheet | spreadsheet | ✅ | ready | - | - | 1 | 66364 | sheets=1 firstRows=160 |
 | 19 | documents/doc-sheet-blank.xlsx | documents | 4.5 | spreadsheet | spreadsheet | ✅ | scanned_no_text | scanned_no_text | ✅ | 0 | 0 | sheets=1 firstRows=1 |
 | 20 | documents/doc-table.csv | documents | 0.1 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 1 | 43 | sheets=1 firstRows=4 text=43 |
@@ -103,13 +103,19 @@
 | 66 | boundary/edge-bad.docx | boundary | 0.3 | fallback | fallback | ✅ | error | error | ✅ | 0 | 0 |  |
 | 67 | boundary/edge-bad.pdf | boundary | 0.2 | pdf | pdf | ✅ | error | error | ✅ | 0 | 0 | pdf(需前端渲染) |
 | 68 | boundary/edge-unknown.xyz | boundary | 0 | fallback | fallback | ✅ | unsupported_binary | unsupported_binary | ✅ | 0 | 0 |  |
-| 69 | perf/perf-big.xlsx | perf | 297.2 | spreadsheet | spreadsheet | ✅ | ready | - | - | 1 | 44030 | sheets=1 firstRows=160 |
+| 69 | perf/perf-big.xlsx | perf | 297.1 | spreadsheet | spreadsheet | ✅ | ready | - | - | 1 | 44030 | sheets=1 firstRows=160 |
 | 70 | perf/perf-big.txt | perf | 5621.8 | code | code | ✅ | ready | ready | ✅ | 717 | 4039594 | text=4039617 |
 | 71 | perf/perf-many-entries.zip | perf | 31.8 | archive | archive | ✅ | ready | ready | ✅ | 1 | 2399 | entries=200 total=300 |
 | 72 | documents/doc-normal-text.pdf | documents | 14.3 | pdf | pdf | ✅ | ready | ready | ✅ | 1 | 184 | pdf(需前端渲染) |
 | 73 | perf/perf-multipage.pdf | perf | 12 | pdf | pdf | ✅ | ready | ready | ✅ | 4 | 2809 | pdf(需前端渲染) |
 | 74 | documents/doc-sheet-legacy.xls | documents | 3.5 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 1 | 62 | sheets=1 firstRows=4 |
 | 75 | archives/archive-sample.rar | archives | 0.1 | archive | archive | ✅ | ready | ready | ✅ | 1 | 32 | entries=2 total=2 |
+| 76 | documents/word-research-full.docx | documents | 89.6 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 641 | html=116534 |
+| 77 | documents/word-business-charts.docx | documents | 11.3 | word_html | word_html | ✅ | ready | ready | ✅ | 1 | 270 | html=5770 |
+| 78 | documents/excel-charts-dashboard.xlsx | documents | 12.6 | spreadsheet | spreadsheet | ✅ | ready | ready | ✅ | 3 | 637 | sheets=3 firstRows=8 |
+| 79 | documents/pdf-analytics-charts-report.pdf | documents | 1052.2 | pdf | pdf | ✅ | ready | ready | ✅ | 1 | 559 | pdf(需前端渲染) |
+| 80 | web/md-realistic-paper.md | web | 37.9 | markdown | markdown | ✅ | ready | ready | ✅ | 1 | 38240 | text=38240 |
+| 81 | web/html-analytics-report.html | web | 77.4 | html | html | ✅ | ready | ready | ✅ | 1 | 385 | html=78861 |
 
 ## 四、能力发现（需要关注）
 

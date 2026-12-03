@@ -1,7 +1,7 @@
 {
   "generatedAt": "2026-12-03",
   "root": "D:\\myvibe\\fixtures",
-  "count": 75,
+  "count": 81,
   "items": [
     {
       "id": "documents/doc-formula-rich.pdf",
@@ -531,7 +531,7 @@
       "category": "image",
       "expectKind": "image",
       "expectStatus": "unsupported_binary",
-      "purpose": "PNG 图片：验证 image 预览分支",
+      "purpose": "PNG 图片：验证 image 预览分支（图片非文本，状态应为 unsupported_binary）",
       "priority": "P1",
       "generatedBy": "python",
       "note": ""
@@ -544,7 +544,7 @@
       "category": "image",
       "expectKind": "image",
       "expectStatus": "unsupported_binary",
-      "purpose": "JPG 图片：验证 image 预览分支",
+      "purpose": "JPG 图片：验证 image 预览分支（图片非文本，状态应为 unsupported_binary）",
       "priority": "P1",
       "generatedBy": "python",
       "note": ""
@@ -557,7 +557,7 @@
       "category": "image",
       "expectKind": "image",
       "expectStatus": "unsupported_binary",
-      "purpose": "JPEG 图片：验证 image 预览分支",
+      "purpose": "JPEG 图片：验证 image 预览分支（图片非文本，状态应为 unsupported_binary）",
       "priority": "P1",
       "generatedBy": "python",
       "note": ""
@@ -570,7 +570,7 @@
       "category": "image",
       "expectKind": "image",
       "expectStatus": "unsupported_binary",
-      "purpose": "WEBP 图片：验证 image 预览分支",
+      "purpose": "WEBP 图片：验证 image 预览分支（图片非文本，状态应为 unsupported_binary）",
       "priority": "P1",
       "generatedBy": "python",
       "note": ""
@@ -583,7 +583,7 @@
       "category": "image",
       "expectKind": "image",
       "expectStatus": "unsupported_binary",
-      "purpose": "GIF 图片：验证 image 预览分支",
+      "purpose": "GIF 图片：验证 image 预览分支（图片非文本，状态应为 unsupported_binary）",
       "priority": "P1",
       "generatedBy": "python",
       "note": ""
@@ -856,7 +856,7 @@
       "category": "word",
       "expectKind": "fallback",
       "expectStatus": "error",
-      "purpose": "损坏的 docx（有效 zip 头但内容坏）：验证 try/catch 兜底",
+      "purpose": "损坏的 docx（有效 zip 头但内容坏）：验证 try/catch 兜底为 fallback",
       "priority": "P0",
       "generatedBy": "python",
       "note": ""
@@ -976,6 +976,84 @@
       "purpose": "RAR5 压缩包（项目自带 store 生成）：验证 rar 分支",
       "priority": "P1",
       "generatedBy": "core-rar",
+      "note": ""
+    },
+    {
+      "id": "documents/word-research-full.docx",
+      "relPath": "samples/documents/word-research-full.docx",
+      "group": "documents",
+      "ext": ".docx",
+      "category": "word",
+      "expectKind": "word_html",
+      "expectStatus": "ready",
+      "purpose": "真实科研报告 Word（完整复杂公式 + 内嵌双图 + 多列实验表格）",
+      "priority": "P0",
+      "generatedBy": "python",
+      "note": ""
+    },
+    {
+      "id": "documents/word-business-charts.docx",
+      "relPath": "samples/documents/word-business-charts.docx",
+      "group": "documents",
+      "ext": ".docx",
+      "category": "word",
+      "expectKind": "word_html",
+      "expectStatus": "ready",
+      "purpose": "真实经营报告 Word（原生 OOXML 柱状图/饼图 + 合并单元格报表 + 公式）",
+      "priority": "P0",
+      "generatedBy": "python",
+      "note": ""
+    },
+    {
+      "id": "documents/excel-charts-dashboard.xlsx",
+      "relPath": "samples/documents/excel-charts-dashboard.xlsx",
+      "group": "documents",
+      "ext": ".xlsx",
+      "category": "excel",
+      "expectKind": "spreadsheet",
+      "expectStatus": "ready",
+      "purpose": "真实多图表经营看板 Excel（柱状/折线/饼图/面积/散点 + 合并表头 + 未缓存公式）",
+      "priority": "P0",
+      "generatedBy": "python",
+      "note": ""
+    },
+    {
+      "id": "documents/pdf-analytics-charts-report.pdf",
+      "relPath": "samples/documents/pdf-analytics-charts-report.pdf",
+      "group": "documents",
+      "ext": ".pdf",
+      "category": "pdf",
+      "expectKind": "pdf",
+      "expectStatus": "ready",
+      "purpose": "真实多图表统计分析报告 PDF（柱线组合图/饼图/面积图 + 统计表格 + 回归公式）",
+      "priority": "P0",
+      "generatedBy": "python",
+      "note": ""
+    },
+    {
+      "id": "web/md-realistic-paper.md",
+      "relPath": "samples/web/md-realistic-paper.md",
+      "group": "web",
+      "ext": ".md",
+      "category": "markdown",
+      "expectKind": "markdown",
+      "expectStatus": "ready",
+      "purpose": "真实科研数据看板 Markdown（完整 LaTeX 矩阵/分段公式 + chart 柱状/环形图 + 内嵌图 + 表格）",
+      "priority": "P0",
+      "generatedBy": "python",
+      "note": ""
+    },
+    {
+      "id": "web/html-analytics-report.html",
+      "relPath": "samples/web/html-analytics-report.html",
+      "group": "web",
+      "ext": ".html",
+      "category": "html",
+      "expectKind": "html",
+      "expectStatus": "ready",
+      "purpose": "真实数据洞察大屏 HTML（SVG 柱线图 + rowspan/colspan 合并报表 + MathML 公式 + 内嵌图）",
+      "priority": "P0",
+      "generatedBy": "python",
       "note": ""
     }
   ]
