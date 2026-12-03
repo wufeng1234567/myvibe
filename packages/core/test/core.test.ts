@@ -1728,6 +1728,14 @@ describe("@myvibe/core v0.1.0", () => {
     assert.ok(l1.linkedNotes.includes("prefs/collapsible-disclosure-ux"));
     assert.ok(l1.estimatedTokens <= 300);
 
+    // 即使在通用无项目目录下，只要提问意图提及 uniapp/小程序，也必须自动激活 stack:uniapp 规则
+    const l1Uni = compilePersonaPrompt(root, {
+      mode: "contextual",
+      intent: "开发 uniapp 小程序底部导航页面"
+    });
+    assert.ok(l1Uni.matchedStacks.includes("uniapp"));
+    assert.ok(l1Uni.promptBlock.includes("switchTab"));
+
     // recallContext 应自动挂载 L1 匹配画像
     const recall = recallContext(root, {
       query: "设计向下展开日志分组并提交 git",

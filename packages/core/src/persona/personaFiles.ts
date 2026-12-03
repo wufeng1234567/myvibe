@@ -228,6 +228,30 @@ export function detectIntentDomains(intent?: string): PersonaDomainTag[] {
   return domains;
 }
 
+/** 从提问意图识别技术栈关键字，避免通用环境或新项目初始化时漏掉 stack:* 规则 */
+export function detectIntentStacks(intent?: string): string[] {
+  const s = String(intent || "").toLowerCase();
+  if (!s.trim()) return [];
+  const hits: Array<[RegExp, string]> = [
+    [/uni-?app|小程序|switchtab|tabbar/i, "uniapp"],
+    [/\bvue\b|vue3|nuxt|element-plus/i, "vue"],
+    [/\breact\b|nextjs|next\.js/i, "react"],
+    [/electron/i, "electron"],
+    [/typescript|\bts\b/i, "typescript"],
+    [/\bpython\b|fastapi|sqlalchemy|flask/i, "python"],
+    [/\bjava\b|springboot|spring boot/i, "java"],
+    [/flutter|dart/i, "flutter"],
+    [/\bpnpm\b/i, "pnpm"],
+    [/sqlite|fts5/i, "sqlite"],
+    [/tailwind/i, "tailwind"]
+  ];
+  const out: string[] = [];
+  for (const [re, name] of hits) {
+    if (re.test(s)) out.push(name);
+  }
+  return out;
+}
+
 /** 粗略估算中英混排 Prompt 的 Token 消耗（中文约 1.5 字/tok，英文约 4 字符/tok） */
 export function estimatePersonaTokens(text: string): number {
   const s = String(text || "").trim();
@@ -541,7 +565,7 @@ export function compilePersonaPrompt(
   const allEntries = parseProfileEntries(fs.readFileSync(profilePath, "utf8"));
   if (allEntries.length === 0) return empty;
 
-  const matchedStacks = detectWorkspaceStack(opts.cwd);
+  const matchedStacks = [...new Set([...detectWorkspaceStack(opts.cwd), ...detectIntentStacks(opts.intent)])];
   const stackSet = new Set(matchedStacks.map((s) => s.toLowerCase()));
   const matchedDomains = detectIntentDomains(opts.intent);
   const domainSet = new Set(matchedDomains);
@@ -600,11 +624,21 @@ export function compilePersonaPrompt(
     };
   }
 
-  // contextual 或 full 模式：按任务域与工作区技术栈精准过滤 L1 规则
+  // contextual 或 full 模式：按任务域与工作区技术栈精准过滤并优先排前专项规则（stack:* > domain:* > global）
+  const contextualRank = (e: PersonaProfileItem) => {
+    const sc = (e.scope || "global").toLowerCase();
+    let boost = 0;
+    if (sc.startsWith("stack:") && stackSet.has(sc.slice(6).trim())) boost = 5000;
+    else if (sc.startsWith("domain:") && domainSet.has(sc.slice(7).trim() as PersonaDomainTag)) boost = 3000;
+    return boost + Math.min(Math.max(1, Number(e.hits || 1)), 20) * 10 + (e.dimension === "anti_patterns" ? 15 : 0);
+  };
+
   const l1Matched =
     mode === "full"
       ? sortedAll
-      : sortedAll.filter((e) => itemMatchesContext(e, stackSet, domainSet, intentLower));
+      : sortedAll
+          .filter((e) => itemMatchesContext(e, stackSet, domainSet, intentLower))
+          .sort((a, b) => contextualRank(b) - contextualRank(a));
 
   const lines: string[] = [
     mode === "full"
