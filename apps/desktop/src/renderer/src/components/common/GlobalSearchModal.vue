@@ -128,14 +128,51 @@ async function runSearch() {
   const seq = ++searchSeq;
   const q = query.value.trim();
   loading.value = true;
+  if (!q) aiItems.value = [];
+
+  // 独立非阻塞查询网关模型目录：网关离线时绝不卡死文件/笔记/轮子首屏呈现
+  if (q) {
+    void window.myvibe
+      .listGatewayModels({ forceRefresh: false, timeoutMs: 1200 })
+      .then((aiCat) => {
+        if (seq !== searchSeq || query.value.trim() !== q) return;
+        if (!aiCat?.ok) {
+          aiItems.value = [];
+          return;
+        }
+        const lowerQ = q.toLowerCase();
+        aiItems.value = aiCat.models
+          .filter((m) =>
+            `${m.id} ${m.displayName} ${m.magpieLabel || ""} ${m.inputModalities.join(" ")}`
+              .toLowerCase()
+              .includes(lowerQ)
+          )
+          .slice(0, 4)
+          .map((m) => ({
+            uid: `ai:${m.id}`,
+            kind: "ai" as const,
+            id: m.id,
+            title: m.displayName,
+            sub: `${m.id} · 输入模态: ${m.inputModalities.join("/")}`,
+            badge: m.isMultimodal ? "多模态" : "纯文本",
+            icon: "sparkles" as const
+          }));
+        if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
+          activeUid.value = flatResults.value[0].uid;
+        }
+      })
+      .catch(() => {
+        if (seq === searchSeq) aiItems.value = [];
+      });
+  }
+
   try {
-    const [vRes, nRes, bRes, aiCat] = await Promise.all([
+    const [vRes, nRes, bRes] = await Promise.all([
       q
         ? window.myvibe.searchVault({ query: q, limit: 6 })
         : window.myvibe.listVaultFiles().then((r) => r.items.slice(0, 5)),
       window.myvibe.listNotes({ query: q || undefined }).then((list) => list.slice(0, 5)),
-      window.myvibe.listBricks({ query: q || undefined }).then((list) => list.slice(0, 5)),
-      q ? window.myvibe.listGatewayModels({ forceRefresh: false }).catch(() => null) : Promise.resolve(null)
+      window.myvibe.listBricks({ query: q || undefined }).then((list) => list.slice(0, 5))
     ]);
 
     if (seq !== searchSeq) return;
@@ -174,28 +211,6 @@ async function runSearch() {
       badge: `v${b.version}`,
       icon: "blocks"
     }));
-
-    if (q && aiCat?.ok) {
-      const lowerQ = q.toLowerCase();
-      aiItems.value = aiCat.models
-        .filter((m) =>
-          `${m.id} ${m.displayName} ${m.magpieLabel || ""} ${m.inputModalities.join(" ")}`
-            .toLowerCase()
-            .includes(lowerQ)
-        )
-        .slice(0, 4)
-        .map((m) => ({
-          uid: `ai:${m.id}`,
-          kind: "ai",
-          id: m.id,
-          title: m.displayName,
-          sub: `${m.id} · 输入模态: ${m.inputModalities.join("/")}`,
-          badge: m.isMultimodal ? "多模态" : "纯文本",
-          icon: "sparkles"
-        }));
-    } else {
-      aiItems.value = [];
-    }
 
     if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
       activeUid.value = flatResults.value[0].uid;

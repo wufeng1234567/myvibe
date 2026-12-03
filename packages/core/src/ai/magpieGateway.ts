@@ -4,6 +4,7 @@
  * - 自动按 `provider/model`（如 auto / workbuddy）分组与排序，支持多模态路由与纯文本门禁拦截
  * - 统一封装 `/v1/chat/completions` 多模态报文（text / image_url / file pdf_data / reasoning_effort）
  */
+import crypto from "node:crypto";
 import type {
   AiGatewayConfig,
   GatewayCatalogResult,
@@ -153,14 +154,16 @@ export function parseGatewayModelEntry(raw: Record<string, unknown>): GatewayMod
  */
 export async function fetchGatewayModels(
   root: string,
-  opts: { forceRefresh?: boolean; overrideConfig?: Partial<AiGatewayConfig> } = {}
+  opts: { forceRefresh?: boolean; timeoutMs?: number; overrideConfig?: Partial<AiGatewayConfig> } = {}
 ): Promise<GatewayCatalogResult> {
   const stored = getAiGatewayConfig(root);
   const baseUrl = opts.overrideConfig?.baseUrl
     ? normalizeGatewayBaseUrl(opts.overrideConfig.baseUrl)
     : stored.baseUrl;
   const apiKey = opts.overrideConfig?.apiKey?.trim() || stored.apiKey || DEFAULT_MAGPIE_API_KEY;
-  const cacheKey = `${baseUrl}::${apiKey}`;
+  const keyHash = crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
+  const cacheKey = `${baseUrl}::${keyHash}`;
+  const timeoutMs = Math.min(30_000, Math.max(400, Math.round(opts.timeoutMs ?? 10_000)));
 
   if (!opts.forceRefresh) {
     const hit = catalogCache.get(cacheKey);
@@ -177,7 +180,7 @@ export async function fetchGatewayModels(
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json"
       },
-      signal: AbortSignal.timeout(10_000)
+      signal: AbortSignal.timeout(timeoutMs)
     });
 
     const latencyMs = Math.max(1, Math.round(performance.now() - start));
@@ -217,6 +220,7 @@ export async function fetchGatewayModels(
       models
     };
 
+    if (catalogCache.size >= 16) catalogCache.clear();
     catalogCache.set(cacheKey, { ts: Date.now(), result });
 
     // 若未手动锁定，自动校准默认视觉/文本模型以匹配真实在线清单

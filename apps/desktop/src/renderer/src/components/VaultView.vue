@@ -67,6 +67,7 @@
       @ai-summarize="runAiSummarize"
       @ai-distill-note="runAiDistillToNote"
       @distill-note="distillCurrentToNote"
+      @notify="notify"
     />
 
     <VaultIngestModal

@@ -239,8 +239,8 @@
       @input="$emit('update:inlineDraft', ($event.target as HTMLTextAreaElement).value)"
     />
 
-    <!-- 2. 分段只读文本浏览态（支持完整分页高亮、多模态 Markdown 富渲染与一键复制） -->
-    <div v-else-if="viewMode === 'chunks'" ref="highlightHostRef" class="chunk-scroll-box">
+    <!-- 2. 统一分段只读文本浏览态（含多模态 Markdown 富渲染、一键复制全文与兜底分段） -->
+    <div v-else-if="showChunksStage" ref="highlightHostRef" class="chunk-scroll-box">
       <div
         v-for="chunk in detail.chunks"
         :key="chunk.chunkIndex"
@@ -458,23 +458,7 @@
       <img :src="imagePreviewSrc" :alt="detail.asset.title" class="image-stage-img" />
     </div>
 
-    <!-- 12. 兜底分段或二进制提示 -->
-    <div v-else-if="detail.chunks.length > 0" ref="highlightHostRef" class="chunk-scroll-box">
-      <div
-        v-for="chunk in detail.chunks"
-        :key="chunk.chunkIndex"
-        class="item-card"
-        @click="$emit('load-chunk', chunk.chunkIndex)"
-      >
-        <div class="card-top">
-          <span class="badge">{{ chunk.locator }}</span>
-          <span class="meta-line" style="margin-top: 0">约 {{ chunk.tokenEstimate }} 词元</span>
-        </div>
-        <div class="meta-line chunk-text-line">
-          {{ activeChunkIndex === chunk.chunkIndex ? activeChunkText : chunk.preview }}
-        </div>
-      </div>
-    </div>
+    <!-- 12. 兜底空预览提示 -->
     <div v-else class="inline-preview-box empty-inline-hint">
       当前格式暂不支持直接渲染正文，可点击右上「打开」调用本地应用查看
     </div>
@@ -543,6 +527,7 @@ const emit = defineEmits<{
   (e: "save-inline"): void;
   (e: "load-chunk", chunkIndex: number): void;
   (e: "analyze-multimodal", modelId?: string): void;
+  (e: "notify", msg: string, isError?: boolean): void;
   (e: "update:inlineDraft", value: string): void;
 }>();
 
@@ -578,6 +563,11 @@ const copiedChunkIdx = ref<number | null>(null);
 let chunkCopyTimer: number | undefined;
 
 const previewKind = computed(() => props.detail.preview?.kind || "fallback");
+const showChunksStage = computed(
+  () =>
+    viewMode.value === "chunks" ||
+    (previewKind.value === "fallback" && props.detail.chunks.length > 0)
+);
 const isSvgAsset = computed(() => props.detail.asset.ext.toLowerCase() === ".svg");
 const hasDocToc = computed(
   () =>
@@ -743,6 +733,17 @@ function openChunksView() {
   }
 }
 
+watch(showChunksStage, (active) => {
+  if (
+    active &&
+    props.activeChunkIndex === null &&
+    props.detail.chunks.length > 0 &&
+    props.detail.chunks[0].locator.startsWith("多模态解析")
+  ) {
+    emit("load-chunk", props.detail.chunks[0].chunkIndex);
+  }
+});
+
 async function copyChunkText(chunk: { chunkIndex: number; preview: string }) {
   try {
     let text =
@@ -759,8 +760,9 @@ async function copyChunkText(chunk: { chunkIndex: number; preview: string }) {
     chunkCopyTimer = window.setTimeout(() => {
       copiedChunkIdx.value = null;
     }, 1500);
+    emit("notify", "已复制分段全文");
   } catch {
-    // 剪贴板失败静默兜底
+    emit("notify", "剪贴板写入失败", true);
   }
 }
 

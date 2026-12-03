@@ -137,6 +137,7 @@
           @save-inline="$emit('save-inline')"
           @load-chunk="$emit('load-chunk', $event)"
           @analyze-multimodal="$emit('analyze-multimodal', $event)"
+          @notify="(msg, isErr) => $emit('notify', msg, isErr)"
           @update:inline-draft="$emit('update:inlineDraft', $event)"
         />
       </div>
@@ -256,6 +257,7 @@ const emit = defineEmits<{
   (e: "ai-summarize"): void;
   (e: "ai-distill-note"): void;
   (e: "distill-note"): void;
+  (e: "notify", msg: string, isError?: boolean): void;
   (e: "update:inlineDraft", value: string): void;
   (e: "update:companionDraft", value: string): void;
   (e: "update:companionTagsText", value: string): void;

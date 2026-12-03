@@ -277,7 +277,7 @@ export interface IpcContract {
     result: AiGatewayConfig;
   };
   [IPC_CHANNELS.AI_LIST_MODELS]: {
-    args: [opts?: { forceRefresh?: boolean; overrideConfig?: Partial<AiGatewayConfig> }];
+    args: [opts?: { forceRefresh?: boolean; timeoutMs?: number; overrideConfig?: Partial<AiGatewayConfig> }];
     result: GatewayCatalogResult;
   };
   [IPC_CHANNELS.AI_CHAT]: {
