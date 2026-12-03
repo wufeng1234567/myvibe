@@ -143,7 +143,7 @@ describe("@myvibe/mcp v0.1.0", () => {
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 23);
+      assert.equal(names.length, 24);
       assert.deepEqual(names, [
         "analyze_vault_multimodal",
         "bricks_status",
@@ -167,7 +167,8 @@ describe("@myvibe/mcp v0.1.0", () => {
         "reflect_developer_persona",
         "save_companion_note",
         "save_note",
-        "search_vault"
+        "search_vault",
+        "sync_dialogue_turn"
       ]);
 
       const status = parseJson(await client.callTool({ name: "bricks_status", arguments: {} }));
@@ -303,6 +304,20 @@ describe("@myvibe/mcp v0.1.0", () => {
       );
       assert.equal(persona.coreBulletCount, 1);
       assert.ok(persona.profileMarkdown.includes("始终采用小步原子提交与显式 git add"));
+
+      // Verify sync_dialogue_turn ingests (Q, slim A) cleanly into continuous stream
+      const syncedTurn = parseJson(
+        await client.callTool({
+          name: "sync_dialogue_turn",
+          arguments: {
+            sessionId: "mcp-stream-test",
+            userQuery: "下回文本框别预填废话了，下拉要显示齐全",
+            assistantReply: "已优化文本框占位符与宽度限制。"
+          }
+        })
+      );
+      assert.equal(syncedTurn.recorded, true);
+      assert.equal(syncedTurn.pendingTurnCount, 1);
     } finally {
       await client.close().catch(() => {});
       mockGateway.close();

@@ -173,8 +173,24 @@ export {
   redactObservationText,
   resetPersonaCircuit,
   savePersonaConfig,
-  savePersonaRuntimeState
+  savePersonaRuntimeState,
+  withPersonaLock
 } from "./persona/personaConfig.js";
+export {
+  cleanUserQueryForTransport,
+  clearAllPendingDialogueTurns,
+  countAllPendingDialogueTurns,
+  deletePendingDialogueTurn,
+  extractLatestTurnFromHookPayload,
+  extractTurnsFromTranscriptTail,
+  getPersonaStreamsDir,
+  ingestDialogueTurn,
+  listAllPendingDialogueTurns,
+  listPendingDialogueBatches,
+  markDialogueTurnsReflected,
+  slimAssistantReplyForTransport,
+  type SessionDialogueBatch
+} from "./persona/dialogueStream.js";
 export {
   MAX_CORE_PROFILE_BULLETS,
   MAX_INJECTED_PROMPT_TOKENS,

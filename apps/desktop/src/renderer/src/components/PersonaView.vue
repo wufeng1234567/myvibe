@@ -59,7 +59,7 @@
         <button
           type="button"
           class="btn btn-primary btn-sm"
-          :disabled="reflecting || (overview?.inboxItems.length || 0) === 0"
+          :disabled="reflecting || (overview?.totalPendingCount || 0) === 0"
           @click="triggerReflectNow"
         >
           <LineIcon name="sparkles" :size="13" />
@@ -67,7 +67,7 @@
             {{
               reflecting
                 ? '反刍中…'
-                : `立即反刍${overview?.inboxItems.length ? ` (${overview.inboxItems.length})` : ''}`
+                : `立即反刍${overview?.totalPendingCount ? ` (${overview.totalPendingCount})` : ''}`
             }}
           </span>
         </button>
@@ -99,7 +99,7 @@
             <span v-if="overview.runtime.circuitOpen" class="tag-pill">已自动熔断保护</span>
           </div>
           <div class="meta-line" style="margin-top: 2px; color: inherit">
-            {{ overview.runtime.lastErrorMessage }}（待反刍队列已安全保留 {{ overview.inboxItems.length }} 条记录）
+            {{ overview.runtime.lastErrorMessage }}（待反刍队列已安全保留 {{ overview.totalPendingCount }} 条记录）
           </div>
         </div>
       </div>
@@ -131,7 +131,7 @@
               :class="{ active: leftTab === 'inbox' }"
               @click="leftTab = 'inbox'"
             >
-              待反刍队列 ({{ overview?.inboxItems.length || 0 }})
+              待反刍队列 ({{ overview?.totalPendingCount || 0 }})
             </button>
             <button
               type="button"
@@ -148,7 +148,7 @@
               <span>{{ obsRawEdit ? '卡片视图' : '编辑 OBSERVATIONS.md' }}</span>
             </button>
           </div>
-          <div v-else-if="leftTab === 'inbox' && (overview?.inboxItems.length || 0) > 0" class="persona-head-actions">
+          <div v-else-if="leftTab === 'inbox' && (overview?.totalPendingCount || 0) > 0" class="persona-head-actions">
             <button type="button" class="btn btn-sm" @click="clearInboxAll">清空队列</button>
           </div>
         </div>
@@ -187,10 +187,31 @@
             </div>
           </template>
 
-          <!-- Tab 2: 待反刍微切片队列 -->
+          <!-- Tab 2: 待反刍队列（持续对话问答流 + 独立行为切片） -->
           <template v-else-if="leftTab === 'inbox'">
-            <div v-if="overview?.inboxItems.length" class="persona-card-list">
-              <div v-for="item in overview.inboxItems" :key="item.id" class="persona-item-card">
+            <div v-if="(overview?.totalPendingCount || 0) > 0" class="persona-card-list">
+              <div v-for="turn in overview?.dialogueTurns || []" :key="turn.turnId" class="persona-item-card">
+                <div class="persona-item-top">
+                  <span class="tag-pill">对话问答流</span>
+                  <span v-if="turn.workspaceLabel" class="badge">{{ turn.workspaceLabel }}</span>
+                  <span v-if="turn.hasAttachment" class="badge">含截图/附件</span>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-icon-only"
+                    style="margin-left: auto"
+                    title="移除该轮对话"
+                    @click="removeDialogueTurn(turn.turnId)"
+                  >
+                    <LineIcon name="trash" :size="12" />
+                  </button>
+                </div>
+                <div class="persona-item-rule">{{ turn.userQuery }}</div>
+                <div v-if="turn.assistantSummary" class="meta-line" style="margin-top: 4px">
+                  AI 背景：{{ turn.assistantSummary }}
+                </div>
+              </div>
+
+              <div v-for="item in overview?.inboxItems || []" :key="item.id" class="persona-item-card">
                 <div class="persona-item-top">
                   <span class="tag-pill">{{ formatSignalType(item.signalType) }}</span>
                   <span class="badge">{{ formatDimension(item.dimension) }}</span>
@@ -213,7 +234,7 @@
               </div>
             </div>
             <div v-else class="empty-state" style="min-height: 240px">
-              <div class="meta-line">待反刍队列为空（攒满 {{ overview?.config.autoReflectThreshold || 5 }} 条后自动提炼）。</div>
+              <div class="meta-line">待反刍队列为空（攒满 {{ overview?.config.autoReflectThreshold || 4 }} 条后自动提炼）。</div>
             </div>
           </template>
 
@@ -305,7 +326,7 @@ import type {
   PersonaOverview,
   PersonaSignalKind
 } from "@myvibe/core";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
@@ -385,7 +406,8 @@ function formatSignalType(kind: PersonaSignalKind): string {
     workflow: "流程偏好",
     ui_taste: "审美偏好",
     edit_diff: "改稿差异",
-    git_scan: "Git 导入"
+    git_scan: "Git 导入",
+    dialogue_turn: "对话流"
   };
   return map[kind] || kind;
 }
@@ -587,6 +609,14 @@ async function removeInboxItem(id: string) {
   }
 }
 
+async function removeDialogueTurn(turnId: string) {
+  const ov = await runWithErrorToast(notify, () => window.myvibe.deletePersonaTurn(turnId));
+  if (ov) {
+    syncDrafts(ov);
+    emit("refresh-status");
+  }
+}
+
 async function clearInboxAll() {
   const ov = await runWithErrorToast(notify, () => window.myvibe.clearPersonaInbox());
   if (ov) {
@@ -624,7 +654,18 @@ async function openDataFolder() {
   await runWithErrorToast(notify, () => window.myvibe.openDataDir());
 }
 
+let stopPersonaWatch: (() => void) | undefined;
+
 onMounted(() => {
+  stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
+    if (!profileRawEdit.value && !obsRawEdit.value) {
+      void reload();
+    }
+  });
   void reload();
+});
+
+onBeforeUnmount(() => {
+  stopPersonaWatch?.();
 });
 </script>

@@ -9,6 +9,7 @@ import {
   IPC_CHANNELS,
   type IpcChannel,
   type IpcContract,
+  PERSONA_UPDATED_EVENT,
   VAULT_AUTO_SYNCED_EVENT
 } from "../shared/ipcContract.js";
 
@@ -111,6 +112,16 @@ const api = {
     invokeIpc(IPC_CHANNELS.PERSONA_DELETE_CANDIDATE, candidateId),
   deletePersonaInboxItem: (itemId: string) =>
     invokeIpc(IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM, itemId),
+  deletePersonaTurn: (turnId: string) => invokeIpc(IPC_CHANNELS.PERSONA_DELETE_TURN, turnId),
+  onPersonaUpdated: (callback: () => void): (() => void) => {
+    const listener = () => {
+      callback();
+    };
+    ipcRenderer.on(PERSONA_UPDATED_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(PERSONA_UPDATED_EVENT, listener);
+    };
+  },
   clearPersonaInbox: () => invokeIpc(IPC_CHANNELS.PERSONA_CLEAR_INBOX),
   logPersonaEditDiff: (
     payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF>>[1]

@@ -230,6 +230,7 @@ const personaBadgeCount = ref<number | null>(null);
 const personaErrorActive = ref(false);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
+let stopPersonaListener: (() => void) | undefined;
 
 const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; count: number | null }>>(() => [
   { id: "vault", icon: "folder", label: "文件台", count: status.value?.totalVaultFiles ?? 0 },
@@ -281,12 +282,9 @@ async function refreshStatus() {
     .getPersonaOverview()
     .then((ov) => {
       personaErrorActive.value = Boolean(ov.runtime.lastErrorCode && ov.runtime.lastErrorCode !== "NONE");
+      const pending = ov.totalPendingCount ?? ov.runtime.pendingCount;
       personaBadgeCount.value =
-        ov.runtime.pendingCount > 0
-          ? ov.runtime.pendingCount
-          : ov.coreBulletCount > 0
-            ? ov.coreBulletCount
-            : null;
+        pending > 0 ? pending : ov.coreBulletCount > 0 ? ov.coreBulletCount : null;
     })
     .catch(() => {});
 }
@@ -330,11 +328,15 @@ function onGlobalKeyDown(e: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeyDown);
+  stopPersonaListener = window.myvibe.onPersonaUpdated(() => {
+    void refreshStatus();
+  });
   void refreshStatus();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onGlobalKeyDown);
+  stopPersonaListener?.();
   if (toastTimer) window.clearTimeout(toastTimer);
 });
 </script>

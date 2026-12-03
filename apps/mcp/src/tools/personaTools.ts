@@ -4,10 +4,15 @@
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
+  cleanUserQueryForTransport,
+  detectWorkspaceStack,
   getPersonaOverview,
+  ingestDialogueTurn,
   logPersonaObservation,
-  runPersonaReflection
+  runPersonaReflection,
+  slimAssistantReplyForTransport
 } from "@myvibe/core";
+import path from "node:path";
 import { z } from "zod";
 import { errText, okJson } from "../utils/response.js";
 
@@ -119,7 +124,7 @@ export function registerPersonaTools(server: McpServer, root: string): void {
     {
       title: "Reflect Developer Persona Queue",
       description:
-        "Run sleep reflection against pending habit observations using the local model gateway to denoise, promote repeated traits into PROFILE.md, or report gateway errors without losing inbox items.",
+        "Run sleep reflection against pending habit observations and continuous dialogue turns using the local model gateway to denoise, promote repeated traits into PROFILE.md, or report gateway errors without losing queued items.",
       inputSchema: {
         force: z
           .boolean()
@@ -135,6 +140,70 @@ export function registerPersonaTools(server: McpServer, root: string): void {
     async ({ force, model }) => {
       try {
         const res = await runPersonaReflection(root, { force, modelOverride: model });
+        return okJson(res);
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "sync_dialogue_turn",
+    {
+      title: "Sync Continuous Dialogue Turn",
+      description:
+        "Transport one completed (userQuery, assistantReply) dialogue turn into the continuous sliding-window reflection queue for non-hook MCP hosts.",
+      inputSchema: {
+        sessionId: z
+          .string()
+          .min(1)
+          .max(64)
+          .describe("Conversation/session identifier for grouping continuous turns"),
+        userQuery: z
+          .string()
+          .min(1)
+          .max(2000)
+          .describe("User's prompt or feedback for this turn (redacted automatically)"),
+        assistantReply: z
+          .string()
+          .max(4000)
+          .optional()
+          .default("")
+          .describe("Assistant's final formal reply (auto-slimmed to background summary)"),
+        hasAttachment: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Whether the user attached screenshots or files in this turn"),
+        cwd: z
+          .string()
+          .optional()
+          .describe("Current project directory for workspace exclusion and tech-stack tagging")
+      }
+    },
+    async (args) => {
+      try {
+        const cleaned = cleanUserQueryForTransport(args.userQuery);
+        if (!cleaned.text) {
+          return okJson({ recorded: false, reason: "empty_user_query" });
+        }
+        const sessionId = args.sessionId.trim().slice(0, 36);
+        const turnId = `${sessionId}#mcp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const res = ingestDialogueTurn(
+          root,
+          {
+            turnId,
+            sessionId,
+            createdAt: new Date().toISOString(),
+            workspaceLabel: args.cwd ? path.basename(path.resolve(args.cwd)) : undefined,
+            workspaceStack: detectWorkspaceStack(args.cwd),
+            ...(args.hasAttachment || cleaned.hasAttachment ? { hasAttachment: true } : {}),
+            userQuery: cleaned.text,
+            assistantSummary: slimAssistantReplyForTransport(args.assistantReply || ""),
+            reflected: false
+          },
+          { cwd: args.cwd }
+        );
         return okJson(res);
       } catch (err) {
         return errText(err);

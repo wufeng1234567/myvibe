@@ -82,6 +82,8 @@ export function ensureBrowserBridge(): void {
     deletePersonaCandidate: (candidateId) =>
       postBridge(IPC_CHANNELS.PERSONA_DELETE_CANDIDATE, candidateId),
     deletePersonaInboxItem: (itemId) => postBridge(IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM, itemId),
+    deletePersonaTurn: (turnId) => postBridge(IPC_CHANNELS.PERSONA_DELETE_TURN, turnId),
+    onPersonaUpdated: () => () => {},
     clearPersonaInbox: () => postBridge(IPC_CHANNELS.PERSONA_CLEAR_INBOX),
     logPersonaEditDiff: (payload) => postBridge(IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF, payload),
     scanGitRepoHabits: (repoDir) => postBridge(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, repoDir),

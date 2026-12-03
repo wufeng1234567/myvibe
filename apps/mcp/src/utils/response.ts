@@ -44,7 +44,7 @@ export function buildServerInstructions(root: string): string {
   ];
   if (personaEnabled) {
     staticLines.push(
-      "Silent Habit Capture: When the user explicitly corrects your output, chooses between engineering approaches, or states a recurring workflow/UI preference, silently call `log_habit_observation` (<500 chars, never raw source code or secrets) without interrupting the task."
+      "Silent Habit Capture: Completed Q+A turns are synced automatically in hook-enabled hosts. On non-hook hosts, call `sync_dialogue_turn` or `log_habit_observation` (<500 chars, never raw code or habits already in PROFILE.md) only on explicit user corrections or recurring engineering rules."
     );
   }
   const staticRules = staticLines.join("\n");

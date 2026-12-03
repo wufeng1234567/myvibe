@@ -12,7 +12,18 @@ import type {
   PersonaObservationItem,
   PersonaOverview
 } from "../schemas/index.js";
-import { getPersonaConfig, getPersonaRuntimeState, savePersonaRuntimeState } from "./personaConfig.js";
+import {
+  clearAllPendingDialogueTurns,
+  countAllPendingDialogueTurns,
+  getPersonaStreamsDir,
+  listAllPendingDialogueTurns
+} from "./dialogueStream.js";
+import {
+  getPersonaConfig,
+  getPersonaRuntimeState,
+  savePersonaRuntimeState,
+  withPersonaLock
+} from "./personaConfig.js";
 
 export const MAX_CORE_PROFILE_BULLETS = 15;
 export const MAX_INJECTED_PROMPT_TOKENS = 350;
@@ -72,6 +83,7 @@ export function ensurePersonaInitialized(root: string): void {
   ensureDataRepoGitignore(root);
   const dir = getPersonaDir(root);
   fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(getPersonaStreamsDir(root), { recursive: true });
   const profilePath = getPersonaProfilePath(root);
   const obsPath = getPersonaObservationsPath(root);
   if (!fs.existsSync(profilePath)) {
@@ -102,7 +114,7 @@ export function readPersonaInbox(root: string): PersonaObservationItem[] {
   return out;
 }
 
-function writePersonaInbox(root: string, items: PersonaObservationItem[]): void {
+function writePersonaInboxUnlocked(root: string, items: PersonaObservationItem[]): void {
   ensureDataRepoGitignore(root);
   const inboxPath = getPersonaInboxPath(root);
   if (items.length === 0) {
@@ -111,21 +123,27 @@ function writePersonaInbox(root: string, items: PersonaObservationItem[]): void 
     const content = `${items.map((x) => JSON.stringify(x)).join("\n")}\n`;
     fs.writeFileSync(inboxPath, content, "utf8");
   }
-  savePersonaRuntimeState(root, { pendingCount: items.length });
+  savePersonaRuntimeState(root, {
+    pendingCount: items.length + countAllPendingDialogueTurns(root)
+  });
 }
 
 export function appendPersonaInbox(root: string, item: PersonaObservationItem): PersonaObservationItem[] {
-  const existing = readPersonaInbox(root);
-  const next = [...existing, item];
-  writePersonaInbox(root, next);
-  return next;
+  return withPersonaLock(root, () => {
+    const existing = readPersonaInbox(root);
+    const next = [...existing, item];
+    writePersonaInboxUnlocked(root, next);
+    return next;
+  });
 }
 
 export function removePersonaInboxItems(root: string, idsToRemove: Set<string>): number {
-  const existing = readPersonaInbox(root);
-  const remaining = existing.filter((item) => !idsToRemove.has(item.id));
-  writePersonaInbox(root, remaining);
-  return remaining.length;
+  return withPersonaLock(root, () => {
+    const existing = readPersonaInbox(root);
+    const remaining = existing.filter((item) => !idsToRemove.has(item.id));
+    writePersonaInboxUnlocked(root, remaining);
+    return remaining.length + countAllPendingDialogueTurns(root);
+  });
 }
 
 export function deletePersonaInboxItem(root: string, itemId: string): number {
@@ -133,7 +151,10 @@ export function deletePersonaInboxItem(root: string, itemId: string): number {
 }
 
 export function clearPersonaInbox(root: string): void {
-  writePersonaInbox(root, []);
+  clearAllPendingDialogueTurns(root);
+  withPersonaLock(root, () => {
+    writePersonaInboxUnlocked(root, []);
+  });
 }
 
 export interface ProfileEntry {
@@ -357,9 +378,11 @@ export function getPersonaOverview(root: string): PersonaOverview {
   const observationsMarkdown = fs.readFileSync(observationsPath, "utf8");
   const candidates = parseObservationsMarkdown(observationsMarkdown);
   const inboxItems = readPersonaInbox(root);
+  const dialogueTurns = listAllPendingDialogueTurns(root);
+  const totalPendingCount = inboxItems.length + dialogueTurns.length;
   const runtime = {
     ...getPersonaRuntimeState(root),
-    pendingCount: inboxItems.length
+    pendingCount: totalPendingCount
   };
   const coreEntries = parseProfileEntries(profileMarkdown);
   const compactBlock = buildCompactPersonaPromptBlock(root);
@@ -371,6 +394,8 @@ export function getPersonaOverview(root: string): PersonaOverview {
     observationsMarkdown,
     candidates,
     inboxItems,
+    dialogueTurns,
+    totalPendingCount,
     coreBulletCount: coreEntries.length,
     estimatedTokens: estimatePersonaTokens(compactBlock),
     profilePath,

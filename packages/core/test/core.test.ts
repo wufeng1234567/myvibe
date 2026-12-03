@@ -46,7 +46,10 @@ import {
   relocateVaultFile,
   relocateVaultFileSmart,
   buildCompactPersonaPromptBlock,
+  extractTurnsFromTranscriptTail,
   getPersonaOverview,
+  ingestDialogueTurn,
+  listPendingDialogueBatches,
   logPersonaEditDiff,
   logPersonaObservation,
   promoteCandidateToProfile,
@@ -57,6 +60,7 @@ import {
   saveLightTextContent,
   saveNote,
   savePersonaConfig,
+  savePersonaMarkdown,
   sanitizePreviewHtml,
   scanGitRepoHabits,
   searchVault,
@@ -1340,6 +1344,52 @@ describe("@myvibe/core v0.1.0", () => {
       assert.equal(cleanAudit.passed, true);
       // 验证手动晋升接口不出错
       assert.equal(typeof promoteCandidateToProfile, "function");
+
+      // 6. 持续对话问答流抽取 + 幂等去重 + 重叠滑窗反刍 + 并发手改 PROFILE.md 防覆盖
+      savePersonaConfig(root, { enabled: true, mode: "auto", autoReflectThreshold: 4 });
+      const sampleJsonl = [
+        JSON.stringify({
+          step_index: 10,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          created_at: "2026-12-03T15:00:00Z",
+          content: "<USER_REQUEST>\n按钮图标不居中且下拉显示不全\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe user uploaded 1 image(s)\n</ADDITIONAL_METADATA>"
+        }),
+        JSON.stringify({
+          step_index: 11,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          tool_calls: [{ name: "edit_file" }]
+        }),
+        JSON.stringify({
+          step_index: 12,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          content: "已调整对齐与下拉宽度：\n```css\n.btn { width: 30px; }\n```\n现在完整显示。"
+        })
+      ].join("\n");
+      const parsedTurns = extractTurnsFromTranscriptTail(sampleJsonl, { sessionId: "conv-stream-1" });
+      assert.equal(parsedTurns.length, 1);
+      assert.equal(parsedTurns[0].hasAttachment, true);
+      assert.equal(parsedTurns[0].userQuery, "按钮图标不居中且下拉显示不全");
+      assert.ok(!parsedTurns[0].assistantSummary.includes(".btn { width: 30px; }"));
+      assert.ok(parsedTurns[0].assistantSummary.includes("已调整对齐与下拉宽度"));
+
+      const ing1 = ingestDialogueTurn(root, parsedTurns[0]);
+      assert.equal(ing1.recorded, true);
+      assert.equal(ingestDialogueTurn(root, parsedTurns[0]).recorded, false); // turnId 幂等去重
+      assert.equal(getPersonaOverview(root).totalPendingCount, 1);
+
+      // 反刍前模拟用户在 PROFILE.md 追加一行，反刍结束后必须仍保留该行
+      const existingMd = getPersonaOverview(root).profileMarkdown;
+      savePersonaMarkdown(root, "profile", existingMd.replace("## 高频雷区与禁忌", "## 高频雷区与禁忌\n- 禁止擅自安装重型 UI 库"));
+      mockMode = "second_promote";
+      const rStream = await runPersonaReflection(root, { force: true, modelOverride: "auto/glm-5.1" });
+      assert.equal(rStream.ok, true);
+      assert.equal(rStream.reflectedCount, 1);
+      assert.equal(getPersonaOverview(root).totalPendingCount, 0);
+      assert.ok(getPersonaOverview(root).profileMarkdown.includes("禁止擅自安装重型 UI 库"));
+      assert.equal(listPendingDialogueBatches(root).length, 0);
     } finally {
       gwServer.close();
       clearGatewayCatalogCache();

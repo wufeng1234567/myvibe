@@ -14,6 +14,9 @@ import { scanSensitivePatterns } from "../security/scanner.js";
 
 const PERSONA_CONFIG_FILE = "persona-config.json";
 const PERSONA_RUNTIME_FILE = "persona-runtime.json";
+const PERSONA_LOCK_FILE = "persona.lock";
+const LOCK_STALE_MS = 8000;
+const SLEEP_BUF = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
 
 const VALID_MODES = new Set<PersonaCaptureMode>(["auto", "review", "off"]);
 
@@ -25,12 +28,70 @@ export function getPersonaRuntimePath(root: string): string {
   return path.join(path.resolve(root), PERSONA_RUNTIME_FILE);
 }
 
+/**
+ * 跨进程文件互斥锁（`wx` 原子创建 + 过期陈旧锁自动清理），
+ * 避免多个 IDE 窗口的 MCP / Hook / 桌面端并发读写队列或白盒画像时相互覆盖。
+ */
+export function withPersonaLock<T>(root: string, fn: () => T, maxWaitMs = 260): T {
+  const absRoot = path.resolve(root);
+  fs.mkdirSync(absRoot, { recursive: true });
+  const lockPath = path.join(absRoot, PERSONA_LOCK_FILE);
+  let acquired = false;
+  const deadline = Date.now() + maxWaitMs;
+
+  for (let i = 0; i < 32; i += 1) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeSync(fd, `${process.pid}:${Date.now()}\n`);
+      } finally {
+        fs.closeSync(fd);
+      }
+      acquired = true;
+      break;
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== "EEXIST") break;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+          fs.rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        // 锁已释放，立即重试
+        continue;
+      }
+      if (Date.now() >= deadline) break;
+      if (SLEEP_BUF) {
+        try {
+          Atomics.wait(SLEEP_BUF, 0, 0, 8);
+        } catch {
+          // 忽略中断
+        }
+      }
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try {
+        fs.rmSync(lockPath, { force: true });
+      } catch {
+        // 忽略释放锁清理异常
+      }
+    }
+  }
+}
+
 function defaultPersonaConfig(): PersonaConfig {
   return {
     enabled: true,
     mode: "auto",
     reflectionModel: "",
-    autoReflectThreshold: 5,
+    autoReflectThreshold: 4,
     excludedWorkspaces: [],
     updatedAt: new Date().toISOString()
   };

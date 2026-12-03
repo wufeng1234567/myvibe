@@ -479,7 +479,8 @@ export type PersonaSignalKind =
   | "workflow"
   | "ui_taste"
   | "edit_diff"
-  | "git_scan";
+  | "git_scan"
+  | "dialogue_turn";
 
 /** 网关异常分级错误码（用于 MCP 轻提示与桌面端显式排障告警） */
 export type PersonaGatewayErrorCode =
@@ -516,6 +517,19 @@ export interface PersonaObservationItem {
   workspaceLabel?: string;
 }
 
+/** 从宿主对话轨迹中无感搬运的一轮标准问答切片（完整 Q + 瘦身 A） */
+export interface PersonaDialogueTurn {
+  turnId: string;
+  sessionId: string;
+  createdAt: string;
+  workspaceLabel?: string;
+  workspaceStack: string[];
+  hasAttachment?: boolean;
+  userQuery: string;
+  assistantSummary: string;
+  reflected: boolean;
+}
+
 export interface PersonaCandidateItem {
   id: string;
   dimension: PersonaDimension;
@@ -547,6 +561,8 @@ export interface PersonaOverview {
   observationsMarkdown: string;
   candidates: PersonaCandidateItem[];
   inboxItems: PersonaObservationItem[];
+  dialogueTurns: PersonaDialogueTurn[];
+  totalPendingCount: number;
   coreBulletCount: number;
   estimatedTokens: number;
   profilePath: string;

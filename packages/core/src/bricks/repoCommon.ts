@@ -17,7 +17,9 @@ export const LOCAL_MACHINE_IGNORED_FILES = [
   "vault-folders.json",
   "persona-config.json",
   "persona-inbox.jsonl",
-  "persona-runtime.json"
+  "persona-runtime.json",
+  "persona-streams/",
+  "persona.lock"
 ] as const;
 
 const DEFAULT_DATA_GITIGNORE_ENTRIES = [

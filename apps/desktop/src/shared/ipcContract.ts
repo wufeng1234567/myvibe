@@ -79,6 +79,7 @@ export const IPC_CHANNELS = {
   PERSONA_PROMOTE_CANDIDATE: "persona:promoteCandidate",
   PERSONA_DELETE_CANDIDATE: "persona:deleteCandidate",
   PERSONA_DELETE_INBOX_ITEM: "persona:deleteInboxItem",
+  PERSONA_DELETE_TURN: "persona:deleteTurn",
   PERSONA_CLEAR_INBOX: "persona:clearInbox",
   PERSONA_LOG_EDIT_DIFF: "persona:logEditDiff",
   PERSONA_SCAN_GIT_REPO: "persona:scanGitRepo",
@@ -112,6 +113,7 @@ export const IPC_CHANNELS = {
 } as const;
 
 export const VAULT_AUTO_SYNCED_EVENT = "vault:autoSynced";
+export const PERSONA_UPDATED_EVENT = "persona:updated";
 
 export type AppMenuKey = "app" | "edit" | "view";
 
@@ -335,6 +337,10 @@ export interface IpcContract {
   };
   [IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM]: {
     args: [itemId: string];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_DELETE_TURN]: {
+    args: [turnId: string];
     result: PersonaOverview;
   };
   [IPC_CHANNELS.PERSONA_CLEAR_INBOX]: {

@@ -266,6 +266,10 @@ export function myvibeDevApiPlugin(): Plugin {
               core.deletePersonaInboxItem(root, itemId);
               return core.getPersonaOverview(root);
             },
+            [IPC_CHANNELS.PERSONA_DELETE_TURN]: (turnId) => {
+              core.deletePendingDialogueTurn(root, turnId);
+              return core.getPersonaOverview(root);
+            },
             [IPC_CHANNELS.PERSONA_CLEAR_INBOX]: () => {
               core.clearPersonaInbox(root);
               return core.getPersonaOverview(root);

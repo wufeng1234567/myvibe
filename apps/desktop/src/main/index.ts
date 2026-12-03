@@ -33,10 +33,12 @@ import {
   deleteNote,
   deletePersonaCandidate,
   deletePersonaInboxItem,
+  deletePendingDialogueTurn,
   deleteVaultCustomFolder,
   deleteVaultFile,
   distillVaultFileToNoteWithAi,
   ensureNotesInitialized,
+  ensurePersonaInitialized,
   ensureRepoInitialized,
   expandVaultInputPaths,
   exportMyVibeBundle,
@@ -96,6 +98,7 @@ import {
   type OpenWithResolveResult,
   type QuickDefaultOpener,
   type CachedOpenWithResult,
+  PERSONA_UPDATED_EVENT,
   VAULT_AUTO_SYNCED_EVENT
 } from "../shared/ipcContract.js";
 import {
@@ -148,6 +151,64 @@ function resolveDataRoot(): string {
 
 const MYVIBE_HOME = resolveDataRoot();
 let vaultWatcher: VaultFolderWatcherHandle | null = null;
+let personaWatchers: fs.FSWatcher[] = [];
+let personaNotifyTimer: NodeJS.Timeout | undefined;
+
+function startPersonaWatchers(): void {
+  try {
+    ensurePersonaInitialized(MYVIBE_HOME);
+  } catch {
+    return;
+  }
+
+  const notifyRenderer = () => {
+    if (personaNotifyTimer) clearTimeout(personaNotifyTimer);
+    personaNotifyTimer = setTimeout(() => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send(PERSONA_UPDATED_EVENT);
+        }
+      }
+    }, 250);
+  };
+
+  const targets: Array<{ dir: string; filter?: (name: string) => boolean }> = [
+    {
+      dir: MYVIBE_HOME,
+      filter: (name) => name.startsWith("persona-")
+    },
+    { dir: path.join(MYVIBE_HOME, "persona") },
+    { dir: path.join(MYVIBE_HOME, "persona-streams") }
+  ];
+
+  for (const t of targets) {
+    if (!fs.existsSync(t.dir)) continue;
+    try {
+      const watcher = fs.watch(t.dir, (_evt, filename) => {
+        if (t.filter && filename && !t.filter(String(filename))) return;
+        notifyRenderer();
+      });
+      personaWatchers.push(watcher);
+    } catch {
+      // 忽略极端平台不支持监听单个目录的情况
+    }
+  }
+}
+
+function stopPersonaWatchers(): void {
+  if (personaNotifyTimer) {
+    clearTimeout(personaNotifyTimer);
+    personaNotifyTimer = undefined;
+  }
+  for (const w of personaWatchers) {
+    try {
+      w.close();
+    } catch {
+      // 忽略关闭异常
+    }
+  }
+  personaWatchers = [];
+}
 
 function handleIpc<K extends IpcChannel>(
   channel: K,
@@ -481,6 +542,10 @@ function registerIpcHandlers(): void {
     deletePersonaInboxItem(MYVIBE_HOME, itemId);
     return getPersonaOverview(MYVIBE_HOME);
   });
+  handleIpc(IPC_CHANNELS.PERSONA_DELETE_TURN, (turnId) => {
+    deletePendingDialogueTurn(MYVIBE_HOME, turnId);
+    return getPersonaOverview(MYVIBE_HOME);
+  });
   handleIpc(IPC_CHANNELS.PERSONA_CLEAR_INBOX, () => {
     clearPersonaInbox(MYVIBE_HOME);
     return getPersonaOverview(MYVIBE_HOME);
@@ -773,6 +838,7 @@ void app.whenReady().then(() => {
       }
     }
   });
+  startPersonaWatchers();
   createWindow();
 
   app.on("activate", () => {
@@ -783,6 +849,7 @@ void app.whenReady().then(() => {
 app.on("before-quit", () => {
   vaultWatcher?.stop();
   vaultWatcher = null;
+  stopPersonaWatchers();
   closeAllDatabases();
 });
 
