@@ -133,7 +133,10 @@
             v-for="entry in grp.items"
             :key="entry.item.id"
             class="compact-file-row"
-            :class="{ selected: selectedId === entry.item.id, 'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) }"
+            :class="{
+              selected: selectedId === entry.item.id,
+              'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
+            }"
             :title="entry.item.resolvedPath"
             @click="$emit('select-item', entry.item.id)"
           >
@@ -142,12 +145,10 @@
             </span>
             <div class="compact-file-main">
               <div class="compact-file-top">
+                <!-- 文件名保持干净原样，绝不高亮文件名，仅高亮文件内部匹配到的文本内容 -->
+                <span class="compact-file-name">{{ entry.shortName }}</span>
                 <span
-                  class="compact-file-name"
-                  v-html="highlightPlainTextToHtml(entry.shortName, searchQuery)"
-                />
-                <span
-                  v-if="isSearchActive && entry.item.matchCount"
+                  v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
                   class="hit-count-pill"
                 >
                   {{ entry.item.matchCount }} 处
@@ -169,9 +170,9 @@
                   · {{ entry.item.matchedLocator }}
                 </span>
               </div>
-              <!-- 搜索激活时清晰展示高亮的正文匹配片段（双行可读，不再被挤在一行末尾截断） -->
+              <!-- 搜索激活时仅对文件内部匹配到的文本片段做高亮展示 -->
               <div
-                v-if="isSearchActive && entry.item.snippet"
+                v-if="isSearchActive && entry.item.snippet && entry.item.matchedIn !== 'title'"
                 class="search-hit-snippet"
                 v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
               />
@@ -186,7 +187,10 @@
           v-for="entry in flatDecoratedItems"
           :key="entry.item.id"
           class="compact-file-row flat-row"
-          :class="{ selected: selectedId === entry.item.id, 'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) }"
+          :class="{
+            selected: selectedId === entry.item.id,
+            'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
+          }"
           :title="entry.item.resolvedPath"
           @click="$emit('select-item', entry.item.id)"
         >
@@ -195,12 +199,9 @@
           </span>
           <div class="compact-file-main">
             <div class="compact-file-top">
+              <span class="compact-file-name">{{ entry.shortName }}</span>
               <span
-                class="compact-file-name"
-                v-html="highlightPlainTextToHtml(entry.shortName, searchQuery)"
-              />
-              <span
-                v-if="isSearchActive && entry.item.matchCount"
+                v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
                 class="hit-count-pill"
               >
                 {{ entry.item.matchCount }} 处
@@ -235,7 +236,7 @@
               </span>
             </div>
             <div
-              v-if="isSearchActive && entry.item.snippet"
+              v-if="isSearchActive && entry.item.snippet && entry.item.matchedIn !== 'title'"
               class="search-hit-snippet"
               v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
             />

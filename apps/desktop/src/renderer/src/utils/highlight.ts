@@ -102,7 +102,7 @@ export function applyDomTextHighlights(
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "TEXTAREA" || tag === "MARK") {
         return NodeFilter.FILTER_REJECT;
       }
-      if (parent.closest(".code-gutter, .sheet-row-idx, .code-more-bar")) {
+      if (parent.closest(".code-gutter, .sheet-row-idx, .code-more-bar, .card-top, .file-tabs")) {
         return NodeFilter.FILTER_REJECT;
       }
       return node.nodeValue && node.nodeValue.trim()

@@ -900,12 +900,12 @@ function inspectHitDetails(
     }
   }
 
-  const totalMatches = Math.max(1, Math.min(999, titleHits + remarkHits + bodyHits));
+  const contentMatches = Math.min(999, bodyHits + remarkHits);
 
   if (bodySnippet) {
     return {
       snippet: bodySnippet,
-      matchCount: totalMatches,
+      matchCount: Math.max(1, contentMatches),
       matchedIn: "content",
       matchedLocator
     };
@@ -916,20 +916,16 @@ function inspectHitDetails(
     if (compExcerpt) {
       return {
         snippet: compExcerpt,
-        matchCount: totalMatches,
+        matchCount: Math.max(1, contentMatches),
         matchedIn: "remark"
       };
     }
   }
 
-  const fallbackText =
-    samples[0]?.sample?.replace(/\s+/g, " ").trim().slice(0, 96) ||
-    mapped.companionPreview.slice(0, 96) ||
-    mapped.summary.replace(/\s+/g, " ").trim().slice(0, 96);
-
+  // 仅文件名/标签命中但正文未直接出现关键词时，不伪造正文命中计数与摘要框
   return {
-    snippet: fallbackText,
-    matchCount: totalMatches,
+    snippet: "",
+    matchCount: 0,
     matchedIn: titleHits > 0 ? "title" : "content"
   };
 }
