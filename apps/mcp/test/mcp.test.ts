@@ -151,7 +151,7 @@ describe("@myvibe/mcp v0.1.0", () => {
       ]);
 
       const status = parseJson(await client.callTool({ name: "bricks_status", arguments: {} }));
-      assert.equal(status.serverVersion, "0.1.5");
+      assert.equal(status.serverVersion, "0.1.6");
       assert.equal(status.totalVaultFiles, 1);
 
       // Soft warning on local brick save (not hard-blocked)

@@ -5,10 +5,8 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import {
   app,
   BrowserWindow,
@@ -95,6 +93,16 @@ import {
   launchSystemOpenWithDialog,
   readSystemClipboardPaths
 } from "../shared/osActions.js";
+import {
+  RESOLVED_OPENWITH_TTL_MS,
+  assertAllowedOpenerApp,
+  enumerateWindowsOpeners,
+  extractExeIcons,
+  getCuratedOpeners,
+  getFileIconDataUrl,
+  loadResolvedCache,
+  saveResolvedCache
+} from "./openersWin32.js";
 
 // 必须在 app ready 前声明自定义协议权限，使内嵌 PDF 阅读器与图片流式加载正常工作
 protocol.registerSchemesAsPrivileged([
@@ -111,7 +119,6 @@ protocol.registerSchemesAsPrivileged([
 
 // 命名避开 electron-vite 打包注入的 ESM shim 常量 __dirname，防止重复声明语法错误
 const MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
-const execFileAsync = promisify(execFile);
 
 function resolveDataRoot(): string {
   if (process.env.MYVIBE_HOME) return path.resolve(process.env.MYVIBE_HOME);
@@ -347,339 +354,6 @@ function registerAssetProtocol(): void {
   });
 }
 
-/** 打开方式候选的应用图标缓存（按可执行文件/原件路径），避免重复调用 app.getFileIcon */
-const openerIconCache = new Map<string, string | undefined>();
-
-/** 读取文件或可执行程序的原生图标并转为 PNG dataURL（失败返回 undefined，由前端回退通用图标） */
-async function getFileIconDataUrl(targetPath: string): Promise<string | undefined> {
-  if (openerIconCache.has(targetPath)) return openerIconCache.get(targetPath);
-  let url: string | undefined;
-  try {
-    const image = await app.getFileIcon(targetPath, { size: "normal" });
-    url = image && !image.isEmpty() ? image.toDataURL() : undefined;
-  } catch {
-    url = undefined;
-  }
-  openerIconCache.set(targetPath, url);
-  return url;
-}
-
-/** 系统枚举出的可打开某后缀的应用（Windows 注册表解析结果，含 PNG 图标 dataURL） */
-interface SystemOpenerApp {
-  exePath: string;
-  appName: string;
-  isDefault: boolean;
-  iconDataUrl?: string;
-}
-
-const systemOpenersCache = new Map<string, { ts: number; list: SystemOpenerApp[] }>();
-const SYSTEM_OPENERS_TTL_MS = 300_000;
-const SYSTEM_OPENERS_DISK_TTL_MS = 24 * 60 * 60 * 1000;
-
-type OpenWithDiskCache = Record<string, { ts: number; list: SystemOpenerApp[] }>;
-
-/** 部分默认程序是 UWP（注册表无 exe）时的常见补充项（如 Win11 记事本），按后缀补一个可执行入口 */
-function getCuratedOpeners(ext: string): Array<{ exePath: string; appName: string }> {
-  const list: Array<{ exePath: string; appName: string }> = [];
-  const winDir = process.env.SystemRoot || "C:\\Windows";
-  if ([".txt", ".log", ".ini", ".conf", ".properties"].includes(ext)) {
-    const notepad = path.join(winDir, "System32", "notepad.exe");
-    if (fs.existsSync(notepad)) list.push({ exePath: notepad, appName: "记事本" });
-  }
-  return list;
-}
-
-function getOpenWithCacheFile(): string {
-  return path.join(MYVIBE_HOME, "openwith-cache.json");
-}
-
-function loadOpenWithDiskCache(): OpenWithDiskCache {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(getOpenWithCacheFile(), "utf8")) as unknown;
-    if (parsed && typeof parsed === "object") return parsed as OpenWithDiskCache;
-  } catch {
-    // 缓存缺失/损坏时回退为空
-  }
-  return {};
-}
-
-function saveOpenWithDiskCache(cache: OpenWithDiskCache): void {
-  try {
-    fs.mkdirSync(path.dirname(getOpenWithCacheFile()), { recursive: true });
-    fs.writeFileSync(getOpenWithCacheFile(), JSON.stringify(cache), "utf8");
-  } catch {
-    // 写缓存失败不影响主流程
-  }
-}
-
-/** 已解析的「打开方式 + 图标」结果缓存（按后缀，供进入页面瞬时回显，避免闪一下兜底图标） */
-type ResolvedOpenWithEntry = { ts: number; default: OpenerOption; options: OpenerOption[] };
-const RESOLVED_OPENWITH_TTL_MS = 10 * 60 * 1000;
-
-function getResolvedCacheFile(): string {
-  return path.join(MYVIBE_HOME, "openwith-resolved-cache.json");
-}
-
-function loadResolvedCache(): Record<string, ResolvedOpenWithEntry> {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(getResolvedCacheFile(), "utf8")) as unknown;
-    if (parsed && typeof parsed === "object") return parsed as Record<string, ResolvedOpenWithEntry>;
-  } catch {
-    // 忽略
-  }
-  return {};
-}
-
-function saveResolvedCache(cache: Record<string, ResolvedOpenWithEntry>): void {
-  try {
-    fs.mkdirSync(path.dirname(getResolvedCacheFile()), { recursive: true });
-    fs.writeFileSync(getResolvedCacheFile(), JSON.stringify(cache), "utf8");
-  } catch {
-    // 忽略
-  }
-}
-
-/**
- * 枚举 Windows 上「能打开某后缀」的应用（等价于资源管理器「打开方式」列表）：
- * 汇总 UserChoice 默认程序 + HKCR 默认 ProgID + OpenWithProgids + OpenWithList，
- * 解析各自 shell/open/command 的 exe，并附带 FileDescription 名称与是否默认。
- */
-async function enumerateWindowsOpeners(ext: string): Promise<SystemOpenerApp[]> {
-  if (process.platform !== "win32") return [];
-  const cleanExt = String(ext || "").trim().toLowerCase();
-  if (!/^\.[a-z0-9]+$/.test(cleanExt)) return [];
-  const cached = systemOpenersCache.get(cleanExt);
-  if (cached && Date.now() - cached.ts < SYSTEM_OPENERS_TTL_MS) return cached.list;
-  // 磁盘缓存（跨会话，24h 内直接复用，避免重复枚举与取图标）
-  const diskEntry = loadOpenWithDiskCache()[cleanExt];
-  if (diskEntry && Date.now() - diskEntry.ts < SYSTEM_OPENERS_DISK_TTL_MS) {
-    systemOpenersCache.set(cleanExt, diskEntry);
-    return diskEntry.list;
-  }
-
-  const ps = String.raw`
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -AssemblyName System.Drawing
-$ext = '${cleanExt}'
-$items = New-Object System.Collections.Generic.List[object]
-$seen = @{}
-function NormExe($cmd){
-  if(-not $cmd){ return $null }
-  $cmd = [Environment]::ExpandEnvironmentVariables([string]$cmd)
-  if($cmd -match '^\s*"([^"]+\.exe)"'){ return $matches[1] }
-  if($cmd -match '^\s*([^\s]+\.exe)'){ return $matches[1] }
-  if($cmd -match '"([^"]+\.exe)"'){ return $matches[1] }
-  return $null
-}
-function CmdOf($progid){
-  $k = Get-Item -LiteralPath ('Registry::HKEY_CLASSES_ROOT\' + $progid + '\shell\open\command') -ErrorAction SilentlyContinue
-  if($k){ return $k.GetValue('') }
-  return $null
-}
-function ExeByName($name){
-  if(-not $name){ return $null }
-  if($name -match '!'){ return $null }
-  $e = NormExe (CmdOf ('Applications\' + $name))
-  if($e){ return $e }
-  foreach($root in @('HKEY_LOCAL_MACHINE','HKEY_CURRENT_USER')){
-    $ap = Get-Item -LiteralPath ('Registry::' + $root + '\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\' + $name) -ErrorAction SilentlyContinue
-    if($ap){ $v = $ap.GetValue(''); if($v){ $p = ([Environment]::ExpandEnvironmentVariables([string]$v)).Trim('"'); if(Test-Path -LiteralPath $p){ return $p } } }
-  }
-  $cmd = Get-Command $name -ErrorAction SilentlyContinue
-  if($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)){ return $cmd.Source }
-  foreach($d in @(($env:SystemRoot + '\System32'), ($env:SystemRoot + '\SysWOW64'), ($env:LOCALAPPDATA + '\Microsoft\WindowsApps'))){
-    $p = Join-Path $d $name
-    if(Test-Path -LiteralPath $p){ return $p }
-  }
-  return $null
-}
-function AddExe($exe, $isDefault){
-  if(-not $exe){ return }
-  $exe = [Environment]::ExpandEnvironmentVariables([string]$exe)
-  if(-not (Test-Path -LiteralPath $exe)){ return }
-  $key = $exe.ToLower()
-  if($seen.ContainsKey($key)){ if($isDefault){ $seen[$key].isDefault = $true }; return }
-  $desc = $null
-  try {
-    $vi = (Get-Item -LiteralPath $exe).VersionInfo
-    if($vi){ if($vi.FileDescription){ $desc = $vi.FileDescription } elseif($vi.ProductName){ $desc = $vi.ProductName } }
-  } catch {}
-  if(-not $desc){ $desc = [System.IO.Path]::GetFileNameWithoutExtension($exe) }
-  $b64 = $null
-  try {
-    $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
-    if($ic){
-      $bmp = $ic.ToBitmap()
-      $ms = New-Object System.IO.MemoryStream
-      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-      $b64 = [Convert]::ToBase64String($ms.ToArray())
-      $ms.Dispose()
-      $bmp.Dispose()
-    }
-  } catch {}
-  $obj = [pscustomobject]@{ exePath = $exe; appName = $desc; isDefault = [bool]$isDefault; iconBase64 = $b64 }
-  $seen[$key] = $obj
-  $items.Add($obj)
-}
-$defaultProgId = $null
-$uc = Get-Item -LiteralPath ('Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\UserChoice') -ErrorAction SilentlyContinue
-if($uc){ $defaultProgId = $uc.GetValue('ProgId') }
-$baseProgId = $null
-$ek = Get-Item -LiteralPath ('Registry::HKEY_CLASSES_ROOT\' + $ext) -ErrorAction SilentlyContinue
-if($ek){ $baseProgId = $ek.GetValue('') }
-$defaultExe = $null
-if($defaultProgId){ $defaultExe = NormExe (CmdOf $defaultProgId) }
-if(-not $defaultExe -and $baseProgId){ $defaultExe = NormExe (CmdOf $baseProgId) }
-$progids = New-Object System.Collections.Generic.List[string]
-if($defaultProgId){ $progids.Add($defaultProgId) }
-if($baseProgId){ $progids.Add($baseProgId) }
-$owp = Get-Item -LiteralPath ('Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\OpenWithProgids') -ErrorAction SilentlyContinue
-if($owp){ foreach($n in $owp.GetValueNames()){ if($n){ $progids.Add($n) } } }
-foreach($pid in ($progids | Select-Object -Unique)){
-  $exe = NormExe (CmdOf $pid)
-  if($exe){
-    $isDef = [bool]($defaultExe -and ($exe.ToLower() -eq $defaultExe.ToLower()))
-    AddExe $exe $isDef
-  }
-}
-$owl = Get-Item -LiteralPath ('Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\' + $ext + '\OpenWithList') -ErrorAction SilentlyContinue
-if($owl){
-  foreach($n in $owl.GetValueNames()){
-    if($n -eq 'MRUList'){ continue }
-    $name = $owl.GetValue($n)
-    $exe = ExeByName $name
-    if($exe){
-      $isDef = [bool]($defaultExe -and ($exe.ToLower() -eq $defaultExe.ToLower()))
-      AddExe $exe $isDef
-    }
-  }
-}
-$items | ConvertTo-Json -Compress
-`;
-
-  const encoded = Buffer.from(ps, "utf16le").toString("base64");
-  let list: SystemOpenerApp[] = [];
-  try {
-    const { stdout } = await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-      { encoding: "utf8", windowsHide: true, timeout: 8000, maxBuffer: 8 * 1024 * 1024 }
-    );
-    const text = String(stdout || "").trim();
-    if (text) {
-      const parsed = JSON.parse(text) as unknown;
-      const arr = Array.isArray(parsed) ? parsed : [parsed];
-      list = arr
-        .filter((x): x is Record<string, unknown> => Boolean(x) && typeof (x as { exePath?: unknown }).exePath === "string")
-        .map((x) => {
-          const b64 = typeof x.iconBase64 === "string" ? x.iconBase64 : "";
-          return {
-            exePath: String(x.exePath),
-            appName: String(x.appName || "").trim() || path.basename(String(x.exePath)),
-            isDefault: Boolean(x.isDefault),
-            iconDataUrl: b64 ? `data:image/png;base64,${b64}` : undefined
-          };
-        });
-    }
-  } catch {
-    list = [];
-  }
-  const stamp = Date.now();
-  systemOpenersCache.set(cleanExt, { ts: stamp, list });
-  const disk = loadOpenWithDiskCache();
-  disk[cleanExt] = { ts: stamp, list };
-  saveOpenWithDiskCache(disk);
-  return list;
-}
-
-const EXTRACT_EXE_ICONS_PS = String.raw`
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -AssemblyName System.Drawing
-$raw = $env:MYVIBE_ICON_PATHS_JSON
-if(-not $raw){ '[]'; exit 0 }
-$paths = @($raw | ConvertFrom-Json)
-$out = @()
-foreach($p in $paths){
-  try {
-    $ic = [System.Drawing.Icon]::ExtractAssociatedIcon([string]$p)
-    if($ic){
-      $bmp = $ic.ToBitmap()
-      $ms = New-Object System.IO.MemoryStream
-      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-      $out += [pscustomobject]@{ exe = [string]$p; iconBase64 = [Convert]::ToBase64String($ms.ToArray()) }
-      $ms.Dispose()
-      $bmp.Dispose()
-    }
-  } catch {}
-}
-$out | ConvertTo-Json -Compress
-`;
-
-const ENCODED_EXTRACT_ICONS_CMD = Buffer.from(EXTRACT_EXE_ICONS_PS, "utf16le").toString("base64");
-
-/**
- * 用子进程批量提取指定路径（exe 或其他文件）的关联图标（PNG dataURL），全部在独立进程完成，
- * 避免主进程 app.getFileIcon 原生调用阻塞造成的瞬间卡顿。
- */
-async function extractExeIcons(pathsToExtract: string[]): Promise<Map<string, string>> {
-  const result = new Map<string, string>();
-  if (process.platform !== "win32") return result;
-  const uniq = [...new Set(pathsToExtract.filter((p) => p && fs.existsSync(p)))];
-  if (uniq.length === 0) return result;
-  try {
-    const { stdout } = await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-EncodedCommand", ENCODED_EXTRACT_ICONS_CMD],
-      {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: 8000,
-        maxBuffer: 8 * 1024 * 1024,
-        env: {
-          ...process.env,
-          MYVIBE_ICON_PATHS_JSON: JSON.stringify(uniq)
-        }
-      }
-    );
-    const text = String(stdout || "").trim();
-    if (text) {
-      const parsed = JSON.parse(text) as unknown;
-      const arr = Array.isArray(parsed) ? parsed : [parsed];
-      for (const item of arr) {
-        const rec = item as { exe?: unknown; iconBase64?: unknown };
-        if (typeof rec.exe === "string" && typeof rec.iconBase64 === "string" && rec.iconBase64) {
-          result.set(rec.exe.toLowerCase(), `data:image/png;base64,${rec.iconBase64}`);
-        }
-      }
-    }
-  } catch {
-    // 忽略，回退通用图标
-  }
-  return result;
-}
-
-/** 校验待启动或设默认的外部程序路径已通过文件选择器或系统注册表枚举授权 */
-async function assertAllowedOpenerApp(ext: string, appPath: string): Promise<string> {
-  const abs = path.resolve(String(appPath || ""));
-  if (!abs || !fs.existsSync(abs)) {
-    throw new Error(`指定的应用程序不存在：${abs}`);
-  }
-  const key = abs.toLowerCase();
-  const customAllowed = listCustomOpeners(MYVIBE_HOME).some((o) => o.appPath.toLowerCase() === key);
-  if (customAllowed) return abs;
-
-  const curatedAllowed = getCuratedOpeners(ext).some((c) => path.resolve(c.exePath).toLowerCase() === key);
-  if (curatedAllowed) return abs;
-
-  if (ext) {
-    const systemApps = await enumerateWindowsOpeners(ext);
-    if (systemApps.some((a) => path.resolve(a.exePath).toLowerCase() === key)) {
-      return abs;
-    }
-  }
-  throw new Error("未授权的外部程序路径，请通过「选择本地程序」对话框添加");
-}
-
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
@@ -806,7 +480,7 @@ function registerIpcHandlers(): void {
     if (!appPath) {
       return clearDefaultOpenerForExt(MYVIBE_HOME, ext);
     }
-    const allowedApp = await assertAllowedOpenerApp(ext, appPath);
+    const allowedApp = await assertAllowedOpenerApp(MYVIBE_HOME, ext, appPath);
     return saveCustomOpener(MYVIBE_HOME, { appPath: allowedApp, setDefaultForExt: ext });
   });
   // 解析某文件的「打开方式」：Windows 注册表枚举的真实应用 + 用户登记程序，默认项排第一并附带图标
@@ -815,7 +489,7 @@ function registerIpcHandlers(): void {
     const ext = (info.ext || "").toLowerCase();
     const preferred = getPreferredOpenerForExt(MYVIBE_HOME, ext);
     const custom = listCustomOpeners(MYVIBE_HOME);
-    const systemApps = await enumerateWindowsOpeners(ext);
+    const systemApps = await enumerateWindowsOpeners(MYVIBE_HOME, ext);
     const curated = getCuratedOpeners(ext);
     // 用户登记程序 + 常见补充项的图标：一次性在子进程批量提取（全部离主线程，避免阻塞）
     const customIcons = await extractExeIcons([
@@ -893,9 +567,9 @@ function registerIpcHandlers(): void {
     try {
       const cacheKey = (info.ext || ext || "").toLowerCase();
       if (cacheKey) {
-        const rc = loadResolvedCache();
+        const rc = loadResolvedCache(MYVIBE_HOME);
         rc[cacheKey] = { ts: Date.now(), default: defaultOption, options };
-        saveResolvedCache(rc);
+        saveResolvedCache(MYVIBE_HOME, rc);
       }
     } catch {
       // 忽略
@@ -906,7 +580,7 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.OPENERS_CACHED, (ext): CachedOpenWithResult | null => {
     const key = (ext || "").toLowerCase();
     if (!key) return null;
-    const entry = loadResolvedCache()[key];
+    const entry = loadResolvedCache(MYVIBE_HOME)[key];
     if (!entry) return null;
     return {
       ext: key,
@@ -971,7 +645,7 @@ function registerIpcHandlers(): void {
     if (!info.exists) {
       throw new Error(`原文件不存在或已移动：${info.resolvedPath}`);
     }
-    const allowedApp = await assertAllowedOpenerApp(info.ext, appPath);
+    const allowedApp = await assertAllowedOpenerApp(MYVIBE_HOME, info.ext, appPath);
     saveCustomOpener(MYVIBE_HOME, { appPath: allowedApp });
     launchFileWithApplication(info.resolvedPath, allowedApp);
     return true;

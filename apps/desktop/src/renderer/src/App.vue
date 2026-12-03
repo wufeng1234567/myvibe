@@ -71,7 +71,7 @@
               <span class="brand-title">拾叶</span>
               <span class="brand-tag">MYVIBE</span>
             </div>
-            <div class="brand-sub">v{{ status?.version || '0.1.5' }}</div>
+            <div class="brand-sub">v{{ status?.version || '0.1.6' }}</div>
           </div>
         </div>
 

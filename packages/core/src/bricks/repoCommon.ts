@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-export const CORE_VERSION = "0.1.5";
+export const CORE_VERSION = "0.1.6";
 export const ASSET_ID_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 
 export const LOCAL_MACHINE_IGNORED_FILES = [
