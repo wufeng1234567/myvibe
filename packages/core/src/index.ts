@@ -196,11 +196,15 @@ export {
 export {
   MAX_CORE_PROFILE_BULLETS,
   MAX_INJECTED_PROMPT_TOKENS,
+  MAX_TOTAL_PROFILE_ENTRIES,
   PERSONA_DIMENSIONS,
   buildCompactPersonaPromptBlock,
   clearPersonaInbox,
+  compilePersonaPrompt,
+  computeProfileImportance,
   deletePersonaCandidate,
   deletePersonaInboxItem,
+  detectIntentDomains,
   ensurePersonaInitialized,
   estimatePersonaTokens,
   getPersonaDir,
@@ -209,12 +213,14 @@ export {
   getPersonaObservationsPath,
   getPersonaOverview,
   getPersonaProfilePath,
+  makeProfileRuleId,
   parseObservationsMarkdown,
   parseProfileEntries,
   promoteCandidateToProfile,
   readPersonaInbox,
   readPersonaLastTrace,
   savePersonaMarkdown,
+  togglePersonaRulePin,
   writePersonaLastTrace
 } from "./persona/personaFiles.js";
 export {

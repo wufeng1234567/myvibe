@@ -46,6 +46,7 @@ import {
   relocateVaultFile,
   relocateVaultFileSmart,
   buildCompactPersonaPromptBlock,
+  compilePersonaPrompt,
   deletePendingDialogueTurn,
   discoverLocalGitRepos,
   extractLatestTurnFromHookPayload,
@@ -69,7 +70,8 @@ import {
   sanitizePreviewHtml,
   scanGitRepoHabits,
   searchVault,
-  summarizeVaultFileWithAi
+  summarizeVaultFileWithAi,
+  togglePersonaRulePin
 } from "../src/index.js";
 
 const tempDirs: string[] = [];
@@ -1662,6 +1664,192 @@ describe("@myvibe/core v0.1.0", () => {
       assert.equal(ov.candidates[0].hits, 2);
     } finally {
       sseServer.close();
+      clearGatewayCatalogCache();
+    }
+  });
+
+  it("supports Persona 2.0 L0+L1 dynamic routing, importance-based eviction at 48 capacity, pin toggle, and multimodal screenshot reflection", async () => {
+    const root = makeTempDir("myvibe-persona-v2-");
+    const vueProjectDir = makeTempDir("myvibe-vue-proj-");
+    const mediaDir = makeTempDir("myvibe-v2-media-");
+    fs.writeFileSync(
+      path.join(vueProjectDir, "package.json"),
+      JSON.stringify({ dependencies: { vue: "^3.5.0" } }),
+      "utf8"
+    );
+    savePersonaConfig(root, { enabled: true, mode: "auto", autoReflectThreshold: 5 });
+
+    // 预置 48 条结构化画像：包含 global 置顶规则 + stack:uniapp + stack:vue + domain:ui + domain:git + 1 条低权重凑数条目
+    const profileLines = [
+      "# 开发者核心画像（PROFILE）",
+      "",
+      "## 沟通与输出风格",
+      '<!-- persona-rule:{"id":"rule-ui-01","hits":8,"pinned":true,"when":"向下展开多子项时","dont":"禁实线外框套娃","noteRef":"prefs/collapsible-disclosure-ux"} -->',
+      "- `[domain:ui]` 【向下展开多子项时】使用无边框融合组与吸顶表头和悬停透明细滚动条（禁：禁实线外框套娃）",
+      "",
+      "## 技术与工具栈",
+      '<!-- persona-rule:{"id":"rule-uni-01","hits":3} -->',
+      "- `[stack:uniapp]` 小程序底部导航统一用 switchTab 加自定义 TabBar",
+      '<!-- persona-rule:{"id":"rule-vue-01","hits":5} -->',
+      "- `[stack:vue]` 组件样式复用公共 CSS 变量与单行微提示",
+      "",
+      "## 工作流与工程习惯",
+      '<!-- persona-rule:{"id":"rule-git-01","hits":9,"pinned":true,"when":"验证通过后提交","dont":"禁 git add -A"} -->',
+      "- `[domain:git]` 【验证通过后提交】拆成小步中文提交（禁：禁 git add -A）"
+    ];
+    for (let i = 1; i <= 43; i += 1) {
+      profileLines.push(`<!-- persona-rule:{"id":"rule-fill-${i}","hits":${i === 1 ? 1 : 3}} -->`);
+      profileLines.push(`- \`[domain:docs]\` 第 ${i} 条通用文档占位规则`);
+    }
+    profileLines.push("", "## 高频雷区与禁忌");
+    profileLines.push('<!-- persona-rule:{"id":"rule-red-pinned","hits":2,"pinned":true} -->');
+    profileLines.push("- 严禁页面堆砌多余解释文字，改用直白短词与悬停微提示");
+
+    savePersonaMarkdown(root, "profile", profileLines.join("\n"));
+
+    // 1. 测试 L0 常驻底线层与 L1 动态任务路由
+    const l0 = compilePersonaPrompt(root, { mode: "l0" });
+    assert.ok(l0.promptBlock.includes("NEVER (Hard Red Lines):"));
+    assert.ok(l0.promptBlock.includes("严禁页面堆砌多余解释文字"));
+    assert.ok(!l0.promptBlock.includes("switchTab"));
+    assert.ok(l0.promptBlock.includes("Extended Facets"));
+
+    const l1 = compilePersonaPrompt(root, {
+      mode: "contextual",
+      intent: "写一个可折叠日志列表并提交代码",
+      cwd: vueProjectDir
+    });
+    assert.ok(l1.matchedDomains.includes("ui"));
+    assert.ok(l1.matchedDomains.includes("git"));
+    assert.ok(l1.matchedStacks.includes("vue"));
+    assert.ok(l1.promptBlock.includes("无边框融合组"));
+    assert.ok(l1.promptBlock.includes("禁：禁 git add -A"));
+    assert.ok(!l1.promptBlock.includes("switchTab"));
+    assert.ok(l1.linkedNotes.includes("prefs/collapsible-disclosure-ux"));
+    assert.ok(l1.estimatedTokens <= 300);
+
+    // recallContext 应自动挂载 L1 匹配画像
+    const recall = recallContext(root, {
+      query: "设计向下展开日志分组并提交 git",
+      cwd: vueProjectDir
+    });
+    assert.ok(recall.personaContext);
+    assert.ok(recall.compactText.includes("Matched Persona Directives"));
+
+    // togglePersonaRulePin 应能切换置顶状态
+    const afterPin = togglePersonaRulePin(root, "rule-vue-01");
+    assert.equal(afterPin.profileItems.find((x) => x.id === "rule-vue-01")?.pinned, true);
+
+    // 2. 测试反刍：48 上限重要性淘汰（淘汰 1 hit 低权重条目）+ 多模态截图附带视觉反射
+    let receivedImagePart = false;
+    const visionServer = http.createServer((req, res) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            data: [
+              {
+                id: "vision-reflect-model",
+                input_modalities: ["text", "image"],
+                supported_reasoning_levels: ["high"]
+              }
+            ]
+          })
+        );
+        return;
+      }
+      if (req.url === "/v1/chat/completions") {
+        let bodyRaw = "";
+        req.on("data", (c) => {
+          bodyRaw += c;
+        });
+        req.on("end", () => {
+          const parsedBody = JSON.parse(bodyRaw);
+          const userMsg = parsedBody.messages?.find((m: { role: string }) => m.role === "user");
+          receivedImagePart =
+            Array.isArray(userMsg?.content) &&
+            userMsg.content.some((p: { type?: string }) => p.type === "image_url");
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              model: "vision-reflect-model",
+              choices: [
+                {
+                  message: {
+                    reasoning_content: "结合截图确认是多图灯箱切换需求",
+                    content: JSON.stringify({
+                      decisions: [
+                        {
+                          action: "PROMOTE_CORE",
+                          dimension: "communication",
+                          scope: "domain:ui",
+                          when: "预览多张截图时",
+                          rule: "灯箱左右两侧显示对称大切换按钮与底部缩略图条",
+                          dont: "禁隐藏或遮挡切换入口",
+                          reason: "用户针对截图附件明确提出多图切换交互原则"
+                        }
+                      ]
+                    })
+                  }
+                }
+              ]
+            })
+          );
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => visionServer.listen(0, "127.0.0.1", () => resolve()));
+    const addr = visionServer.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    try {
+      clearGatewayCatalogCache();
+      saveAiGatewayConfig(root, {
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: ["sk", "test", "vis"].join("-"),
+        defaultTextModel: "vision-reflect-model"
+      });
+      const shotPath = path.join(mediaDir, "shot.png");
+      fs.writeFileSync(
+        shotPath,
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64"
+        )
+      );
+      ingestDialogueTurn(
+        root,
+        {
+          turnId: "vis-1#1",
+          sessionId: "vis-1",
+          createdAt: new Date().toISOString(),
+          workspaceStack: ["vue"],
+          hasAttachment: true,
+          userQuery: "多张截图需要左右两侧切换大按钮",
+          assistantSummary: "",
+          reflected: false
+        },
+        { attachmentPaths: [shotPath] }
+      );
+
+      const refRes = await runPersonaReflection(root, { force: true });
+      assert.equal(refRes.ok, true);
+      assert.equal(receivedImagePart, true);
+      assert.equal(refRes.trace?.attachedImageCount, 1);
+
+      const ovAfter = getPersonaOverview(root);
+      // 总量保持在 <= 48，且新规则成功进入、置顶规则保留、hits=1 的第 1 条低权重占位规则被淘汰下沉
+      assert.equal(ovAfter.coreBulletCount, 48);
+      assert.ok(ovAfter.profileItems.some((i) => i.id === "rule-red-pinned"));
+      assert.ok(ovAfter.profileItems.some((i) => i.rule.includes("灯箱左右两侧显示对称大切换按钮")));
+      assert.ok(!ovAfter.profileItems.some((i) => i.id === "rule-fill-1"));
+      assert.ok(ovAfter.candidates.some((c) => c.rule.includes("第 1 条通用文档占位规则")));
+    } finally {
+      visionServer.close();
       clearGatewayCatalogCache();
     }
   });

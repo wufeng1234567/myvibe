@@ -5,6 +5,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   cleanUserQueryForTransport,
+  compilePersonaPrompt,
   detectWorkspaceStack,
   getPersonaOverview,
   ingestDialogueTurn,
@@ -22,25 +23,46 @@ export function registerPersonaTools(server: McpServer, root: string): void {
     {
       title: "Get Developer Persona Profile",
       description:
-        "Inspect the local white-box developer persona (PROFILE.md), pending observation queue, capture toggle/mode, and gateway reflection health.",
+        "Inspect the local white-box developer persona (PROFILE.md), dynamically routed task/stack directives, pending observation queue, capture toggle/mode, and gateway reflection health.",
       inputSchema: {
+        intent: z
+          .string()
+          .max(400)
+          .optional()
+          .describe("Optional current task description for dynamic L1 stack/domain directive routing"),
+        cwd: z
+          .string()
+          .optional()
+          .describe("Optional workspace root path for stack detection"),
         includeObservations: z
           .boolean()
           .optional()
           .default(false)
-          .describe("Include OBSERVATIONS.md candidate entries and pending inbox count details")
+          .describe("Include OBSERVATIONS.md candidate entries and pending inbox count details"),
+        includeLastTrace: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Include the latest gateway reflection reasoning CoT & prompt trace")
       }
     },
-    async ({ includeObservations }) => {
+    async ({ intent, cwd, includeObservations, includeLastTrace }) => {
       try {
         const overview = getPersonaOverview(root);
+        const compiledContext = compilePersonaPrompt(root, {
+          intent,
+          cwd,
+          mode: intent || cwd ? "contextual" : "l0"
+        });
         return okJson({
           enabled: overview.config.enabled,
           mode: overview.config.mode,
           reflectionModel: overview.config.reflectionModel || "(follows defaultTextModel)",
           excludedWorkspaces: overview.config.excludedWorkspaces,
           coreBulletCount: overview.coreBulletCount,
+          maxProfileCapacity: overview.maxProfileCapacity,
           estimatedTokens: overview.estimatedTokens,
+          compiledContext,
           profileMarkdown: overview.profileMarkdown,
           ...(includeObservations
             ? {
@@ -48,6 +70,7 @@ export function registerPersonaTools(server: McpServer, root: string): void {
                 candidates: overview.candidates
               }
             : {}),
+          ...(includeLastTrace ? { lastTrace: overview.lastTrace } : {}),
           runtime: overview.runtime
         });
       } catch (err) {

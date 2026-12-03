@@ -7,6 +7,7 @@ import type {
   ApplyBrickResult,
   BrickFileEntry,
   BrickMeta,
+  CompiledPersonaContext,
   CustomOpenerApp,
   DiscoveredGitRepo,
   ExportBundleOptions,
@@ -86,6 +87,8 @@ export const IPC_CHANNELS = {
   PERSONA_LOG_EDIT_DIFF: "persona:logEditDiff",
   PERSONA_SCAN_GIT_REPO: "persona:scanGitRepo",
   PERSONA_LIST_GIT_REPOS: "persona:listGitRepos",
+  PERSONA_TOGGLE_PIN: "persona:togglePin",
+  PERSONA_COMPILE_PREVIEW: "persona:compilePreview",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -362,6 +365,14 @@ export interface IpcContract {
   [IPC_CHANNELS.PERSONA_LIST_GIT_REPOS]: {
     args: [];
     result: DiscoveredGitRepo[];
+  };
+  [IPC_CHANNELS.PERSONA_TOGGLE_PIN]: {
+    args: [itemId: string];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_COMPILE_PREVIEW]: {
+    args: [opts: { intent?: string; cwd?: string; mode?: "l0" | "contextual" | "full" }];
+    result: CompiledPersonaContext;
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];

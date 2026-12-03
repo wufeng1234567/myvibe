@@ -6,8 +6,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../db/database.js";
 import { getPersonaConfig } from "../persona/personaConfig.js";
-import { getPersonaObservationsPath, parseObservationsMarkdown } from "../persona/personaFiles.js";
-import type { BrickMeta, NoteMeta } from "../schemas/index.js";
+import {
+  compilePersonaPrompt,
+  getPersonaObservationsPath,
+  parseObservationsMarkdown
+} from "../persona/personaFiles.js";
+import type { BrickMeta, CompiledPersonaContext, NoteMeta } from "../schemas/index.js";
 import { readAllBricks } from "./bricksStore.js";
 import { readAllNotes } from "./notesStore.js";
 
@@ -368,6 +372,7 @@ export interface RecallContextResult {
   detectedStack: string[];
   bricks: Array<{ id: string; title: string; version: string; summary: string; score: number }>;
   notes: Array<{ id: string; title: string; summary: string; score: number }>;
+  personaContext?: CompiledPersonaContext;
   compactText: string;
 }
 
@@ -433,7 +438,19 @@ export function recallContext(
   ];
 
   if (allAssets.length === 0) {
-    return { detectedStack: activeStack, bricks: [], notes: [], compactText: "" };
+    const personaCtx = compilePersonaPrompt(root, {
+      intent: query,
+      cwd,
+      mode: "contextual",
+      maxTokens: 240
+    });
+    return {
+      detectedStack: activeStack,
+      bricks: [],
+      notes: [],
+      ...(personaCtx.promptBlock ? { personaContext: personaCtx } : {}),
+      compactText: personaCtx.promptBlock || ""
+    };
   }
 
   const { parsedAssets, idfMap, totalAssets } = buildPrecisionIndex(allAssets);
@@ -549,7 +566,17 @@ export function recallContext(
     lines.push(`- ${getNoteBadge(n.id)} \`${n.id}\` | ${n.title} — ${shorten(n.summary)}`);
   }
 
-  // 工作区技术栈匹配的候选画像轻提示（仅当开关开启时追加最多 2 条）
+  // 分层动态路由开发者画像（L1 任务域/技术栈定向匹配 + 候选轻提示）
+  const personaCtx = compilePersonaPrompt(root, {
+    intent: query,
+    cwd,
+    mode: "contextual",
+    maxTokens: 240
+  });
+  if (personaCtx.promptBlock) {
+    lines.push(personaCtx.promptBlock);
+  }
+
   const personaCfg = getPersonaConfig(root);
   if (personaCfg.enabled && personaCfg.mode !== "off") {
     try {
@@ -576,6 +603,7 @@ export function recallContext(
     detectedStack: activeStack,
     bricks: topBricks,
     notes: topNotes,
+    ...(personaCtx.promptBlock ? { personaContext: personaCtx } : {}),
     compactText: lines.join("\n")
   };
 }

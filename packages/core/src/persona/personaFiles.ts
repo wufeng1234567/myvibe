@@ -5,12 +5,16 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { detectWorkspaceStack } from "../bricks/recall.js";
 import { ensureDataRepoGitignore, tryAutoCommit } from "../bricks/repoCommon.js";
 import type {
+  CompiledPersonaContext,
   PersonaCandidateItem,
   PersonaDimension,
+  PersonaDomainTag,
   PersonaObservationItem,
   PersonaOverview,
+  PersonaProfileItem,
   PersonaReflectionTrace
 } from "../schemas/index.js";
 import {
@@ -26,7 +30,8 @@ import {
   withPersonaLock
 } from "./personaConfig.js";
 
-export const MAX_CORE_PROFILE_BULLETS = 15;
+export const MAX_CORE_PROFILE_BULLETS = 12;
+export const MAX_TOTAL_PROFILE_ENTRIES = 48;
 export const MAX_INJECTED_PROMPT_TOKENS = 350;
 
 export const PERSONA_DIMENSIONS: ReadonlyArray<{
@@ -182,10 +187,45 @@ export function clearPersonaInbox(root: string): void {
   });
 }
 
-export interface ProfileEntry {
-  dimension: PersonaDimension;
-  scope: string;
-  rule: string;
+export type ProfileEntry = PersonaProfileItem;
+
+export function makeProfileRuleId(dimension: PersonaDimension, rule: string): string {
+  return `rule-${crypto.createHash("sha1").update(`${dimension}:${rule}`).digest("hex").slice(0, 8)}`;
+}
+
+export function computeProfileImportance(entry: PersonaProfileItem): number {
+  return (
+    (entry.pinned ? 1000 : 0) +
+    (entry.scope === "global" ? 25 : 0) +
+    (entry.dimension === "anti_patterns" ? 15 : 0) +
+    Math.min(Math.max(1, Number(entry.hits || 1)), 20) * 10
+  );
+}
+
+/** 根据任务描述识别动态画像域标签（零模型开销） */
+export function detectIntentDomains(intent?: string): PersonaDomainTag[] {
+  const s = String(intent || "").toLowerCase();
+  if (!s.trim()) return [];
+  const domains: PersonaDomainTag[] = [];
+  if (/界面|页面|按钮|样式|弹窗|侧边栏|折叠|滚动条|图标|布局|灯箱|预览|截图|悬停|tooltip|css|vue|ui|ux|component|modal/i.test(s)) {
+    domains.push("ui");
+  }
+  if (/提交|推送|分支|合并|git|commit|push|merge|rebase|cherry-pick|changelog|\bpr\b/i.test(s)) {
+    domains.push("git");
+  }
+  if (/测试|单测|走查|验收|夹具|脱敏|模拟密钥|fixture|mock|assert|test|qa|e2e/i.test(s)) {
+    domains.push("test");
+  }
+  if (/文档|简历|笔记|导出|word|excel|docx|pdf|xlsx|markdown|ppt/i.test(s)) {
+    domains.push("docs");
+  }
+  if (/架构|解耦|模块|网关|数据库|迁移|协议|schema|ipc|mcp|sqlite|security/i.test(s)) {
+    domains.push("arch");
+  }
+  if (/函数|类型|注释|重构|接口|脚本|代码|typescript|python|java|rust|golang|refactor/i.test(s)) {
+    domains.push("code");
+  }
+  return domains;
 }
 
 /** 粗略估算中英混排 Prompt 的 Token 消耗（中文约 1.5 字/tok，英文约 4 字符/tok） */
@@ -211,45 +251,106 @@ function matchSectionDimension(line: string): PersonaDimension | null {
   return null;
 }
 
-/** 解析 `PROFILE.md` 中的结构化规则条 */
-export function parseProfileEntries(markdown: string): ProfileEntry[] {
-  const entries: ProfileEntry[] = [];
+const PROFILE_RULE_META_RE = /^<!--\s*persona-rule:(\{.*\})\s*-->$/;
+
+/** 解析 `PROFILE.md` 中的结构化规则条（兼容纯手写 `-` 行与 `<!-- persona-rule:... -->` 增强元数据） */
+export function parseProfileEntries(markdown: string): PersonaProfileItem[] {
+  const entries: PersonaProfileItem[] = [];
   let activeDim: PersonaDimension | null = null;
+  let pendingMeta: Partial<PersonaProfileItem> | null = null;
+
   for (const rawLine of String(markdown || "").split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (trimmed.startsWith("## ")) {
       activeDim = matchSectionDimension(trimmed);
+      pendingMeta = null;
+      continue;
+    }
+    const metaMatch = trimmed.match(PROFILE_RULE_META_RE);
+    if (metaMatch) {
+      try {
+        pendingMeta = JSON.parse(metaMatch[1]) as Partial<PersonaProfileItem>;
+      } catch {
+        pendingMeta = null;
+      }
       continue;
     }
     if (!activeDim || !trimmed.startsWith("- ")) continue;
     let body = trimmed.slice(2).trim();
     if (!body) continue;
-    let scope = "global";
+
+    let scope = String(pendingMeta?.scope || "global");
     const scopeMatch = body.match(/^`\[([^\]]+)\]`\s*(.+)$/) || body.match(/^\[([^\]]+)\]\s*(.+)$/);
     if (scopeMatch) {
-      scope = scopeMatch[1].trim() || "global";
+      scope = scopeMatch[1].trim() || scope;
       body = scopeMatch[2].trim();
     }
-    if (body) {
-      entries.push({ dimension: activeDim, scope, rule: body });
+
+    let when = typeof pendingMeta?.when === "string" ? pendingMeta.when : undefined;
+    if (body.startsWith("【")) {
+      const endBracket = body.indexOf("】");
+      if (endBracket > 1) {
+        if (!when) when = body.slice(1, endBracket).trim() || undefined;
+        body = body.slice(endBracket + 1).trim();
+      }
     }
+
+    let dont = typeof pendingMeta?.dont === "string" ? pendingMeta.dont : undefined;
+    const dontMatch = body.match(/^(.*?)（禁[:：]\s*([^）]+)）$/);
+    if (dontMatch) {
+      body = dontMatch[1].trim();
+      if (!dont) dont = dontMatch[2].trim() || undefined;
+    }
+
+    if (body) {
+      entries.push({
+        id: pendingMeta?.id || makeProfileRuleId(activeDim, body),
+        dimension: pendingMeta?.dimension || activeDim,
+        scope,
+        rule: body,
+        ...(when ? { when } : {}),
+        ...(dont ? { dont } : {}),
+        hits: Math.max(1, Number(pendingMeta?.hits || 1)),
+        ...(pendingMeta?.pinned ? { pinned: true } : {}),
+        ...(typeof pendingMeta?.updatedAt === "string" && pendingMeta.updatedAt
+          ? { updatedAt: pendingMeta.updatedAt }
+          : {}),
+        ...(typeof pendingMeta?.noteRef === "string" && pendingMeta.noteRef
+          ? { noteRef: pendingMeta.noteRef }
+          : {})
+      });
+    }
+    pendingMeta = null;
   }
   return entries;
 }
 
-export function serializeProfileEntries(entries: ProfileEntry[]): string {
+export function serializeProfileEntries(entries: PersonaProfileItem[]): string {
   const lines: string[] = [
     "# 开发者核心画像（PROFILE）",
     "",
-    "> 由拾叶 · 双核反刍引擎维护的白盒档案；你可直接编辑任意一条或删除误判，保存后立即生效。",
+    "> 由拾叶 · 双核引擎维护的白盒档案；你可直接编辑、置顶或删除任意条目，保存后立即生效。",
     ""
   ];
   for (const dim of PERSONA_DIMENSIONS) {
     lines.push(dim.heading);
     const items = entries.filter((e) => e.dimension === dim.key);
     for (const item of items) {
+      const cleanRule = item.rule.trim();
+      const metaJson = JSON.stringify({
+        id: item.id || makeProfileRuleId(item.dimension, cleanRule),
+        hits: Math.max(1, Number(item.hits || 1)),
+        ...(item.pinned ? { pinned: true } : {}),
+        ...(item.when ? { when: item.when } : {}),
+        ...(item.dont ? { dont: item.dont } : {}),
+        ...(item.noteRef ? { noteRef: item.noteRef } : {}),
+        ...(item.updatedAt ? { updatedAt: item.updatedAt } : {})
+      });
+      lines.push(`<!-- persona-rule:${metaJson} -->`);
       const prefix = item.scope && item.scope !== "global" ? `\`[${item.scope}]\` ` : "";
-      lines.push(`- ${prefix}${item.rule.trim()}`);
+      const whenPrefix = item.when ? `【${item.when}】` : "";
+      const dontSuffix = item.dont ? `（禁：${item.dont}）` : "";
+      lines.push(`- ${prefix}${whenPrefix}${cleanRule}${dontSuffix}`);
     }
     lines.push("");
   }
@@ -363,36 +464,195 @@ export function writeObservationCandidates(root: string, candidates: PersonaCand
   return md;
 }
 
+function formatRuleDirective(item: PersonaProfileItem, includeScope = true): string {
+  const scopePrefix = includeScope && item.scope && item.scope !== "global" ? `[${item.scope}] ` : "";
+  const whenPart = item.when ? `【${item.when}】` : "";
+  const dontPart = item.dont ? `（禁：${item.dont}）` : "";
+  return `${scopePrefix}${whenPart}${item.rule}${dontPart}`;
+}
+
+function itemMatchesContext(
+  item: PersonaProfileItem,
+  stackSet: Set<string>,
+  domainSet: Set<PersonaDomainTag>,
+  intentLower: string
+): boolean {
+  const sc = (item.scope || "global").toLowerCase();
+  if (sc.startsWith("stack:")) {
+    const val = sc.slice(6).trim();
+    if (stackSet.has(val)) return true;
+  }
+  if (sc.startsWith("domain:")) {
+    const val = sc.slice(7).trim() as PersonaDomainTag;
+    if (domainSet.has(val)) return true;
+  }
+  if (sc === "global" && (domainSet.size > 0 || intentLower.length >= 2)) {
+    const combined = `${item.when || ""} ${item.rule} ${item.dont || ""}`.toLowerCase();
+    for (const dom of domainSet) {
+      const domKeywords: Record<PersonaDomainTag, RegExp> = {
+        ui: /界面|按钮|悬停|微提示|弹窗|展开|吸顶|滚动条|灯箱|截图|目录|表单/,
+        git: /git|commit|push|提交|推送|分支/,
+        test: /测试|单测|密钥|mock|sk-|验证|浏览器/,
+        docs: /文档|简历|笔记|docx|pdf|xlsx|链接/,
+        arch: /架构|网关|解耦|协议|配置|持久化|代理|proxy/,
+        code: /注释|类型|代码|重构|模块/
+      };
+      if (domKeywords[dom].test(combined)) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * 编译紧凑型常驻开发者画像块（严格控在 15 条 / ~350 tokens 内），供 MCP Server instructions 注入。
+ * 分层编译开发者画像上下文（Persona 2.0）：
+ * - `l0`：全局常驻底线（按置顶 > 维度 > 命中重要度筛选 ≤ 12 条），反例红线置顶提升遵从率
+ * - `contextual`：L0 核心 + 按 `cwd` 技术栈与 `intent` 任务域精准动态路由的 L1 规则 + L2 笔记指针
+ * - `full`：全量视图（供界面诊断预览）
  */
-export function buildCompactPersonaPromptBlock(root: string): string {
+export function compilePersonaPrompt(
+  root: string,
+  opts: {
+    intent?: string;
+    cwd?: string;
+    mode?: "l0" | "contextual" | "full";
+    maxTokens?: number;
+  } = {}
+): CompiledPersonaContext {
+  const mode = opts.mode || "l0";
+  const maxTokens = opts.maxTokens ?? (mode === "full" ? 1200 : mode === "contextual" ? 280 : 320);
+  const empty: CompiledPersonaContext = {
+    mode,
+    promptBlock: "",
+    estimatedTokens: 0,
+    l0Count: 0,
+    l1Count: 0,
+    totalProfileCount: 0,
+    matchedStacks: [],
+    matchedDomains: [],
+    linkedNotes: []
+  };
+
   const cfg = getPersonaConfig(root);
-  if (!cfg.enabled || cfg.mode === "off") return "";
+  if (!cfg.enabled || cfg.mode === "off") return empty;
 
   const profilePath = getPersonaProfilePath(root);
-  if (!fs.existsSync(profilePath)) return "";
+  if (!fs.existsSync(profilePath)) return empty;
 
-  const rawMd = fs.readFileSync(profilePath, "utf8");
-  const entries = parseProfileEntries(rawMd).slice(0, MAX_CORE_PROFILE_BULLETS);
-  if (entries.length === 0) return "";
+  const allEntries = parseProfileEntries(fs.readFileSync(profilePath, "utf8"));
+  if (allEntries.length === 0) return empty;
 
-  const lines: string[] = ["[Developer Persona — Active Habits (user-editable PROFILE.md)]"];
-  let usedTokens = estimatePersonaTokens(lines[0]);
+  const matchedStacks = detectWorkspaceStack(opts.cwd);
+  const stackSet = new Set(matchedStacks.map((s) => s.toLowerCase()));
+  const matchedDomains = detectIntentDomains(opts.intent);
+  const domainSet = new Set(matchedDomains);
+  const intentLower = String(opts.intent || "").toLowerCase();
 
-  for (const dim of PERSONA_DIMENSIONS) {
-    const items = entries.filter((e) => e.dimension === dim.key);
-    if (items.length === 0) continue;
-    const sectionLine = `${dim.label}: ${items
-      .map((i) => (i.scope !== "global" ? `[${i.scope}] ${i.rule}` : i.rule))
-      .join("; ")}`;
-    const nextTokens = estimatePersonaTokens(sectionLine);
-    if (usedTokens + nextTokens > MAX_INJECTED_PROMPT_TOKENS && lines.length > 1) break;
-    lines.push(`- ${sectionLine}`);
-    usedTokens += nextTokens;
+  const sortedAll = [...allEntries].sort(
+    (a, b) => computeProfileImportance(b) - computeProfileImportance(a)
+  );
+  const l0Candidates = sortedAll
+    .filter((e) => e.pinned || !e.scope || e.scope === "global")
+    .slice(0, MAX_CORE_PROFILE_BULLETS);
+
+  if (mode === "l0") {
+    const lines: string[] = ["[Developer Persona — Core Charter]"];
+    let usedTokens = estimatePersonaTokens(lines[0]);
+    let keptCount = 0;
+
+    const addBucket = (label: string, bucket: PersonaProfileItem[]) => {
+      if (bucket.length === 0) return;
+      const line = `- ${label}: ${bucket.map((i) => formatRuleDirective(i, true)).join(" | ")}`;
+      const tok = estimatePersonaTokens(line);
+      if (usedTokens + tok > maxTokens && lines.length > 1) return;
+      lines.push(line);
+      usedTokens += tok;
+      keptCount += bucket.length;
+    };
+
+    const redLines = l0Candidates.filter((e) => e.dimension === "anti_patterns");
+    const commLines = l0Candidates.filter((e) => e.dimension === "communication");
+    const workflowStackLines = l0Candidates.filter(
+      (e) => e.dimension === "workflow" || e.dimension === "stack"
+    );
+
+    addBucket("NEVER (Hard Red Lines)", redLines);
+    addBucket("Communication & UX", commLines);
+    addBucket("Workflow & Stack", workflowStackLines);
+
+    const hiddenFacetCount = Math.max(0, allEntries.length - keptCount);
+    if (hiddenFacetCount > 0) {
+      const hint = `- (Extended Facets: +${hiddenFacetCount} stack/domain rules auto-routed via recall_context(intent, cwd) or get_developer_persona)`;
+      lines.push(hint);
+    }
+
+    const promptBlock = lines.length > 1 ? lines.join("\n") : "";
+    const linkedNotes = [...new Set(l0Candidates.map((e) => e.noteRef).filter((x): x is string => Boolean(x)))];
+    return {
+      mode,
+      promptBlock,
+      estimatedTokens: estimatePersonaTokens(promptBlock),
+      l0Count: keptCount,
+      l1Count: 0,
+      totalProfileCount: allEntries.length,
+      matchedStacks,
+      matchedDomains,
+      linkedNotes
+    };
   }
 
-  return lines.length > 1 ? lines.join("\n") : "";
+  // contextual 或 full 模式：按任务域与工作区技术栈精准过滤 L1 规则
+  const l1Matched =
+    mode === "full"
+      ? sortedAll
+      : sortedAll.filter((e) => itemMatchesContext(e, stackSet, domainSet, intentLower));
+
+  const lines: string[] = [
+    mode === "full"
+      ? "[Developer Persona — Full Compiled Context]"
+      : "[Matched Persona Directives (stack/task routed)]"
+  ];
+  let usedTokens = estimatePersonaTokens(lines[0]);
+  let l1Count = 0;
+  const linkedNoteSet = new Set<string>();
+
+  const targetList = l1Matched.length > 0 ? l1Matched : l0Candidates;
+  for (const item of targetList) {
+    const bullet = `- ${formatRuleDirective(item, true)}`;
+    const tok = estimatePersonaTokens(bullet);
+    if (usedTokens + tok > maxTokens && lines.length > 1) break;
+    lines.push(bullet);
+    usedTokens += tok;
+    l1Count += 1;
+    if (item.noteRef) linkedNoteSet.add(item.noteRef);
+  }
+
+  const linkedNotes = [...linkedNoteSet];
+  if (linkedNotes.length > 0) {
+    const noteLine = `- Linked Notes (call get_note if detailed spec needed): ${linkedNotes.join(", ")}`;
+    if (usedTokens + estimatePersonaTokens(noteLine) <= maxTokens + 40) {
+      lines.push(noteLine);
+    }
+  }
+
+  const promptBlock = lines.length > 1 ? lines.join("\n") : "";
+  return {
+    mode,
+    promptBlock,
+    estimatedTokens: estimatePersonaTokens(promptBlock),
+    l0Count: l0Candidates.length,
+    l1Count,
+    totalProfileCount: allEntries.length,
+    matchedStacks,
+    matchedDomains,
+    linkedNotes
+  };
+}
+
+/**
+ * 编译紧凑型常驻开发者画像块（L0 底线层，严格控在 ~320 tokens 内），供 MCP Server instructions 注入。
+ */
+export function buildCompactPersonaPromptBlock(root: string): string {
+  return compilePersonaPrompt(root, { mode: "l0" }).promptBlock;
 }
 
 export function getPersonaOverview(root: string): PersonaOverview {
@@ -410,7 +670,7 @@ export function getPersonaOverview(root: string): PersonaOverview {
     pendingCount: totalPendingCount
   };
   const coreEntries = parseProfileEntries(profileMarkdown);
-  const compactBlock = buildCompactPersonaPromptBlock(root);
+  const l0Compiled = compilePersonaPrompt(root, { mode: "l0" });
 
   return {
     config: getPersonaConfig(root),
@@ -422,11 +682,33 @@ export function getPersonaOverview(root: string): PersonaOverview {
     dialogueTurns,
     totalPendingCount,
     coreBulletCount: coreEntries.length,
-    estimatedTokens: estimatePersonaTokens(compactBlock),
+    maxProfileCapacity: MAX_TOTAL_PROFILE_ENTRIES,
+    profileItems: coreEntries,
+    estimatedTokens: l0Compiled.estimatedTokens,
     profilePath,
     observationsPath,
     lastTrace: readPersonaLastTrace(root)
   };
+}
+
+export function togglePersonaRulePin(root: string, itemId: string): PersonaOverview {
+  return withPersonaLock(root, () => {
+    ensurePersonaInitialized(root);
+    const entries = parseProfileEntries(fs.readFileSync(getPersonaProfilePath(root), "utf8"));
+    let changed = false;
+    const next = entries.map((e) => {
+      if (e.id === itemId) {
+        changed = true;
+        return { ...e, pinned: !e.pinned };
+      }
+      return e;
+    });
+    if (changed) {
+      writeProfileEntries(root, next);
+      tryAutoCommit(root, `persona(pin): 切换画像规则置顶状态`);
+    }
+    return getPersonaOverview(root);
+  });
 }
 
 export function savePersonaMarkdown(
@@ -464,9 +746,12 @@ export function promoteCandidateToProfile(root: string, candidateId: string): Pe
   );
   if (!dup) {
     profileEntries.push({
+      id: makeProfileRuleId(target.dimension, target.rule),
       dimension: target.dimension,
       scope: target.scope,
-      rule: target.rule
+      rule: target.rule,
+      hits: Math.max(1, target.hits || 1),
+      updatedAt: new Date().toISOString()
     });
   }
   const remainingCandidates = candidates.filter((c) => c.id !== candidateId);

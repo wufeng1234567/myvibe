@@ -27,6 +27,7 @@ import {
   clearGatewayCatalogCache,
   clearPersonaInbox,
   closeAllDatabases,
+  compilePersonaPrompt,
   createVaultCustomFolder,
   createVaultTextFile,
   deleteBrick,
@@ -88,6 +89,7 @@ import {
   searchVault,
   startVaultFolderWatcher,
   summarizeVaultFileWithAi,
+  togglePersonaRulePin,
   type VaultAsset,
   type VaultFolderWatcherHandle
 } from "@myvibe/core";
@@ -590,6 +592,12 @@ function registerIpcHandlers(): void {
   );
   handleIpc(IPC_CHANNELS.PERSONA_LIST_GIT_REPOS, () =>
     discoverLocalGitRepos(MYVIBE_HOME)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_TOGGLE_PIN, (itemId) =>
+    togglePersonaRulePin(MYVIBE_HOME, itemId)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, (opts) =>
+    compilePersonaPrompt(MYVIBE_HOME, opts || {})
   );
 
   // --- 剪贴板与自定义打开程序 ---

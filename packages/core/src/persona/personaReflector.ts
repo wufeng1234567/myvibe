@@ -8,9 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { getAiGatewayConfig } from "../ai/gatewayStore.js";
-import { invokeGatewayChat } from "../ai/magpieGateway.js";
+import { fetchGatewayModels, invokeGatewayChat } from "../ai/magpieGateway.js";
+import { readAllNotes } from "../bricks/notesStore.js";
 import { tryAutoCommit } from "../bricks/repoCommon.js";
 import type {
+  GatewayContentPart,
   PersonaCandidateItem,
   PersonaDimension,
   PersonaReflectionResult,
@@ -19,7 +21,8 @@ import type {
 import {
   countAllPendingDialogueTurns,
   listPendingDialogueBatches,
-  markDialogueTurnsReflected
+  markDialogueTurnsReflected,
+  resolvePersonaAttachmentFile
 } from "./dialogueStream.js";
 import {
   classifyGatewayError,
@@ -30,10 +33,12 @@ import {
   withPersonaLock
 } from "./personaConfig.js";
 import {
-  MAX_CORE_PROFILE_BULLETS,
+  MAX_TOTAL_PROFILE_ENTRIES,
+  computeProfileImportance,
   ensurePersonaInitialized,
   getPersonaObservationsPath,
   getPersonaProfilePath,
+  makeProfileRuleId,
   parseObservationsMarkdown,
   parseProfileEntries,
   readPersonaInbox,
@@ -48,7 +53,10 @@ const ReflectionItemSchema = z.object({
   action: z.enum(["IGNORE", "OBSERVE", "PROMOTE_CORE", "SUPERSEDE"]),
   dimension: z.enum(["communication", "stack", "workflow", "anti_patterns"]),
   scope: z.string().min(1).max(60).default("global"),
+  when: z.string().max(40).optional(),
   rule: z.string().max(120).default(""),
+  dont: z.string().max(40).optional(),
+  noteRef: z.string().max(80).optional(),
   supersedesRule: z.string().max(120).optional(),
   reason: z.string().max(200).optional()
 });
@@ -57,21 +65,25 @@ const ReflectionResponseSchema = z.object({
   decisions: z.array(ReflectionItemSchema).default([])
 });
 
-const REFLECTION_SYSTEM_PROMPT = `你是「拾叶 · 开发者习惯反刍引擎」。你的唯一职责是从持续对话问答流与研发观察切片中去噪、归纳可长期复用的开发者偏好，并严格输出纯 JSON。
+const REFLECTION_SYSTEM_PROMPT = `你是「拾叶 · 开发者习惯反刍引擎 2.0」。你的唯一职责是从持续对话问答流（含可选界面截图）与研发观察切片中去噪、归纳可长期复用的开发者偏好，并严格输出纯 JSON。
 
 四维严格边界（严禁串类）：
 - communication：沟通输出与极简交互审美（如按钮命名直白去黑话、用极简悬停微提示替代大段常驻说明、多图灯箱带左右切换等跨项目 UI/文案原则）。
 - stack：**仅限**编程语言、框架、包管理器、构建与测试工具选型；严禁把 UI 样式调整放进 stack。
-- workflow：Git 提交/分支规范、构建单测门禁、模块拆分、项目自动发现等工程纪律。
+- workflow：Git 提交/分支规范、构建单测门禁、模块拆分、项目自动发现、配置持久化等工程纪律。
 - anti_patterns：用户明确排斥或禁止的高频雷区（如禁止冗余说明文字、禁止配置回弹默认值、禁止混杂大提交、禁止直接弹空文件夹上传窗）。
 
 硬性过滤与去重规则：
 1. 必须将一次性指令（如"ok开始吧"）、特定页面局部微调（如"把这两个按钮 icon 放大居中"）、特定 Bug 修复（如"第 2 轮提问报错"）或业务接口细节判为 "IGNORE"，绝不牵强泛化写入画像。
-2. 仅当用户表达出可跨项目复用的审美品味、架构红线或长期交互原则时才提炼为 rule（简练中文祈使句或禁止句，≤ 36 字）。
+2. 仅当用户表达出可跨项目复用的审美品味、架构红线或长期交互原则时才提炼为可执行规则：
+   - rule：简练中文祈使句或禁止句（≤ 36 字）。
+   - when（可选，≤ 18 字）：触发情境（如"向下展开多组列表时"）。
+   - dont（可选，≤ 18 字）：显式禁止反例（如"禁 git add -A"）。
+   - noteRef（可选）：若与已有深度偏好笔记对应，可填笔记 id（如 "prefs/low-cognitive-ui-and-file-ux"），避免重复拆碎。
 3. [AI 回复背景] 仅作理解用户“指代什么”的上下文，**严禁把 AI 自己的措辞或方案细节当成用户习惯**；[上文锚点] 已处理过，请勿重复提取。
 4. **防同义重复（关键）**：若新发现的习惯与「当前已有核心画像」或「观察候选池」中某条核心意思一致，**必须原样照抄那条已有规则的 rule 原文**（切勿换同义词改写），以便准确累加命中计数或触发晋升。
-5. 已存在于「当前已有核心画像 (PROFILE.md)」的规则无需重复添加，除非新习惯明确推翻替换旧规则（"SUPERSEDE"）。
-6. scope 使用 "global"（通用）或 "stack:<tech>"（如 "stack:vue" / "stack:electron" / "stack:pnpm"）。
+5. 已存在于「当前已有核心画像 (PROFILE.md)」的规则若在对话中再次被强调，可原样返回以累加命中权重；若新习惯明确推翻替换旧规则，使用 "SUPERSEDE" 并填 supersedesRule。
+6. scope 精准标注：全局通用填 "global"；技术栈专用填 "stack:<tech>"（如 "stack:vue" / "stack:uniapp" / "stack:pnpm"）；专项能力填 "domain:<ui|git|test|code|docs|arch>"。
 7. 动作定义：
    - "IGNORE"：临时指令、局部修补、普通功能需求或具体 Bug 排查。
    - "OBSERVE"：新出现的可复用习惯线索，写入待确认候选（如已有同义候选则照抄其 rule 原文）。
@@ -85,7 +97,10 @@ const REFLECTION_SYSTEM_PROMPT = `你是「拾叶 · 开发者习惯反刍引擎
       "action": "OBSERVE",
       "dimension": "communication|stack|workflow|anti_patterns",
       "scope": "global",
+      "when": "",
       "rule": "简练可执行偏好语句",
+      "dont": "",
+      "noteRef": "",
       "supersedesRule": "",
       "reason": "一句话判断依据"
     }
@@ -257,11 +272,25 @@ export async function runPersonaReflection(
     const obsPath = getPersonaObservationsPath(absRoot);
     const initialProfileEntries = parseProfileEntries(fs.readFileSync(profilePath, "utf8"));
     const initialObsCandidates = parseObservationsMarkdown(fs.readFileSync(obsPath, "utf8"));
+    let prefNotesIndex: Array<{ id: string; title: string }> = [];
+    try {
+      prefNotesIndex = readAllNotes(absRoot)
+        .filter((n) => n.topic === "prefs")
+        .slice(0, 15)
+        .map((n) => ({ id: n.id, title: n.title || n.slug }));
+    } catch {
+      prefNotesIndex = [];
+    }
 
     const promptSections: string[] = [
       "## 当前已有核心画像 (PROFILE.md)",
       initialProfileEntries.length > 0
-        ? initialProfileEntries.map((p) => `- [${p.dimension}|${p.scope}] ${p.rule}`).join("\n")
+        ? initialProfileEntries
+            .map(
+              (p) =>
+                `- [${p.dimension}|${p.scope}] ${p.when ? `【${p.when}】` : ""}${p.rule}${p.dont ? `（禁：${p.dont}）` : ""} (hits=${p.hits})`
+            )
+            .join("\n")
         : "(暂无)",
       "",
       "## 当前已有观察候选池 (OBSERVATIONS.md)",
@@ -269,6 +298,14 @@ export async function runPersonaReflection(
         ? initialObsCandidates.map((c) => `- [${c.dimension}|${c.scope}] ${c.rule} (hits=${c.hits})`).join("\n")
         : "(暂无)"
     ];
+
+    if (prefNotesIndex.length > 0) {
+      promptSections.push(
+        "",
+        "## 已有深度偏好笔记索引 (L2 noteRef 可关联)",
+        ...prefNotesIndex.map((n) => `- ${n.id}: ${n.title}`)
+      );
+    }
 
     if (selectedDialogueBatches.length > 0) {
       promptSections.push("", `## 持续对话问答流 (共 ${processedTurnsFlat.length} 轮新增)`);
@@ -320,25 +357,92 @@ export async function runPersonaReflection(
 
     const userPrompt = promptSections.join("\n");
     liveTrace.userPrompt = userPrompt;
-    emitProgress();
 
     const modelTarget = (opts.modelOverride || cfg.reflectionModel || "").trim() || undefined;
-    const chatRes = await invokeGatewayChat(absRoot, {
-      model: modelTarget,
-      temperature: 0.15,
-      messages: [
-        { role: "system", content: REFLECTION_SYSTEM_PROMPT },
-        { role: "user", content: userPrompt }
-      ],
-      onStream: (prog) => {
-        liveTrace.phase = prog.phase;
-        liveTrace.model = prog.model || liveTrace.model;
-        liveTrace.latencyMs = prog.elapsedMs;
-        liveTrace.reasoningContent = prog.reasoningContent;
-        liveTrace.rawOutput = prog.content;
-        emitProgress();
+    const effectiveModelId = modelTarget || aiCfg.defaultTextModel || "";
+    const imageParts: GatewayContentPart[] = [];
+    try {
+      const cat = await fetchGatewayModels(absRoot, { forceRefresh: false, timeoutMs: 5000 });
+      const matchedModel = cat.ok ? cat.models.find((m) => m.id === effectiveModelId) : undefined;
+      if (matchedModel?.supportsImage) {
+        const seenAtts = new Set<string>();
+        for (const pt of processedTurnsFlat) {
+          if (!Array.isArray(pt.attachments)) continue;
+          for (const att of pt.attachments) {
+            if (seenAtts.has(att) || imageParts.length >= 3) continue;
+            seenAtts.add(att);
+            const info = resolvePersonaAttachmentFile(absRoot, att);
+            if (!info.exists) continue;
+            try {
+              const stat = fs.statSync(info.resolvedPath);
+              if (stat.size <= 0 || stat.size > 2 * 1024 * 1024) continue;
+              const b64 = fs.readFileSync(info.resolvedPath).toString("base64");
+              imageParts.push({
+                type: "image_url",
+                dataUrl: `data:${info.mimeType};base64,${b64}`,
+                detail: "low"
+              });
+            } catch {
+              // 忽略单张截图读取异常
+            }
+          }
+        }
       }
-    });
+    } catch {
+      // 模型目录不可达时自动降级纯文本提炼
+    }
+
+    if (imageParts.length > 0) {
+      liveTrace.attachedImageCount = imageParts.length;
+    }
+    emitProgress();
+
+    const streamProgressCb = (prog: {
+      phase: "thinking" | "generating";
+      reasoningContent: string;
+      content: string;
+      elapsedMs: number;
+      model: string;
+    }) => {
+      liveTrace.phase = prog.phase;
+      liveTrace.model = prog.model || liveTrace.model;
+      liveTrace.latencyMs = prog.elapsedMs;
+      liveTrace.reasoningContent = prog.reasoningContent;
+      liveTrace.rawOutput = prog.content;
+      emitProgress();
+    };
+
+    let chatRes;
+    try {
+      chatRes = await invokeGatewayChat(absRoot, {
+        model: modelTarget,
+        temperature: 0.1,
+        messages: [
+          { role: "system", content: REFLECTION_SYSTEM_PROMPT },
+          {
+            role: "user",
+            content:
+              imageParts.length > 0
+                ? [{ type: "text", text: userPrompt }, ...imageParts]
+                : userPrompt
+          }
+        ],
+        onStream: streamProgressCb
+      });
+    } catch (multimodalErr) {
+      // 若多模态通道偶发报错但存在附图，自动回退纯文本重试一次，绝不丢失队列提炼
+      if (imageParts.length === 0) throw multimodalErr;
+      liveTrace.attachedImageCount = 0;
+      chatRes = await invokeGatewayChat(absRoot, {
+        model: modelTarget,
+        temperature: 0.1,
+        messages: [
+          { role: "system", content: REFLECTION_SYSTEM_PROMPT },
+          { role: "user", content: userPrompt }
+        ],
+        onStream: streamProgressCb
+      });
+    }
 
     liveTrace.model = chatRes.model || liveTrace.model;
     liveTrace.latencyMs = chatRes.latencyMs;
@@ -393,10 +497,20 @@ export async function runPersonaReflection(
           }
         }
 
-        const alreadyCore = nextProfile.some(
+        const nowIso = new Date().toISOString();
+        const optWhen = dec.when?.trim().slice(0, 32) || undefined;
+        const optDont = dec.dont?.trim().slice(0, 32) || undefined;
+        const optNoteRef = dec.noteRef?.trim() || undefined;
+
+        const existingCore = nextProfile.find(
           (p) => p.dimension === dec.dimension && isSameRule(p.rule, ruleText)
         );
-        if (alreadyCore) {
+        if (existingCore) {
+          existingCore.hits = Math.max(1, existingCore.hits || 1) + 1;
+          existingCore.updatedAt = nowIso;
+          if (!existingCore.when && optWhen) existingCore.when = optWhen;
+          if (!existingCore.dont && optDont) existingCore.dont = optDont;
+          if (!existingCore.noteRef && optNoteRef) existingCore.noteRef = optNoteRef;
           continue;
         }
 
@@ -404,7 +518,6 @@ export async function runPersonaReflection(
           (c) => c.dimension === dec.dimension && isSameRule(c.rule, ruleText)
         );
 
-        const nowIso = new Date().toISOString();
         if (existingObs) {
           const mergedSessions = [...new Set([...existingObs.sessions, ...batchSessions])];
           const nextHits = existingObs.hits + 1;
@@ -414,9 +527,15 @@ export async function runPersonaReflection(
 
           if (canAutoPromote) {
             nextProfile.push({
+              id: makeProfileRuleId(dec.dimension, ruleText),
               dimension: dec.dimension,
               scope: dec.scope || existingObs.scope || "global",
-              rule: ruleText
+              rule: ruleText,
+              ...(optWhen ? { when: optWhen } : {}),
+              ...(optDont ? { dont: optDont } : {}),
+              ...(optNoteRef ? { noteRef: optNoteRef } : {}),
+              hits: nextHits,
+              updatedAt: nowIso
             });
             nextObs = nextObs.filter((c) => c.id !== existingObs.id);
             promotedCount += 1;
@@ -434,9 +553,15 @@ export async function runPersonaReflection(
           cfg.mode === "auto" && (dec.action === "PROMOTE_CORE" || dec.action === "SUPERSEDE");
         if (directAutoPromote) {
           nextProfile.push({
+            id: makeProfileRuleId(dec.dimension, ruleText),
             dimension: dec.dimension,
             scope: dec.scope || "global",
-            rule: ruleText
+            rule: ruleText,
+            ...(optWhen ? { when: optWhen } : {}),
+            ...(optDont ? { dont: optDont } : {}),
+            ...(optNoteRef ? { noteRef: optNoteRef } : {}),
+            hits: 1,
+            updatedAt: nowIso
           });
           promotedCount += 1;
         } else {
@@ -454,22 +579,29 @@ export async function runPersonaReflection(
         }
       }
 
-      // 严控核心画像上限（≤ 15 条），超出时将最早条目下沉至观察池以防 Prompt 膨胀
-      if (nextProfile.length > MAX_CORE_PROFILE_BULLETS) {
-        const overflowCount = nextProfile.length - MAX_CORE_PROFILE_BULLETS;
-        const demoted = nextProfile.splice(0, overflowCount);
-        for (const item of demoted) {
+      // 重要性评分驱动淘汰（总容量 48 条，绝不淘汰置顶与高频全局底线规则）
+      if (nextProfile.length > MAX_TOTAL_PROFILE_ENTRIES) {
+        const overflowCount = nextProfile.length - MAX_TOTAL_PROFILE_ENTRIES;
+        const rankedEvictCandidates = nextProfile
+          .map((item, idx) => ({ item, idx, score: computeProfileImportance(item) }))
+          .filter((entry) => !entry.item.pinned)
+          .sort((a, b) => a.score - b.score || a.idx - b.idx);
+
+        const indicesToRemove = new Set<number>();
+        for (const cand of rankedEvictCandidates.slice(0, overflowCount)) {
+          indicesToRemove.add(cand.idx);
           nextObs.push({
-            id: makeCandidateId(item.dimension, item.rule),
-            dimension: item.dimension,
-            scope: item.scope,
-            rule: item.rule,
-            hits: 1,
+            id: makeCandidateId(cand.item.dimension, cand.item.rule),
+            dimension: cand.item.dimension,
+            scope: cand.item.scope,
+            rule: cand.item.rule,
+            hits: cand.item.hits || 1,
             sessions: [],
             lastSeenAt: new Date().toISOString(),
-            evidence: "核心画像达到上限后自动下沉归档"
+            evidence: "总画像库达到 48 条上限后按重要度下沉归档"
           });
         }
+        nextProfile = nextProfile.filter((_, idx) => !indicesToRemove.has(idx));
       }
 
       writeProfileEntries(absRoot, nextProfile);

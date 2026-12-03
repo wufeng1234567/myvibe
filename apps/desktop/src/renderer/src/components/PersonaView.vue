@@ -185,6 +185,13 @@
             <template v-if="activeTrace.reasoningEffort">· {{ formatReasoningLevel(activeTrace.reasoningEffort) }}</template>
             · {{ traceElapsedText }}
           </span>
+          <span
+            v-if="activeTrace.attachedImageCount && activeTrace.attachedImageCount > 0"
+            class="badge"
+            data-tip="提炼时已将本批截图一并送入多模态视觉理解"
+          >
+            已连入 {{ activeTrace.attachedImageCount }} 张截图视觉
+          </span>
         </div>
 
         <div class="persona-trace-actions">
@@ -454,51 +461,170 @@
         </div>
       </section>
 
-      <!-- 右栏：长期画像 (白盒 PROFILE.md) -->
+      <!-- 右栏：长期画像 2.0 (规则视图 / AI 视角模拟 / 白盒 Markdown) -->
       <section class="persona-pane">
         <div class="persona-pane-head">
-          <div style="display: flex; align-items: center; gap: 8px; min-width: 0">
+          <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap">
             <strong style="font-size: 13.5px">长期画像 (PROFILE.md)</strong>
             <span
               class="badge"
-              data-tip="最多保留 15 条核心习惯，对话时自动携带生效"
+              data-tip="常驻层每次对话自动生效，扩展规则按任务场景与技术栈动态召回"
             >
-              {{ overview?.coreBulletCount || 0 }} / 15 条 · 约 {{ overview?.estimatedTokens || 0 }} / 350 tokens
+              常驻 {{ l0Preview?.l0Count ?? overview?.coreBulletCount ?? 0 }} 条 · 总库
+              {{ overview?.coreBulletCount || 0 }} / {{ overview?.maxProfileCapacity || 48 }} 条 · 约
+              {{ l0Preview?.estimatedTokens ?? overview?.estimatedTokens ?? 0 }} tok
             </span>
           </div>
           <div class="persona-head-actions">
-            <button type="button" class="btn btn-sm" @click="openDataFolder">
-              <LineIcon name="folder-open" :size="12" />
-              <span>打开数据目录</span>
-            </button>
-            <button type="button" class="btn btn-sm" @click="profileRawEdit = !profileRawEdit">
-              <LineIcon :name="profileRawEdit ? 'eye' : 'edit'" :size="12" />
-              <span>{{ profileRawEdit ? '渲染预览' : '直接编辑 Markdown' }}</span>
+            <div class="chips" style="margin-top: 0">
+              <button
+                type="button"
+                class="chip"
+                :class="{ active: rightViewMode === 'rules' }"
+                data-tip="结构化查看每条习惯、置顶常驻层并核对正反例"
+                @click="rightViewMode = 'rules'"
+              >
+                规则视图
+              </button>
+              <button
+                type="button"
+                class="chip"
+                :class="{ active: rightViewMode === 'ai' }"
+                data-tip="模拟 AI 在真实提问下实际收到的分层画像上下文"
+                @click="switchToAiView"
+              >
+                AI 视角
+              </button>
+              <button
+                type="button"
+                class="chip"
+                :class="{ active: rightViewMode === 'markdown' }"
+                data-tip="直接查看或手改原始 PROFILE.md 文件"
+                @click="rightViewMode = 'markdown'"
+              >
+                Markdown
+              </button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-icon-only"
+              data-tip="打开本地画像数据目录"
+              @click="openDataFolder"
+            >
+              <LineIcon name="folder-open" :size="13" />
             </button>
           </div>
         </div>
 
         <div class="persona-pane-body">
-          <div v-if="profileRawEdit" class="persona-raw-wrap">
+          <!-- 视图 1：结构化规则视图 -->
+          <div v-if="rightViewMode === 'rules'" class="persona-rules-view">
+            <div
+              v-if="!(overview?.profileItems && overview.profileItems.length > 0)"
+              class="empty-state"
+              style="min-height: 240px"
+            >
+              <div class="meta-line">暂无长期画像规则，可从左侧待确认习惯采纳或切至 Markdown 编辑。</div>
+            </div>
+            <template v-else>
+              <div
+                v-for="section in groupedProfileSections"
+                :key="section.key"
+                class="persona-rule-group"
+              >
+                <div class="persona-rule-group-head">
+                  <span>{{ section.label }}</span>
+                  <span class="meta-line" style="margin-top: 0">{{ section.items.length }} 条</span>
+                </div>
+                <div class="persona-card-list">
+                  <div
+                    v-for="item in section.items"
+                    :key="item.id"
+                    class="persona-item-card persona-rule-card"
+                    :class="{ 'is-pinned': item.pinned }"
+                  >
+                    <div class="persona-item-top">
+                      <span class="tag-pill">{{ formatScopeLabel(item.scope) }}</span>
+                      <span v-if="item.when" class="badge">{{ item.when }}</span>
+                      <span v-if="item.noteRef" class="badge" data-tip="已关联本地深度偏好笔记">
+                        {{ item.noteRef }}
+                      </span>
+                      <span class="meta-line" style="margin-top: 0; margin-left: auto">
+                        命中 {{ item.hits }}
+                      </span>
+                      <button
+                        type="button"
+                        class="btn btn-sm persona-pin-btn"
+                        :class="{ 'btn-primary': item.pinned }"
+                        data-tip="锁定在常驻底线层，每次对话必生效且永不淘汰"
+                        @click="togglePinRule(item.id)"
+                      >
+                        {{ item.pinned ? '已置顶' : '置顶常驻' }}
+                      </button>
+                    </div>
+                    <div class="persona-item-rule">{{ item.rule }}</div>
+                    <div v-if="item.dont" class="persona-rule-dont">禁：{{ item.dont }}</div>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- 视图 2：AI 视角动态路由模拟器 -->
+          <div v-else-if="rightViewMode === 'ai'" class="persona-ai-sim">
+            <div class="persona-sim-bar">
+              <input
+                v-model="simIntent"
+                class="input"
+                placeholder="模拟提问场景（如：写一个可折叠日志列表并提交 git...）"
+                @input="scheduleAiSimPreview"
+              />
+              <span class="tip-anchor" data-tip="可选模拟目标项目，触发技术栈专项规则">
+                <select v-model="simCwd" class="toolbar-select" @change="refreshAiSimPreview">
+                  <option value="">通用环境（不限项目）</option>
+                  <option v-for="repo in localGitRepos" :key="repo.path" :value="repo.path">
+                    {{ repo.name }}
+                  </option>
+                </select>
+              </span>
+            </div>
+
+            <div class="persona-sim-block">
+              <div class="persona-sim-head">
+                <strong>常驻底线层 · L0 Charter（每次启动会话必带）</strong>
+                <span class="badge">
+                  {{ l0Preview?.l0Count || 0 }} 条规则 · 约 {{ l0Preview?.estimatedTokens || 0 }} tokens
+                </span>
+              </div>
+              <pre class="persona-trace-pre">{{ l0Preview?.promptBlock || '（暂无常驻底线规则）' }}</pre>
+            </div>
+
+            <div class="persona-sim-block">
+              <div class="persona-sim-head">
+                <strong>任务动态召回层 · L1 Routed（仅按当前提问与项目过滤注入）</strong>
+                <span class="badge">
+                  匹配域：{{ (l1Preview?.matchedDomains || []).join(', ') || '通用' }}
+                  <template v-if="l1Preview?.matchedStacks?.length">
+                    · 栈：{{ l1Preview.matchedStacks.join(', ') }}
+                  </template>
+                  · 约 {{ l1Preview?.estimatedTokens || 0 }} tokens
+                </span>
+              </div>
+              <pre class="persona-trace-pre">{{ l1Preview?.promptBlock || '（暂无匹配的动态规则）' }}</pre>
+            </div>
+          </div>
+
+          <!-- 视图 3：白盒 Markdown 原始编辑 -->
+          <div v-else class="persona-raw-wrap">
             <textarea v-model="profileMarkdownDraft" class="textarea persona-raw-textarea" />
             <div class="persona-raw-footer">
               <span class="meta-line" style="margin-top: 0">
-                删改任意一行后保存即可立即更新 MCP 常驻上下文
+                删改任意一行后保存即可立即更新常驻与动态画像
               </span>
               <button type="button" class="btn btn-primary btn-sm" :disabled="savingMd" @click="saveProfileMd">
                 保存 PROFILE.md
               </button>
             </div>
-          </div>
-          <div v-else class="persona-preview-wrap">
-            <div
-              v-if="(overview?.coreBulletCount || 0) === 0"
-              class="meta-line"
-              style="margin-bottom: 10px"
-            >
-              暂无核心画像条目，可从 Git 导入或直接编辑 Markdown。
-            </div>
-            <div class="md-body" v-html="renderMarkdown(overview?.profileMarkdown || '')" />
           </div>
         </div>
       </section>
@@ -582,18 +708,19 @@
  */
 import type {
   AiGatewayConfig,
+  CompiledPersonaContext,
   DiscoveredGitRepo,
   GatewayModelInfo,
   PersonaDimension,
   PersonaGatewayErrorCode,
   PersonaOverview,
+  PersonaProfileItem,
   PersonaReflectionTrace,
   PersonaSignalKind
 } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
-import { renderMarkdown } from "../utils/markdown.js";
 import {
   findModelShortName,
   formatModelShortLabel,
@@ -636,10 +763,15 @@ watch(
   { immediate: true, deep: true }
 );
 const leftTab = ref<"candidates" | "inbox" | "excluded">("candidates");
-const profileRawEdit = ref(false);
+const rightViewMode = ref<"rules" | "ai" | "markdown">("rules");
 const obsRawEdit = ref(false);
 const profileMarkdownDraft = ref("");
 const obsMarkdownDraft = ref("");
+const simIntent = ref("写一个向下展开的可折叠日志分组列表，并写测试脱敏密钥且提交 Git");
+const simCwd = ref("");
+const l0Preview = ref<CompiledPersonaContext | null>(null);
+const l1Preview = ref<CompiledPersonaContext | null>(null);
+let simDebounceTimer: number | undefined;
 const savingMd = ref(false);
 const reflecting = ref(false);
 const scanningGit = ref(false);
@@ -728,6 +860,83 @@ function handleLightboxKeydown(e: KeyboardEvent) {
   }
 }
 
+const groupedProfileSections = computed(() => {
+  const items = overview.value?.profileItems || [];
+  const defs: Array<{ key: PersonaDimension; label: string }> = [
+    { key: "anti_patterns", label: "避坑雷区与硬性禁止" },
+    { key: "communication", label: "沟通输出与交互审美" },
+    { key: "workflow", label: "工程工作流与协作" },
+    { key: "stack", label: "技术栈与工具链" }
+  ];
+  return defs
+    .map((d) => ({
+      ...d,
+      items: items
+        .filter((i) => i.dimension === d.key)
+        .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.hits || 1) - (a.hits || 1))
+    }))
+    .filter((s) => s.items.length > 0);
+});
+
+function formatScopeLabel(scope: string): string {
+  const s = (scope || "global").trim();
+  if (s === "global") return "全局";
+  if (s.startsWith("domain:")) {
+    const map: Record<string, string> = {
+      ui: "域:界面交互",
+      git: "域:Git流程",
+      test: "域:测试验收",
+      code: "域:编码规范",
+      docs: "域:文档撰写",
+      arch: "域:架构安全"
+    };
+    return map[s.slice(7)] || s;
+  }
+  return s;
+}
+
+async function refreshAiSimPreview() {
+  try {
+    const [l0, l1] = await Promise.all([
+      window.myvibe.compilePersonaPreview(toIpcPlain({ mode: "l0" })),
+      window.myvibe.compilePersonaPreview(
+        toIpcPlain({
+          intent: simIntent.value,
+          cwd: simCwd.value || undefined,
+          mode: "contextual"
+        })
+      )
+    ]);
+    l0Preview.value = l0;
+    l1Preview.value = l1;
+  } catch {
+    // 忽略预览编译异常
+  }
+}
+
+function scheduleAiSimPreview() {
+  if (simDebounceTimer) window.clearTimeout(simDebounceTimer);
+  simDebounceTimer = window.setTimeout(() => {
+    void refreshAiSimPreview();
+  }, 180);
+}
+
+function switchToAiView() {
+  rightViewMode.value = "ai";
+  void refreshAiSimPreview();
+}
+
+async function togglePinRule(itemId: string) {
+  const ov = await runWithErrorToast(notify, () =>
+    window.myvibe.togglePersonaRulePin(itemId)
+  );
+  if (ov) {
+    syncDrafts(ov);
+    emit("refresh-status");
+    void refreshAiSimPreview();
+  }
+}
+
 function syncDrafts(ov: PersonaOverview) {
   overview.value = ov;
   profileMarkdownDraft.value = ov.profileMarkdown;
@@ -778,7 +987,14 @@ async function reload() {
   ]);
   if (ov) syncDrafts(ov);
   if (cfg) aiConfig.value = cfg;
-  if (Array.isArray(repos)) localGitRepos.value = repos;
+  if (Array.isArray(repos)) {
+    localGitRepos.value = repos;
+    if (!simCwd.value && repos.length > 0) {
+      const preferred = repos.find((r) => r.name.toLowerCase() === "myvibe") || repos[0];
+      simCwd.value = preferred.path;
+    }
+  }
+  void refreshAiSimPreview();
   void window.myvibe
     .listGatewayModels({ forceRefresh: false, timeoutMs: 8000 })
     .then((cat) => {
@@ -981,8 +1197,9 @@ async function saveProfileMd() {
     );
     if (ov) {
       syncDrafts(ov);
-      profileRawEdit.value = false;
+      rightViewMode.value = "rules";
       emit("refresh-status");
+      void refreshAiSimPreview();
       notify("核心画像 PROFILE.md 已保存并生效");
     }
   } finally {
@@ -1091,7 +1308,7 @@ onMounted(() => {
   window.addEventListener("keydown", handleLightboxKeydown);
   document.addEventListener("mousedown", handleOutsideRepoPopover, true);
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
-    if (!profileRawEdit.value && !obsRawEdit.value) {
+    if (rightViewMode.value !== "markdown" && !obsRawEdit.value) {
       void reload();
     }
   });
@@ -1103,6 +1320,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopReflectTimer();
+  if (simDebounceTimer) window.clearTimeout(simDebounceTimer);
   window.removeEventListener("keydown", handleLightboxKeydown);
   document.removeEventListener("mousedown", handleOutsideRepoPopover, true);
   stopPersonaWatch?.();

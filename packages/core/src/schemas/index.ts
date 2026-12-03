@@ -330,6 +330,7 @@ export interface GatewayCatalogResult {
   providerGroups: string[];
   models: GatewayModelInfo[];
   errorMessage?: string;
+  attachedImageCount?: number;
 }
 
 export type GatewayContentPart =
@@ -480,6 +481,40 @@ export type PersonaCaptureMode = "auto" | "review" | "off";
 /** 开发者画像四正交工程维度 */
 export type PersonaDimension = "communication" | "stack" | "workflow" | "anti_patterns";
 
+/** 动态任务路由域标签（供 L1 按任务自动筛选相关画像规则，避免无关规则稀释注意力） */
+export type PersonaDomainTag = "ui" | "git" | "test" | "code" | "docs" | "arch";
+
+/** 白盒核心画像条目（支持条件触发、显式反例、置顶常驻、重要性淘汰与经验笔记互链） */
+export interface PersonaProfileItem {
+  id: string;
+  dimension: PersonaDimension;
+  /** "global" | "stack:<tech>" | "domain:<ui|git|test|code|docs|arch>" */
+  scope: string;
+  rule: string;
+  /** 触发条件（如 "向下展开多子项时"，≤ 20 字） */
+  when?: string;
+  /** 明确反例（如 "禁 git add -A"，≤ 20 字） */
+  dont?: string;
+  hits: number;
+  pinned?: boolean;
+  updatedAt?: string;
+  /** 关联的深度经验笔记 ID（如 "prefs/collapsible-disclosure-ux"） */
+  noteRef?: string;
+}
+
+/** 分层按需编译后的 AI 画像上下文结果（L0 常驻底线 + L1 任务/技术栈动态召回 + L2 深度笔记互链） */
+export interface CompiledPersonaContext {
+  mode: "l0" | "contextual" | "full";
+  promptBlock: string;
+  estimatedTokens: number;
+  l0Count: number;
+  l1Count: number;
+  totalProfileCount: number;
+  matchedStacks: string[];
+  matchedDomains: string[];
+  linkedNotes: string[];
+}
+
 /** 行为与反馈切片来源类型 */
 export type PersonaSignalKind =
   | "correction"
@@ -592,6 +627,7 @@ export interface PersonaReflectionTrace {
     supersededCount: number;
   };
   errorMessage?: string;
+  attachedImageCount?: number;
 }
 
 export interface DiscoveredGitRepo {
@@ -609,6 +645,8 @@ export interface PersonaOverview {
   dialogueTurns: PersonaDialogueTurn[];
   totalPendingCount: number;
   coreBulletCount: number;
+  maxProfileCapacity: number;
+  profileItems: PersonaProfileItem[];
   estimatedTokens: number;
   profilePath: string;
   observationsPath: string;

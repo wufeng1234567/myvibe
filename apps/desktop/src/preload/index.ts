@@ -140,6 +140,10 @@ const api = {
   ) => invokeIpc(IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF, payload),
   scanGitRepoHabits: (repoDir: string) => invokeIpc(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, repoDir),
   listLocalGitRepos: () => invokeIpc(IPC_CHANNELS.PERSONA_LIST_GIT_REPOS),
+  togglePersonaRulePin: (itemId: string) => invokeIpc(IPC_CHANNELS.PERSONA_TOGGLE_PIN, itemId),
+  compilePersonaPreview: (
+    opts: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_COMPILE_PREVIEW>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, opts),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
