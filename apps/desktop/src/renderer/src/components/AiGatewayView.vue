@@ -473,6 +473,7 @@ const reasoningEffort = ref("");
 const testPrompt = ref("请用一句话简要介绍你自己，并说明你当前支持哪些输入模态。");
 const sendingTest = ref(false);
 const chatHistory = ref<ChatTurnItem[]>([]);
+let activeChatSeq = 0;
 
 const models = computed(() => catalog.value?.models || []);
 const providerGroups = computed(() => catalog.value?.providerGroups || []);
@@ -545,6 +546,8 @@ function onCompositionEnd(val: string) {
 
 function selectModel(id: string) {
   if (selectedModelId.value !== id) {
+    activeChatSeq += 1;
+    sendingTest.value = false;
     selectedModelId.value = id;
     chatHistory.value = [];
     reasoningEffort.value = "";
@@ -706,6 +709,8 @@ function clearAttachments() {
 }
 
 function clearChatHistory() {
+  activeChatSeq += 1;
+  sendingTest.value = false;
   chatHistory.value = [];
 }
 
@@ -767,6 +772,15 @@ async function runChatTest() {
     { role: "user", content }
   ];
 
+  const seq = ++activeChatSeq;
+  const targetModelId = selectedModel.value.id;
+  const prevHistoryLen = chatHistory.value.length;
+  const backupPrompt = testPrompt.value;
+  const backupImgUrl = testImageDataUrl.value;
+  const backupImgName = testImageName.value;
+  const backupPdfUrl = testPdfDataUrl.value;
+  const backupPdfName = testPdfName.value;
+
   sendingTest.value = true;
   chatHistory.value = [...chatHistory.value, userTurn];
   testPrompt.value = "";
@@ -775,12 +789,15 @@ async function runChatTest() {
   try {
     const res = await runWithErrorToast(notify, () =>
       window.myvibe.chatWithGateway({
-        model: selectedModel.value!.id,
+        model: targetModelId,
         messages,
         temperature: 0.3,
         ...(reasoningEffort.value ? { reasoningEffort: reasoningEffort.value } : {})
       })
     );
+    if (seq !== activeChatSeq || selectedModelId.value !== targetModelId) {
+      return;
+    }
     if (res) {
       chatHistory.value = [
         ...chatHistory.value,
@@ -793,9 +810,23 @@ async function runChatTest() {
           totalTokens: res.usage?.totalTokens
         }
       ];
+    } else {
+      // 请求失败时回滚孤立提问记录并恢复用户输入，避免数据丢失
+      chatHistory.value = chatHistory.value.slice(0, prevHistoryLen);
+      if (!testPrompt.value.trim()) testPrompt.value = backupPrompt;
+      if (!testImageDataUrl.value && backupImgUrl) {
+        testImageDataUrl.value = backupImgUrl;
+        testImageName.value = backupImgName;
+      }
+      if (!testPdfDataUrl.value && backupPdfUrl) {
+        testPdfDataUrl.value = backupPdfUrl;
+        testPdfName.value = backupPdfName;
+      }
     }
   } finally {
-    sendingTest.value = false;
+    if (seq === activeChatSeq) {
+      sendingTest.value = false;
+    }
   }
 }
 

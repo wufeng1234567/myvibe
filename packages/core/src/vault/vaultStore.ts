@@ -1527,9 +1527,12 @@ export function deleteVaultCustomFolder(
   let toRemove: CreatedVaultFolder[];
   if (target.sourceMode === "managed") {
     const targetSub = normDir(target.dirPath);
+    const escapedSub = targetSub.replace(/[\\%_]/g, "\\$&");
     const cntRow = db
-      .prepare("SELECT COUNT(*) AS cnt FROM assets WHERE kind = 'file' AND source_mode = 'managed' AND LOWER(title) LIKE ?")
-      .get(`${targetSub}/%`) as { cnt: number } | undefined;
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM assets WHERE kind = 'file' AND source_mode = 'managed' AND LOWER(title) LIKE ? ESCAPE '\\'"
+      )
+      .get(`${escapedSub}/%`) as { cnt: number } | undefined;
     if ((cntRow?.cnt || 0) > 0) {
       throw new Error("该文件夹非空，请先移除内部文件");
     }

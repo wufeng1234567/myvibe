@@ -143,6 +143,7 @@
             @jump-vault="onJumpVault"
             @jump-brick="onJumpBrick"
             @jump-note="onJumpNote"
+            @jump-ai="activeTab = 'ai'"
           />
         </section>
       </main>

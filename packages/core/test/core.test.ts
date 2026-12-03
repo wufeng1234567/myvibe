@@ -776,6 +776,23 @@ describe("@myvibe/core v0.1.0", () => {
     // 非空托管文件夹不允许直接移除
     assert.throws(() => deleteVaultCustomFolder(root, emptyManaged.key), /非空/);
 
+    // 带下划线通配符的空目录不应被类似名称的兄弟目录（v1xdraft）误判为非空
+    const wildcardEmpty = createVaultCustomFolder(root, {
+      sourceMode: "managed",
+      name: "v1_draft"
+    });
+    const siblingFolder = createVaultCustomFolder(root, {
+      sourceMode: "managed",
+      name: "v1xdraft"
+    });
+    await createVaultTextFile(root, {
+      sourceMode: "managed",
+      dirPath: siblingFolder.dirPath,
+      name: "doc.txt",
+      content: "sibling"
+    });
+    assert.equal(deleteVaultCustomFolder(root, wildcardEmpty.key).deleted, true);
+
     // 移除内部文件后可以干净删除自定义空目录记录
     deleteVaultFile(root, fileInManaged.id);
     const delManaged = deleteVaultCustomFolder(root, emptyManaged.key);
@@ -992,6 +1009,23 @@ describe("@myvibe/core v0.1.0", () => {
       assert.equal(aiNote.topic, "patterns");
       assert.deepEqual(aiNote.stack, ["TypeScript", "SQLite"]);
       assert.ok(aiNote.content.includes(pngPath));
+
+      // 对含原生文本层的多页 PDF 运行多模态解析时，应保留 Page 1/Page 2 原文索引而不被覆盖清除
+      const textPdfPath = path.join(imgDir, "multi-page-spec.pdf");
+      await generateFormattedFile({
+        outputPath: textPdfPath,
+        title: "多页规范文档",
+        content: `# 第一章\n${"背景说明段落内容重复填充。".repeat(120)}\n\n## 第二章\n包含第二页专属词元 PageTwoUniqueToken992。`
+      });
+      const pdfAsset = await ingestVaultFile(root, { sourcePath: textPdfPath, sourceMode: "linked" });
+      assert.equal(pdfAsset.indexStatus, "ready");
+      const pdfParsed = await analyzeVaultFileWithMultimodal(root, {
+        id: pdfAsset.id,
+        model: "workbuddy/glm-5v-turbo"
+      });
+      assert.ok(pdfParsed.chunkCount >= 2);
+      assert.equal(searchVault(root, { query: "GatewayVisionToken771" }).some((h) => h.id === pdfAsset.id), true);
+      assert.equal(searchVault(root, { query: "PageTwoUniqueToken992" }).some((h) => h.id === pdfAsset.id), true);
     } finally {
       server.close();
       clearGatewayCatalogCache();

@@ -2,7 +2,7 @@
  * 桌面端全中文本地化枚举、文件类别图标与体积格式化工具：
  * 统一将核心层枚举、文件后缀与安全扫描规则转为清晰简洁的中文展示。
  */
-import type { AssetKind, FileCategory, IndexStatus, OpenMode, SourceMode } from "@myvibe/core";
+import type { FileCategory, IndexStatus, OpenMode, SourceMode } from "@myvibe/core";
 
 export type LineIconName =
   | "folder"
@@ -60,10 +60,11 @@ const NOTE_TOPIC_LABELS: Record<string, string> = {
   refs: "档案"
 };
 
-const ASSET_KIND_LABELS: Record<AssetKind, string> = {
+const ASSET_KIND_LABELS: Record<string, string> = {
   brick: "代码轮子",
   note: "经验笔记",
-  file: "文件伴生便签"
+  file: "文件伴生便签",
+  config: "网关配置"
 };
 
 const SOURCE_MODE_LABELS: Record<SourceMode, string> = {
@@ -97,7 +98,8 @@ const SECURITY_RULE_LABELS: Record<string, string> = {
   "Google API Key": "Google API 密钥",
   "AWS Access Key ID": "AWS 访问密钥 ID",
   "Hardcoded Secret Assignment": "硬编码敏感密钥赋值",
-  "Marked with sensitive warning on local save": "本地保存时已标记含敏感提示"
+  "Marked with sensitive warning on local save": "本地保存时已标记含敏感提示",
+  "Tracked in Git repository": "敏感配置文件已被纳入 Git 版本追踪"
 };
 
 export function formatIndexStatus(status: string): string {
@@ -109,7 +111,7 @@ export function formatNoteTopic(topic: string): string {
 }
 
 export function formatAssetKind(kind: string): string {
-  return ASSET_KIND_LABELS[kind as AssetKind] || kind;
+  return ASSET_KIND_LABELS[kind] || kind;
 }
 
 export function formatSourceMode(mode: string): string {

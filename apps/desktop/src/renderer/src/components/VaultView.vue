@@ -568,10 +568,12 @@ async function runMultimodalAnalyze(modelId?: string) {
       window.myvibe.analyzeVaultMultimodal({ id, model: modelId || undefined })
     );
     if (!res) return;
-    await selectItem(id, activeMatchedLocator.value);
     await reloadList();
-    multimodalDoneSeq.value += 1;
-    await loadFullChunk(0);
+    if (selectedId.value === id) {
+      await selectItem(id, activeMatchedLocator.value);
+      multimodalDoneSeq.value += 1;
+      await loadFullChunk(0);
+    }
     notify(`多模态解析完成（${res.model} · ${(res.latencyMs / 1000).toFixed(1)}s），已提取 ${res.charCount} 字并建立索引`);
   } finally {
     analyzingMultimodal.value = false;
@@ -586,7 +588,7 @@ async function runAiSummarize() {
     const res = await runWithErrorToast(notify, () =>
       window.myvibe.summarizeVaultWithAi({ id, save: false })
     );
-    if (!res) return;
+    if (!res || selectedId.value !== id) return;
     const existingTags = companionTagsText.value
       .split(/[,，]/)
       .map((s) => s.trim())

@@ -59,8 +59,12 @@ async function buildVisualPartsForAsset(
   if (!isImage && !isPdf) {
     return { visualParts: [], resolvedModel: requestedModel };
   }
+  const stat = fs.statSync(resolvedPath);
 
   if (isImage) {
+    if (stat.size > 15 * 1024 * 1024) {
+      throw new Error("图片体积超过 15 MB 上限，请压缩或裁剪后再执行多模态解析");
+    }
     const mimeType = describeFileType(ext).mimeType || "image/png";
     const buf = fs.readFileSync(resolvedPath);
     return {
@@ -85,6 +89,10 @@ async function buildVisualPartsForAsset(
       })),
       resolvedModel: requestedModel
     };
+  }
+
+  if (stat.size > 20 * 1024 * 1024) {
+    throw new Error("PDF 原件超过 20 MB 直传上限，请拆分后再试");
   }
 
   let targetModel = requestedModel;
@@ -255,22 +263,48 @@ export async function analyzeVaultFileWithMultimodal(
     const nextSummary =
       asset.summary.trim() || cleanContent.replace(/\s+/g, " ").trim().slice(0, 140);
 
-    db.prepare("DELETE FROM extracted_chunks WHERE asset_id = ?").run(asset.id);
+    // 若原文件是含文字层的长 PDF，仅刷新多模态分段并保留既有 Page N 原文检索分段，避免丢失后半本全文索引
+    const existingNormalChunks = db
+      .prepare(
+        "SELECT locator, raw_text, token_estimate FROM extracted_chunks WHERE asset_id = ? AND locator NOT LIKE '多模态解析%' ORDER BY chunk_index ASC"
+      )
+      .all(asset.id) as Array<{ locator: string; raw_text: string; token_estimate: number }>;
+    const preserveNormalChunks =
+      isPdf && asset.indexStatus !== "scanned_no_text" && existingNormalChunks.length > 0;
+
     const tokenEst = Math.max(1, Math.ceil(cleanContent.length / 3));
-    db.prepare(
+    const insertStmt = db.prepare(
       "INSERT INTO extracted_chunks (asset_id, chunk_index, locator, raw_text, token_estimate) VALUES (?, ?, ?, ?, ?)"
-    ).run(asset.id, 0, `多模态解析 (${shortModel})`, cleanContent, tokenEst);
+    );
 
-    db.prepare(
-      "UPDATE assets SET summary = ?, index_status = 'ready', index_error = '', updated_at = ? WHERE id = ?"
-    ).run(nextSummary, now, asset.id);
+    db.exec("BEGIN");
+    try {
+      db.prepare("DELETE FROM extracted_chunks WHERE asset_id = ?").run(asset.id);
+      insertStmt.run(asset.id, 0, `多模态解析 (${shortModel})`, cleanContent, tokenEst);
+      if (preserveNormalChunks) {
+        existingNormalChunks.forEach((ch, idx) => {
+          insertStmt.run(asset.id, idx + 1, ch.locator, ch.raw_text, ch.token_estimate);
+        });
+      }
 
-    upsertFtsEntry(db, asset.id, {
-      title: asset.title,
-      tags: asset.tags,
-      companion: detail.companionMarkdown,
-      body: cleanContent
-    });
+      db.prepare(
+        "UPDATE assets SET summary = ?, index_status = 'ready', index_error = '', updated_at = ? WHERE id = ?"
+      ).run(nextSummary, now, asset.id);
+
+      const ftsBody = preserveNormalChunks
+        ? [cleanContent, ...existingNormalChunks.map((c) => c.raw_text)].join("\n\n")
+        : cleanContent;
+      upsertFtsEntry(db, asset.id, {
+        title: asset.title,
+        tags: asset.tags,
+        companion: detail.companionMarkdown,
+        body: ftsBody
+      });
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   const refreshed = await getVaultFileDetail(root, asset.id);

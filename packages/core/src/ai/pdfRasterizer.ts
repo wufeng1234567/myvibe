@@ -1,10 +1,11 @@
 /**
  * PDF 页面轻量栅格化渲染器（Windows 原生 WinRT Windows.Data.Pdf）：
- * - 仅将扫描件或富排版 PDF 页面渲染为 PNG DataURL，供多模态视觉大模型直接识图理解
+ * - 将扫描件或富排版 PDF 页面落盘渲染为临时 PNG 后读入 DataURL，彻底规避多页 Base64 撑爆 stdout maxBuffer
  * - 不做任何本地文本识别，全部图文/公式/图表语义理解交由统一大模型网关完成
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -16,8 +17,12 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $targetPath = $env:MYVIBE_PDF_TARGET
+$outDir = $env:MYVIBE_PDF_OUT_DIR
 if (-not $targetPath -or -not (Test-Path -LiteralPath $targetPath)) {
   throw 'PDF target file does not exist.'
+}
+if (-not $outDir -or -not (Test-Path -LiteralPath $outDir)) {
+  throw 'PDF raster output directory does not exist.'
 }
 $maxPages = 4
 if ($env:MYVIBE_PDF_MAX_PAGES) {
@@ -53,7 +58,6 @@ $abs = (Resolve-Path -LiteralPath $targetPath).Path
 $sf = Await-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($abs)) ([Windows.Storage.StorageFile])
 $pdf = Await-Op ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($sf)) ([Windows.Data.Pdf.PdfDocument])
 $count = [Math]::Min([int]$pdf.PageCount, $maxPages)
-$images = New-Object System.Collections.ArrayList
 
 for ($i = 0; $i -lt $count; $i++) {
   $page = $pdf.GetPage([uint32]$i)
@@ -68,15 +72,15 @@ for ($i = 0; $i -lt $count; $i++) {
     [void](Await-Op ($reader.LoadAsync($size)) ([uint32]))
     $bytes = New-Object byte[] $size
     $reader.ReadBytes($bytes)
-    $b64 = [Convert]::ToBase64String($bytes)
-    [void]$images.Add(("data:image/png;base64," + $b64))
+    $outFile = Join-Path $outDir ("page-" + $i + ".png")
+    [System.IO.File]::WriteAllBytes($outFile, $bytes)
   } finally {
     if ($mem) { try { $mem.Dispose() } catch {} }
     if ($page) { try { $page.Dispose() } catch {} }
   }
 }
 
-Write-Output ("MYVIBE_PDF_PAGES:" + (@{ pages = @($images) } | ConvertTo-Json -Compress -Depth 4))
+Write-Output ("MYVIBE_PDF_DONE:" + $count)
 `.replaceAll("__BT__", String.fromCharCode(96));
 
 const ENCODED_PDF_RASTER_CMD = Buffer.from(WINRT_PDF_RASTER_SCRIPT, "utf16le").toString("base64");
@@ -90,6 +94,7 @@ export async function renderPdfPagesAsPngDataUrls(
   const abs = path.resolve(pdfPath);
   if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return [];
 
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "myvibe-pdf-ras-"));
   try {
     const { stdout } = await execFileAsync(
       "powershell.exe",
@@ -98,10 +103,11 @@ export async function renderPdfPagesAsPngDataUrls(
         encoding: "utf8",
         windowsHide: true,
         timeout: timeoutMs,
-        maxBuffer: 24 * 1024 * 1024,
+        maxBuffer: 1024 * 1024,
         env: {
           ...process.env,
           MYVIBE_PDF_TARGET: abs,
+          MYVIBE_PDF_OUT_DIR: outDir,
           MYVIBE_PDF_MAX_PAGES: String(Math.max(1, maxPages))
         }
       }
@@ -109,14 +115,22 @@ export async function renderPdfPagesAsPngDataUrls(
 
     const line = String(stdout || "")
       .split(/\r?\n/)
-      .find((l) => l.startsWith("MYVIBE_PDF_PAGES:"));
-    if (!line) return [];
+      .find((l) => l.startsWith("MYVIBE_PDF_DONE:"));
+    const count = line ? Number(line.slice("MYVIBE_PDF_DONE:".length)) : 0;
+    if (!Number.isFinite(count) || count <= 0) return [];
 
-    const parsed = JSON.parse(line.slice("MYVIBE_PDF_PAGES:".length)) as { pages?: unknown[] };
-    return Array.isArray(parsed.pages)
-      ? parsed.pages.filter((p): p is string => typeof p === "string" && p.startsWith("data:image/"))
-      : [];
+    const urls: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const pageFile = path.join(outDir, `page-${i}.png`);
+      if (fs.existsSync(pageFile)) {
+        const buf = fs.readFileSync(pageFile);
+        urls.push(`data:image/png;base64,${buf.toString("base64")}`);
+      }
+    }
+    return urls;
   } catch {
     return [];
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
   }
 }

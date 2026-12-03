@@ -218,6 +218,7 @@ const emit = defineEmits<{
   (e: "jump-vault", payload: { id: string; query?: string; locator?: string }): void;
   (e: "jump-brick", id: string): void;
   (e: "jump-note", id: string): void;
+  (e: "jump-ai"): void;
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
@@ -310,8 +311,10 @@ function jumpToAlertTarget(alert: RedLightAlert) {
     emit("jump-brick", alert.id);
   } else if (alert.kind === "note") {
     emit("jump-note", alert.id);
+  } else if (alert.kind === "config") {
+    emit("jump-ai");
   } else {
-    emit("jump-vault", { id: alert.id, query: "" });
+    emit("jump-vault", { id: alert.id.replace(/^file:/, ""), query: "" });
   }
 }
 
