@@ -217,8 +217,17 @@
           {{ sh.name }}
         </button>
       </div>
-      <div v-if="currentSheet && currentSheet.rows.length > 0" class="sheet-table-wrap">
-        <table class="sheet-table">
+      <div v-if="currentSheet && (currentSheet.rows.length > 0 || currentSheet.charts?.length)" class="sheet-table-wrap">
+        <!-- Excel 工作表内嵌统计图表画廊（柱状图/折线图/饼图/面积图/散点图矢量渲染） -->
+        <div v-if="currentSheet.charts && currentSheet.charts.length > 0" class="sheet-charts-grid">
+          <div
+            v-for="(ch, cIdx) in currentSheet.charts"
+            :key="`${ch.title}-${cIdx}`"
+            class="sheet-chart-card"
+            v-html="ch.svg"
+          />
+        </div>
+        <table v-if="currentSheet.rows.length > 0" class="sheet-table">
           <thead>
             <tr>
               <th class="sheet-row-idx">#</th>
@@ -230,7 +239,16 @@
           <tbody>
             <tr v-for="(row, rIdx) in currentSheet.rows" :key="rIdx">
               <td class="sheet-row-idx">{{ rIdx + 1 }}</td>
-              <td v-for="(cell, cIdx) in row" :key="cIdx">{{ cell }}</td>
+              <template v-for="(cell, cIdx) in row" :key="cIdx">
+                <td
+                  v-if="!isMergedCoveredCell(rIdx, cIdx)"
+                  :rowspan="getMergeSpan(rIdx, cIdx)?.rowspan"
+                  :colspan="getMergeSpan(rIdx, cIdx)?.colspan"
+                  :class="{ 'merged-cell': Boolean(getMergeSpan(rIdx, cIdx)) }"
+                >
+                  {{ cell }}
+                </td>
+              </template>
             </tr>
           </tbody>
         </table>
@@ -433,6 +451,31 @@ const imagePreviewSrc = computed(() => {
 const sheets = computed(() => props.detail.preview?.sheets || []);
 const currentSheet = computed(() => sheets.value[activeSheetIdx.value] || sheets.value[0] || null);
 const archiveEntries = computed(() => props.detail.preview?.archiveEntries || []);
+
+/** 构建当前工作表的合并单元格索引，实现真实跨行跨列 `rowspan` / `colspan` 表格还原 */
+const sheetMergeIndex = computed(() => {
+  const anchors = new Map<string, { rowspan: number; colspan: number }>();
+  const covered = new Set<string>();
+  const merges = currentSheet.value?.merges || [];
+  for (const m of merges) {
+    anchors.set(`${m.r}:${m.c}`, { rowspan: m.rowspan, colspan: m.colspan });
+    for (let r = m.r; r < m.r + m.rowspan; r += 1) {
+      for (let c = m.c; c < m.c + m.colspan; c += 1) {
+        if (r === m.r && c === m.c) continue;
+        covered.add(`${r}:${c}`);
+      }
+    }
+  }
+  return { anchors, covered };
+});
+
+function isMergedCoveredCell(rIdx: number, cIdx: number): boolean {
+  return sheetMergeIndex.value.covered.has(`${rIdx}:${cIdx}`);
+}
+
+function getMergeSpan(rIdx: number, cIdx: number): { rowspan: number; colspan: number } | undefined {
+  return sheetMergeIndex.value.anchors.get(`${rIdx}:${cIdx}`);
+}
 
 const markdownHtml = computed(() => renderMarkdown(props.inlineDraft || props.detail.preview?.text || ""));
 

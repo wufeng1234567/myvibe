@@ -1447,13 +1447,61 @@ body,
   padding: 22px 26px;
 }
 
-.word-body math[display="block"] {
-  margin: 12px 0;
+.word-body math[display="block"],
+.md-body math[display="block"],
+.md-math-block {
+  margin: 14px 0;
   font-size: 1.08em;
+  overflow-x: auto;
 }
 
-.word-body math[display="inline"] {
+.word-body math[display="inline"],
+.md-body math[display="inline"] {
   margin: 0 2px;
+}
+
+.md-body img,
+.word-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin: 10px 0;
+  display: block;
+}
+
+.doc-chart-figure {
+  margin: 14px 0;
+  max-width: 680px;
+}
+
+.myvibe-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+}
+
+.sheet-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-list);
+}
+
+.sheet-chart-card {
+  max-width: 680px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.sheet-table td.merged-cell {
+  font-weight: 600;
+  background: var(--bg-list);
+  text-align: center;
+  vertical-align: middle;
 }
 
 .md-body table,
