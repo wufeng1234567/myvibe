@@ -417,10 +417,19 @@ function CmdOf($progid){
 }
 function ExeByName($name){
   if(-not $name){ return $null }
+  if($name -match '!'){ return $null }
   $e = NormExe (CmdOf ('Applications\' + $name))
   if($e){ return $e }
-  $ap = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\' + $name) -ErrorAction SilentlyContinue
-  if($ap){ $v = $ap.GetValue(''); if($v){ return ([Environment]::ExpandEnvironmentVariables([string]$v)).Trim('"') } }
+  foreach($root in @('HKEY_LOCAL_MACHINE','HKEY_CURRENT_USER')){
+    $ap = Get-Item -LiteralPath ('Registry::' + $root + '\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\' + $name) -ErrorAction SilentlyContinue
+    if($ap){ $v = $ap.GetValue(''); if($v){ $p = ([Environment]::ExpandEnvironmentVariables([string]$v)).Trim('"'); if(Test-Path -LiteralPath $p){ return $p } } }
+  }
+  $cmd = Get-Command $name -ErrorAction SilentlyContinue
+  if($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)){ return $cmd.Source }
+  foreach($d in @(($env:SystemRoot + '\System32'), ($env:SystemRoot + '\SysWOW64'), ($env:LOCALAPPDATA + '\Microsoft\WindowsApps'))){
+    $p = Join-Path $d $name
+    if(Test-Path -LiteralPath $p){ return $p }
+  }
   return $null
 }
 function AddExe($exe, $isDefault){
@@ -523,13 +532,13 @@ $items | ConvertTo-Json -Compress
 }
 
 /**
- * 用子进程批量提取指定 exe 的关联图标（PNG dataURL），全部在独立进程完成，
+ * 用子进程批量提取指定路径（exe 或其他文件）的关联图标（PNG dataURL），全部在独立进程完成，
  * 避免主进程 app.getFileIcon 原生调用阻塞造成的瞬间卡顿。
  */
-async function extractExeIcons(exePaths: string[]): Promise<Map<string, string>> {
+async function extractExeIcons(pathsToExtract: string[]): Promise<Map<string, string>> {
   const result = new Map<string, string>();
   if (process.platform !== "win32") return result;
-  const uniq = [...new Set(exePaths.filter((p) => /\.exe$/i.test(p) && fs.existsSync(p)))];
+  const uniq = [...new Set(pathsToExtract.filter((p) => p && fs.existsSync(p)))];
   if (uniq.length === 0) return result;
   const psList = uniq.map((p) => `'${p.replace(/'/g, "''")}'`).join(",");
   const ps = String.raw`
@@ -719,12 +728,17 @@ function registerIpcHandlers(): void {
     }
     // 3) 兜底：未枚举到任何系统应用（或非 Windows）时，保留通用「系统默认关联」
     if (options.every((opt) => opt.kind !== "system")) {
-      const firstIcon = systemApps.find((a) => a.iconDataUrl)?.iconDataUrl;
+      // 默认项图标优先用系统应用图标，否则用「文件自身的关联图标」（图片等 UWP 默认程序也能出真实图标）
+      let systemIcon = systemApps.find((a) => a.iconDataUrl)?.iconDataUrl;
+      if (!systemIcon && info.exists) {
+        const fileIcons = await extractExeIcons([info.resolvedPath]);
+        systemIcon = fileIcons.get(info.resolvedPath.toLowerCase());
+      }
       options.unshift({
         key: "system",
         kind: "system",
         appName: "系统默认关联",
-        iconDataUrl: firstIcon,
+        iconDataUrl: systemIcon,
         isDefault: !preferred
       });
     }
