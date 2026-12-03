@@ -49,6 +49,7 @@ export const IPC_CHANNELS = {
   OPENERS_SET_DEFAULT: "openers:setDefault",
   OPENERS_RESOLVE: "openers:resolve",
   OPENERS_QUICK_DEFAULT: "openers:quickDefault",
+  OPENERS_CACHED: "openers:cached",
   BRICKS_LIST: "bricks:list",
   BRICKS_GET: "bricks:get",
   BRICKS_PUBLISH: "bricks:publish",
@@ -105,6 +106,14 @@ export interface QuickDefaultOpener {
   appName: string;
   iconDataUrl?: string;
   isCustom: boolean;
+}
+
+/** 某后缀已缓存的打开方式解析结果（用于进入页面瞬时回显图标，stale 表示需要后台刷新） */
+export interface CachedOpenWithResult {
+  ext: string;
+  default: OpenerOption;
+  options: OpenerOption[];
+  stale: boolean;
 }
 
 export interface IpcContract {
@@ -207,6 +216,10 @@ export interface IpcContract {
   [IPC_CHANNELS.OPENERS_QUICK_DEFAULT]: {
     args: [assetId: string];
     result: QuickDefaultOpener;
+  };
+  [IPC_CHANNELS.OPENERS_CACHED]: {
+    args: [ext: string];
+    result: CachedOpenWithResult | null;
   };
   [IPC_CHANNELS.BRICKS_LIST]: {
     args: [opts?: { query?: string; category?: string }];

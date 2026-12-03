@@ -66,7 +66,8 @@ import {
   type IpcContract,
   type OpenerOption,
   type OpenWithResolveResult,
-  type QuickDefaultOpener
+  type QuickDefaultOpener,
+  type CachedOpenWithResult
 } from "../shared/ipcContract.js";
 import {
   launchFileWithApplication,
@@ -386,6 +387,33 @@ function saveOpenWithDiskCache(cache: OpenWithDiskCache): void {
     fs.writeFileSync(getOpenWithCacheFile(), JSON.stringify(cache), "utf8");
   } catch {
     // 写缓存失败不影响主流程
+  }
+}
+
+/** 已解析的「打开方式 + 图标」结果缓存（按后缀，供进入页面瞬时回显，避免闪一下兜底图标） */
+type ResolvedOpenWithEntry = { ts: number; default: OpenerOption; options: OpenerOption[] };
+const RESOLVED_OPENWITH_TTL_MS = 10 * 60 * 1000;
+
+function getResolvedCacheFile(): string {
+  return path.join(MYVIBE_HOME, "openwith-resolved-cache.json");
+}
+
+function loadResolvedCache(): Record<string, ResolvedOpenWithEntry> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getResolvedCacheFile(), "utf8")) as unknown;
+    if (parsed && typeof parsed === "object") return parsed as Record<string, ResolvedOpenWithEntry>;
+  } catch {
+    // 忽略
+  }
+  return {};
+}
+
+function saveResolvedCache(cache: Record<string, ResolvedOpenWithEntry>): void {
+  try {
+    fs.mkdirSync(path.dirname(getResolvedCacheFile()), { recursive: true });
+    fs.writeFileSync(getResolvedCacheFile(), JSON.stringify(cache), "utf8");
+  } catch {
+    // 忽略
   }
 }
 
@@ -767,7 +795,31 @@ function registerIpcHandlers(): void {
     }
     options.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
     const defaultOption = options.find((opt) => opt.isDefault) || options[0];
+    // 持久化解析结果（含图标），供下次进入同后缀文件瞬时回显
+    try {
+      const cacheKey = (info.ext || ext || "").toLowerCase();
+      if (cacheKey) {
+        const rc = loadResolvedCache();
+        rc[cacheKey] = { ts: Date.now(), default: defaultOption, options };
+        saveResolvedCache(rc);
+      }
+    } catch {
+      // 忽略
+    }
     return { ext: info.ext, default: defaultOption, options };
+  });
+  // 读已解析缓存（瞬时，无枚举/无子进程），用于进入页面先显示真实图标
+  handleIpc(IPC_CHANNELS.OPENERS_CACHED, (ext): CachedOpenWithResult | null => {
+    const key = (ext || "").toLowerCase();
+    if (!key) return null;
+    const entry = loadResolvedCache()[key];
+    if (!entry) return null;
+    return {
+      ext: key,
+      default: entry.default,
+      options: entry.options,
+      stale: Date.now() - entry.ts > RESOLVED_OPENWITH_TTL_MS
+    };
   });
   // 轻量默认打开方式：只用「用户首选程序」或「文件关联图标」，不触发注册表枚举与 PowerShell，避免选中文件即卡顿
   handleIpc(IPC_CHANNELS.OPENERS_QUICK_DEFAULT, async (assetId): Promise<QuickDefaultOpener> => {

@@ -103,6 +103,23 @@ function seedFromCache(): void {
   defaultOption.value = key ? defaultOptionCache.get(key) || null : null;
 }
 
+/** 从主进程读「已解析缓存」瞬时回显（无枚举/子进程），返回是否已新鲜可用 */
+async function seedFromCached(): Promise<boolean> {
+  const key = extKey();
+  if (!key) return false;
+  try {
+    const res = await window.myvibe.cachedOpenWith(key);
+    if (!res) return false;
+    optionsCache.set(key, res.options);
+    defaultOptionCache.set(key, res.default);
+    options.value = res.options;
+    defaultOption.value = res.default;
+    return !res.stale;
+  } catch {
+    return false;
+  }
+}
+
 /** 后台预热/加载该后缀的打开方式（图标与枚举均在主进程子进程中完成，不阻塞 UI） */
 async function ensureLoaded(force = false): Promise<void> {
   const key = extKey();
@@ -120,9 +137,7 @@ async function ensureLoaded(force = false): Promise<void> {
     options.value = res.options;
     defaultOption.value = res.default;
   } catch {
-    if (options.value.length === 0) {
-      options.value = [];
-    }
+    // 保留现有展示
   } finally {
     inFlight.delete(key);
   }
@@ -179,9 +194,19 @@ watch(
   () => props.assetId,
   () => {
     menuOpen.value = false;
-    seedFromCache();
-    // 进入页面即后台预热（异步、不阻塞），用户点开下拉时通常已就绪
-    void ensureLoaded();
+    const key = extKey();
+    if (key && optionsCache.has(key)) {
+      // 本会话已缓存，直接显示
+      seedFromCache();
+      return;
+    }
+    // 先清空，再尝试用主进程持久化缓存瞬时回显真实图标，最后按需后台刷新
+    options.value = [];
+    defaultOption.value = null;
+    void (async () => {
+      const fresh = await seedFromCached();
+      if (!fresh) void ensureLoaded(true);
+    })();
   },
   { immediate: true }
 );
