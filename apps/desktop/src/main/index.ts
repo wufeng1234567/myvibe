@@ -25,6 +25,8 @@ import {
   checkOutboundRedLight,
   clearDefaultOpenerForExt,
   closeAllDatabases,
+  createVaultCustomFolder,
+  createVaultTextFile,
   deleteBrick,
   deleteNote,
   deleteVaultFile,
@@ -48,6 +50,7 @@ import {
   listBricks,
   listCustomOpeners,
   listNotes,
+  listVaultCustomFolders,
   listVaultFiles,
   publishBrick,
   readFileChunk,
@@ -69,8 +72,7 @@ import {
   type OpenerOption,
   type OpenWithResolveResult,
   type QuickDefaultOpener,
-  type CachedOpenWithResult,
-  type CreatedFolder
+  type CachedOpenWithResult
 } from "../shared/ipcContract.js";
 import {
   launchFileWithApplication,
@@ -626,103 +628,6 @@ $out | ConvertTo-Json -Compress
   return result;
 }
 
-/** 清洗新建文本文件名：去非法字符/Win 保留名/尾部点空格，缺省补 .txt */
-function sanitizeNewTextName(rawName: string): string {
-  let name = String(rawName || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim();
-  if (!name) throw new Error("文件名不能为空或只包含非法字符");
-  if (!path.extname(name)) name += ".txt";
-  const ext = path.extname(name);
-  let base = name.slice(0, name.length - ext.length).replace(/[ .]+$/, "");
-  if (!base) throw new Error("文件名无效");
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(base)) base = `_${base}`;
-  if (base.length > 180) base = base.slice(0, 180);
-  return `${base}${ext}`;
-}
-
-function suffixName(fileName: string, index: number): string {
-  const ext = path.extname(fileName);
-  const base = ext ? fileName.slice(0, -ext.length) : fileName;
-  return `${base} (${index})${ext}`;
-}
-
-/** 在指定目录新建文本文件并入库（用已导入的 core API 实现，避免依赖新导出） */
-async function createTextFileInVault(payload: {
-  sourceMode: "managed" | "linked";
-  dirPath?: string;
-  name: string;
-  content?: string;
-}): Promise<VaultAsset> {
-  const fileName = sanitizeNewTextName(payload.name);
-  const content = payload.content ?? "";
-
-  if (payload.sourceMode === "managed") {
-    const subDir = String(payload.dirPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-    const existing = new Set(
-      listVaultFiles(MYVIBE_HOME)
-        .items.filter((a) => a.sourceMode === "managed")
-        .map((a) => a.title.toLowerCase())
-    );
-    const withDir = (n: string) => (subDir ? `${subDir}/${n}` : n);
-    let candidate = fileName;
-    for (let i = 2; existing.has(withDir(candidate).toLowerCase()); i += 1) {
-      candidate = suffixName(fileName, i);
-    }
-    const tmp = path.join(
-      os.tmpdir(),
-      `myvibe_new_${Date.now()}_${Math.random().toString(16).slice(2, 8)}${path.extname(fileName)}`
-    );
-    try {
-      fs.writeFileSync(tmp, content, "utf8");
-      return await ingestVaultFile(MYVIBE_HOME, { sourcePath: tmp, sourceMode: "managed", title: withDir(candidate) });
-    } finally {
-      fs.rmSync(tmp, { force: true });
-    }
-  }
-
-  const dir = path.resolve(String(payload.dirPath || ""));
-  if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
-    throw new Error(`目标文件夹不存在或不可访问：${dir || "(未指定)"}`);
-  }
-  let candidate = fileName;
-  for (let i = 2; fs.existsSync(path.join(dir, candidate)); i += 1) {
-    candidate = suffixName(fileName, i);
-  }
-  const target = path.join(dir, candidate);
-  fs.writeFileSync(target, content, "utf8");
-  return await ingestVaultFile(MYVIBE_HOME, { sourcePath: target, sourceMode: "linked", title: candidate });
-}
-
-/** 已创建文件夹登记（用于展示空文件夹与层级嵌套） */
-function getFoldersFile(): string {
-  return path.join(MYVIBE_HOME, "vault-folders.json");
-}
-function loadCreatedFolders(): CreatedFolder[] {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(getFoldersFile(), "utf8")) as unknown;
-    if (Array.isArray(parsed)) return parsed as CreatedFolder[];
-  } catch {
-    // 忽略
-  }
-  return [];
-}
-function saveCreatedFolders(list: CreatedFolder[]): void {
-  try {
-    fs.mkdirSync(path.dirname(getFoldersFile()), { recursive: true });
-    fs.writeFileSync(getFoldersFile(), JSON.stringify(list), "utf8");
-  } catch {
-    // 忽略
-  }
-}
-function sanitizeFolderName(raw: string): string {
-  const name = String(raw || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().replace(/[ .]+$/, "");
-  if (!name) throw new Error("文件夹名不能为空或只含非法字符");
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) return `_${name}`;
-  return name;
-}
-function folderKey(mode: "managed" | "linked", dirPath: string): string {
-  return `${mode}:${String(dirPath || "").toLowerCase()}`;
-}
-
 function registerIpcHandlers(): void {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
@@ -780,42 +685,9 @@ function registerIpcHandlers(): void {
   );
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE, (id, newPath) => relocateVaultFile(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
-  handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createTextFileInVault(payload));
-  handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => loadCreatedFolders());
-  handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload): CreatedFolder => {
-    const list = loadCreatedFolders();
-    const name = sanitizeFolderName(payload.name);
-    let entry: CreatedFolder;
-    if (payload.sourceMode === "linked") {
-      const parent = path.resolve(String(payload.parentDirPath || ""));
-      if (!parent || !fs.existsSync(parent) || !fs.statSync(parent).isDirectory()) {
-        throw new Error(`父文件夹不存在或不可访问：${parent || "(未指定)"}`);
-      }
-      const target = path.join(parent, name);
-      if (fs.existsSync(target)) throw new Error(`同名文件夹已存在：${name}`);
-      fs.mkdirSync(target);
-      entry = {
-        key: folderKey("linked", target),
-        name,
-        parentKey: folderKey("linked", parent),
-        sourceMode: "linked",
-        dirPath: target
-      };
-    } else {
-      const parentV = String(payload.parentDirPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-      const virtual = parentV ? `${parentV}/${name}` : name;
-      entry = {
-        key: folderKey("managed", virtual),
-        name,
-        parentKey: parentV ? folderKey("managed", parentV) : "managed:__root",
-        sourceMode: "managed",
-        dirPath: virtual
-      };
-    }
-    if (!list.some((f) => f.key === entry.key)) list.push(entry);
-    saveCreatedFolders(list);
-    return entry;
-  });
+  handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createVaultTextFile(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
+  handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload) => createVaultCustomFolder(MYVIBE_HOME, payload));
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());

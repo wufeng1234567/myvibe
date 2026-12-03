@@ -16,15 +16,18 @@ import { describeFileType } from "../extractors/fileTypes.js";
 import { buildVaultRichPreview } from "../extractors/renderPreview.js";
 import { extractFileInBackground } from "../extractors/workerRunner.js";
 import type {
+  CreatedVaultFolder,
   ExtractedChunk,
   IndexStatus,
+  SmartRelocateResult,
   SourceMode,
   VaultAsset,
   VaultFileDetail,
   VaultHealthReport,
   VaultListFilters,
   VaultSearchHit,
-  VaultSubKind
+  VaultSubKind,
+  WatchedVaultFolder
 } from "../schemas/index.js";
 
 const BLOBS_DIR = "blobs";
@@ -1188,4 +1191,80 @@ export function readFileChunk(
     totalChunks,
     title: asset.title
   };
+}
+
+const VAULT_FOLDERS_FILENAME = "vault-folders.json";
+
+function sanitizeCustomFolderName(raw: string): string {
+  const name = String(raw || "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "")
+    .trim()
+    .replace(/[ .]+$/, "");
+  if (!name) throw new Error("文件夹名不能为空或只含非法字符");
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) return `_${name}`;
+  return name;
+}
+
+function buildCustomFolderKey(mode: SourceMode, dirPath: string): string {
+  return `${mode}:${String(dirPath || "").replace(/\\/g, "/").toLowerCase()}`;
+}
+
+/** 读取已登记的自定义文件夹清单（用于在侧栏保留空目录并展示嵌套层级） */
+export function listVaultCustomFolders(root: string): CreatedVaultFolder[] {
+  const filePath = path.join(path.resolve(root), VAULT_FOLDERS_FILENAME);
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    return Array.isArray(parsed) ? (parsed as CreatedVaultFolder[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 在本地托管库或外部目录内新建子文件夹，并持久化登记到 vault-folders.json */
+export function createVaultCustomFolder(
+  root: string,
+  payload: { sourceMode: SourceMode; parentDirPath?: string; name: string }
+): CreatedVaultFolder {
+  const resolvedRoot = path.resolve(root);
+  fs.mkdirSync(resolvedRoot, { recursive: true });
+  const list = listVaultCustomFolders(resolvedRoot);
+  const name = sanitizeCustomFolderName(payload.name);
+
+  let entry: CreatedVaultFolder;
+  if (payload.sourceMode === "linked") {
+    const parent = path.resolve(normalizeCandidatePath(payload.parentDirPath || ""));
+    if (!parent || !fs.existsSync(parent) || !fs.statSync(parent).isDirectory()) {
+      throw new Error(`父文件夹不存在或不可访问：${parent || "(未指定)"}`);
+    }
+    const target = path.join(parent, name);
+    if (fs.existsSync(target)) {
+      throw new Error(`同名文件夹已存在：${name}`);
+    }
+    fs.mkdirSync(target);
+    entry = {
+      key: buildCustomFolderKey("linked", target),
+      name,
+      parentKey: buildCustomFolderKey("linked", parent),
+      sourceMode: "linked",
+      dirPath: target
+    };
+  } else {
+    const parentV = String(payload.parentDirPath || "")
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+    const virtual = parentV ? `${parentV}/${name}` : name;
+    entry = {
+      key: buildCustomFolderKey("managed", virtual),
+      name,
+      parentKey: parentV ? buildCustomFolderKey("managed", parentV) : "managed:__root",
+      sourceMode: "managed",
+      dirPath: virtual
+    };
+  }
+
+  if (!list.some((f) => f.key === entry.key)) {
+    list.push(entry);
+    fs.writeFileSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(list), "utf8");
+  }
+  return entry;
 }

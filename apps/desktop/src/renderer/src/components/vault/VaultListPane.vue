@@ -106,10 +106,20 @@
         <div class="group-summary-bar">
           <span>{{ folderGroups.length }} 个目录 · {{ filteredItems.length }} 项</span>
           <div class="summary-actions">
-            <button type="button" class="btn btn-sm btn-icon-only" title="新建文本文件" @click="onMenuNewText">
+            <button
+              type="button"
+              class="btn btn-sm btn-icon-only"
+              :title="`在「${currentCreateTarget.label}」新建文本文件`"
+              @click="onMenuNewText"
+            >
               <LineIcon name="file-text" :size="14" />
             </button>
-            <button type="button" class="btn btn-sm btn-icon-only" title="新建文件夹" @click="onMenuNewFolder">
+            <button
+              type="button"
+              class="btn btn-sm btn-icon-only"
+              :title="`在「${currentCreateTarget.label}」新建文件夹`"
+              @click="onMenuNewFolder"
+            >
               <LineIcon name="folder-plus" :size="14" />
             </button>
             <button type="button" class="link-action-btn" @click="toggleAllGroups">
@@ -203,6 +213,7 @@
           }"
           :title="entry.item.resolvedPath"
           @click="$emit('select-item', entry.item.id)"
+          @contextmenu.prevent="openCtxForFile($event, entry)"
         >
           <span class="file-type-icon">
             <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
@@ -254,19 +265,21 @@
         </div>
       </template>
     </div>
-    <!-- 右键气泡菜单：在目标文件夹/文件同级处新建 -->
-    <div v-if="ctxMenu" class="ctx-overlay" @mousedown.self="ctxMenu = null" @contextmenu.prevent>
-      <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
-        <button type="button" class="action-menu-item" @click="ctxNewText">
-          <LineIcon name="file-text" :size="14" />
-          <span>新建文本文件</span>
-        </button>
-        <button type="button" class="action-menu-item" @click="ctxNewFolder">
-          <LineIcon name="folder-plus" :size="14" />
-          <span>新建文件夹</span>
-        </button>
+    <!-- 右键气泡菜单：挂载至 body 并限制视口边界，防止窄栏裁剪与底部溢出 -->
+    <Teleport to="body">
+      <div v-if="ctxMenu" class="ctx-overlay" @mousedown.self="ctxMenu = null" @contextmenu.prevent>
+        <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
+          <button type="button" class="action-menu-item" @click="ctxNewText">
+            <LineIcon name="file-text" :size="14" />
+            <span>新建文本文件</span>
+          </button>
+          <button type="button" class="action-menu-item" @click="ctxNewFolder">
+            <LineIcon name="folder-plus" :size="14" />
+            <span>新建文件夹</span>
+          </button>
+        </div>
       </div>
-    </div>
+    </Teleport>
   </aside>
 </template>
 
@@ -581,7 +594,7 @@ const folderGroups = computed<FolderGroupBucket[]>(() => {
   const list = [...buckets.values()];
   const norm = (p: string) =>
     String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  // 计算层级深度（同一来源下，统计有多少上级目录前缀）
+  // 计算层级深度（同一来源下，统计有多少上级目录前缀），子目录仅保留末端目录名以消除路径重复
   for (const node of list) {
     const p = norm(node.dirPath);
     let d = 0;
@@ -593,15 +606,43 @@ const folderGroups = computed<FolderGroupBucket[]>(() => {
       }
     }
     node.depth = d;
+    if (d > 0 && node.leafDirName) {
+      node.label = node.leafDirName;
+    }
   }
-  // 排序：本地在前；同源按路径长度（父目录先于子目录）
+  // 排序：本地在前；同源下根托管库置顶，其余按完整路径前缀字典序排列（父目录始终紧邻其子目录之上）
   list.sort((a, b) => {
     if (a.isManaged !== b.isManaged) return a.isManaged ? -1 : 1;
     const ap = norm(a.dirPath);
     const bp = norm(b.dirPath);
-    return ap.length - bp.length || ap.localeCompare(bp);
+    if (!ap && bp) return -1;
+    if (ap && !bp) return 1;
+    if (ap === bp) return 0;
+    if (ap.startsWith(bp + "/")) return 1;
+    if (bp.startsWith(ap + "/")) return -1;
+    return ap.localeCompare(bp);
   });
   return list;
+});
+
+const currentCreateTarget = computed<CtxCreateTarget>(() => {
+  if (selectedFolderKey.value) {
+    const grp = folderGroups.value.find((g) => g.key === selectedFolderKey.value);
+    if (grp) {
+      return { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label };
+    }
+  }
+  if (props.selectedId) {
+    const entry = allDecorated.value.find((e) => e.item.id === props.selectedId);
+    if (entry) {
+      return {
+        isManaged: entry.folder.isManaged,
+        dirPath: entry.folder.dirPath,
+        label: entry.folder.label
+      };
+    }
+  }
+  return { isManaged: true, dirPath: "", label: "本地托管库" };
 });
 
 const isSearchActive = computed(() => Boolean(props.searchQuery.trim()));
@@ -708,12 +749,12 @@ function onMenuPickFolder() {
 
 function onMenuNewText() {
   newMenuOpen.value = false;
-  emit("create-text", { isManaged: true, dirPath: "", label: "本地托管库" });
+  emit("create-text", currentCreateTarget.value);
 }
 
 function onMenuNewFolder() {
   newMenuOpen.value = false;
-  emit("new-folder", { isManaged: true, dirPath: "", label: "本地托管库" });
+  emit("new-folder", currentCreateTarget.value);
 }
 
 function onCreateTextInFolder(grp: FolderGroupBucket) {
@@ -729,27 +770,39 @@ function onFolderHeaderToggle(grp: FolderGroupBucket) {
   toggleGroupCollapse(grp.key);
 }
 
+function clampCtxPos(clientX: number, clientY: number): { x: number; y: number } {
+  const w = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const h = typeof window !== "undefined" ? window.innerHeight : 800;
+  return {
+    x: Math.max(8, Math.min(clientX, w - 188)),
+    y: Math.max(8, Math.min(clientY, h - 92))
+  };
+}
+
 function openCtxForFolder(e: MouseEvent, grp: FolderGroupBucket) {
   e.preventDefault();
+  const pos = clampCtxPos(e.clientX, e.clientY);
   ctxMenu.value = {
-    x: e.clientX,
-    y: e.clientY,
+    x: pos.x,
+    y: pos.y,
     target: { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label }
   };
 }
 
 function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
   e.preventDefault();
+  const pos = clampCtxPos(e.clientX, e.clientY);
   ctxMenu.value = {
-    x: e.clientX,
-    y: e.clientY,
+    x: pos.x,
+    y: pos.y,
     target: { isManaged: entry.folder.isManaged, dirPath: entry.folder.dirPath, label: entry.folder.label }
   };
 }
 
 function openCtxRoot(e: MouseEvent) {
   e.preventDefault();
-  ctxMenu.value = { x: e.clientX, y: e.clientY, target: { isManaged: true, dirPath: "", label: "本地托管库" } };
+  const pos = clampCtxPos(e.clientX, e.clientY);
+  ctxMenu.value = { x: pos.x, y: pos.y, target: { isManaged: true, dirPath: "", label: "本地托管库" } };
 }
 
 function ctxNewText() {

@@ -169,8 +169,12 @@ export function myvibeDevApiPlugin(): Plugin {
               core.saveCompanionNote(root, id, markdown, tags),
             [IPC_CHANNELS.VAULT_RELOCATE]: (id, newPath) => core.relocateVaultFile(root, id, newPath),
             [IPC_CHANNELS.VAULT_DELETE]: (id) => core.deleteVaultFile(root, id),
+            [IPC_CHANNELS.VAULT_CREATE_TEXT]: (payload) => core.createVaultTextFile(root, payload),
+            [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),
+            [IPC_CHANNELS.FOLDERS_CREATE]: (payload) => core.createVaultCustomFolder(root, payload),
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
+            [IPC_CHANNELS.OPENERS_CACHED]: () => null,
             [IPC_CHANNELS.OPENERS_SET_DEFAULT]: (appPath: string | null, ext: string) => {
               if (!appPath) return core.clearDefaultOpenerForExt(root, ext);
               return core.saveCustomOpener(root, { appPath, setDefaultForExt: ext });

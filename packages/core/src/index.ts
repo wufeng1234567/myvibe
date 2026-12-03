@@ -90,9 +90,10 @@ export {
   resolveGenerateFormat
 } from "./generator/fileGenerator.js";
 export {
+  createVaultCustomFolder,
+  createVaultTextFile,
   deleteVaultFile,
   expandVaultInputPaths,
-  createVaultTextFile,
   getBlobsDir,
   getCompanionNote,
   getCompanionNotesDir,
@@ -102,6 +103,7 @@ export {
   ingestVaultDirectory,
   ingestVaultFile,
   ingestVaultMixedPaths,
+  listVaultCustomFolders,
   listVaultFiles,
   normalizeCandidatePath,
   readFileChunk,

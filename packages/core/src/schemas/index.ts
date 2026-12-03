@@ -241,6 +241,31 @@ export interface VaultHealthReport {
   checked: number;
   missing: number;
   reindexed: number;
+  added?: number;
+  watchedFolders?: number;
+}
+
+export interface CreatedVaultFolder {
+  key: string;
+  name: string;
+  parentKey: string;
+  sourceMode: SourceMode;
+  dirPath: string;
+}
+
+export interface WatchedVaultFolder {
+  dirPath: string;
+  tags: string[];
+  recursive: boolean;
+  enabled: boolean;
+  lastSyncedAt: string;
+  createdAt: string;
+}
+
+export interface SmartRelocateResult {
+  asset: VaultAsset;
+  batchFixedCount: number;
+  batchFixedIds: string[];
 }
 
 export interface ReconcileReport {
