@@ -341,15 +341,42 @@ async function getFileIconDataUrl(targetPath: string): Promise<string | undefine
   return url;
 }
 
-/** 系统枚举出的可打开某后缀的应用（Windows 注册表解析结果） */
+/** 系统枚举出的可打开某后缀的应用（Windows 注册表解析结果，含 PNG 图标 dataURL） */
 interface SystemOpenerApp {
   exePath: string;
   appName: string;
   isDefault: boolean;
+  iconDataUrl?: string;
 }
 
 const systemOpenersCache = new Map<string, { ts: number; list: SystemOpenerApp[] }>();
 const SYSTEM_OPENERS_TTL_MS = 300_000;
+const SYSTEM_OPENERS_DISK_TTL_MS = 24 * 60 * 60 * 1000;
+
+type OpenWithDiskCache = Record<string, { ts: number; list: SystemOpenerApp[] }>;
+
+function getOpenWithCacheFile(): string {
+  return path.join(MYVIBE_HOME, "openwith-cache.json");
+}
+
+function loadOpenWithDiskCache(): OpenWithDiskCache {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getOpenWithCacheFile(), "utf8")) as unknown;
+    if (parsed && typeof parsed === "object") return parsed as OpenWithDiskCache;
+  } catch {
+    // 缓存缺失/损坏时回退为空
+  }
+  return {};
+}
+
+function saveOpenWithDiskCache(cache: OpenWithDiskCache): void {
+  try {
+    fs.mkdirSync(path.dirname(getOpenWithCacheFile()), { recursive: true });
+    fs.writeFileSync(getOpenWithCacheFile(), JSON.stringify(cache), "utf8");
+  } catch {
+    // 写缓存失败不影响主流程
+  }
+}
 
 /**
  * 枚举 Windows 上「能打开某后缀」的应用（等价于资源管理器「打开方式」列表）：
@@ -362,9 +389,16 @@ async function enumerateWindowsOpeners(ext: string): Promise<SystemOpenerApp[]> 
   if (!/^\.[a-z0-9]+$/.test(cleanExt)) return [];
   const cached = systemOpenersCache.get(cleanExt);
   if (cached && Date.now() - cached.ts < SYSTEM_OPENERS_TTL_MS) return cached.list;
+  // 磁盘缓存（跨会话，24h 内直接复用，避免重复枚举与取图标）
+  const diskEntry = loadOpenWithDiskCache()[cleanExt];
+  if (diskEntry && Date.now() - diskEntry.ts < SYSTEM_OPENERS_DISK_TTL_MS) {
+    systemOpenersCache.set(cleanExt, diskEntry);
+    return diskEntry.list;
+  }
 
   const ps = String.raw`
 $ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Drawing
 $ext = '${cleanExt}'
 $items = New-Object System.Collections.Generic.List[object]
 $seen = @{}
@@ -401,7 +435,19 @@ function AddExe($exe, $isDefault){
     if($vi){ if($vi.FileDescription){ $desc = $vi.FileDescription } elseif($vi.ProductName){ $desc = $vi.ProductName } }
   } catch {}
   if(-not $desc){ $desc = [System.IO.Path]::GetFileNameWithoutExtension($exe) }
-  $obj = [pscustomobject]@{ exePath = $exe; appName = $desc; isDefault = [bool]$isDefault }
+  $b64 = $null
+  try {
+    $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+    if($ic){
+      $bmp = $ic.ToBitmap()
+      $ms = New-Object System.IO.MemoryStream
+      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      $b64 = [Convert]::ToBase64String($ms.ToArray())
+      $ms.Dispose()
+      $bmp.Dispose()
+    }
+  } catch {}
+  $obj = [pscustomobject]@{ exePath = $exe; appName = $desc; isDefault = [bool]$isDefault; iconBase64 = $b64 }
   $seen[$key] = $obj
   $items.Add($obj)
 }
@@ -447,7 +493,7 @@ $items | ConvertTo-Json -Compress
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-      { encoding: "utf8", windowsHide: true, timeout: 8000, maxBuffer: 2 * 1024 * 1024 }
+      { encoding: "utf8", windowsHide: true, timeout: 8000, maxBuffer: 8 * 1024 * 1024 }
     );
     const text = String(stdout || "").trim();
     if (text) {
@@ -455,17 +501,78 @@ $items | ConvertTo-Json -Compress
       const arr = Array.isArray(parsed) ? parsed : [parsed];
       list = arr
         .filter((x): x is Record<string, unknown> => Boolean(x) && typeof (x as { exePath?: unknown }).exePath === "string")
-        .map((x) => ({
-          exePath: String(x.exePath),
-          appName: String(x.appName || "").trim() || path.basename(String(x.exePath)),
-          isDefault: Boolean(x.isDefault)
-        }));
+        .map((x) => {
+          const b64 = typeof x.iconBase64 === "string" ? x.iconBase64 : "";
+          return {
+            exePath: String(x.exePath),
+            appName: String(x.appName || "").trim() || path.basename(String(x.exePath)),
+            isDefault: Boolean(x.isDefault),
+            iconDataUrl: b64 ? `data:image/png;base64,${b64}` : undefined
+          };
+        });
     }
   } catch {
     list = [];
   }
-  systemOpenersCache.set(cleanExt, { ts: Date.now(), list });
+  const stamp = Date.now();
+  systemOpenersCache.set(cleanExt, { ts: stamp, list });
+  const disk = loadOpenWithDiskCache();
+  disk[cleanExt] = { ts: stamp, list };
+  saveOpenWithDiskCache(disk);
   return list;
+}
+
+/**
+ * 用子进程批量提取指定 exe 的关联图标（PNG dataURL），全部在独立进程完成，
+ * 避免主进程 app.getFileIcon 原生调用阻塞造成的瞬间卡顿。
+ */
+async function extractExeIcons(exePaths: string[]): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (process.platform !== "win32") return result;
+  const uniq = [...new Set(exePaths.filter((p) => /\.exe$/i.test(p) && fs.existsSync(p)))];
+  if (uniq.length === 0) return result;
+  const psList = uniq.map((p) => `'${p.replace(/'/g, "''")}'`).join(",");
+  const ps = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Drawing
+$paths = @(${psList})
+$out = @()
+foreach($p in $paths){
+  try {
+    $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($p)
+    if($ic){
+      $bmp = $ic.ToBitmap()
+      $ms = New-Object System.IO.MemoryStream
+      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+      $out += [pscustomobject]@{ exe = $p; iconBase64 = [Convert]::ToBase64String($ms.ToArray()) }
+      $ms.Dispose()
+      $bmp.Dispose()
+    }
+  } catch {}
+}
+$out | ConvertTo-Json -Compress
+`;
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")],
+      { encoding: "utf8", windowsHide: true, timeout: 8000, maxBuffer: 8 * 1024 * 1024 }
+    );
+    const text = String(stdout || "").trim();
+    if (text) {
+      const parsed = JSON.parse(text) as unknown;
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of arr) {
+        const rec = item as { exe?: unknown; iconBase64?: unknown };
+        if (typeof rec.exe === "string" && typeof rec.iconBase64 === "string" && rec.iconBase64) {
+          result.set(rec.exe.toLowerCase(), `data:image/png;base64,${rec.iconBase64}`);
+        }
+      }
+    }
+  } catch {
+    // 忽略，回退通用图标
+  }
+  return result;
 }
 
 function registerIpcHandlers(): void {
@@ -567,16 +674,19 @@ function registerIpcHandlers(): void {
     const preferred = getPreferredOpenerForExt(MYVIBE_HOME, ext);
     const custom = listCustomOpeners(MYVIBE_HOME);
     const systemApps = await enumerateWindowsOpeners(ext);
+    // 用户登记程序的图标：一次性在子进程批量提取（全部离主线程，避免阻塞）
+    const customIcons = await extractExeIcons(custom.map((c) => c.appPath));
 
     const seen = new Set<string>();
     const options: OpenerOption[] = [];
     const preferredKey = preferred ? preferred.appPath.toLowerCase() : "";
 
-    const pushOption = async (
+    const pushOption = (
       exePath: string,
       appName: string,
+      iconDataUrl: string | undefined,
       opts: { forceSystem?: boolean; isDefault?: boolean }
-    ): Promise<void> => {
+    ): void => {
       const key = exePath.toLowerCase();
       if (seen.has(key)) return;
       seen.add(key);
@@ -586,7 +696,7 @@ function registerIpcHandlers(): void {
         kind,
         appPath: kind === "custom" ? exePath : undefined,
         appName: appName || path.basename(exePath),
-        iconDataUrl: await getFileIconDataUrl(exePath),
+        iconDataUrl,
         isDefault: Boolean(opts.isDefault)
       });
     };
@@ -595,7 +705,7 @@ function registerIpcHandlers(): void {
     for (const app of systemApps) {
       const isPreferredDefault = preferredKey === app.exePath.toLowerCase();
       const isSystemDefault = app.isDefault && !preferred;
-      await pushOption(app.exePath, app.appName, {
+      pushOption(app.exePath, app.appName, app.iconDataUrl, {
         forceSystem: isSystemDefault,
         isDefault: isSystemDefault || isPreferredDefault
       });
@@ -603,16 +713,18 @@ function registerIpcHandlers(): void {
     // 2) 用户已登记的本地程序（按 exe 去重）
     for (const app of custom) {
       const isPreferredDefault = preferredKey === app.appPath.toLowerCase();
-      await pushOption(app.appPath, app.appName, { isDefault: isPreferredDefault });
+      pushOption(app.appPath, app.appName, customIcons.get(app.appPath.toLowerCase()), {
+        isDefault: isPreferredDefault
+      });
     }
     // 3) 兜底：未枚举到任何系统应用（或非 Windows）时，保留通用「系统默认关联」
     if (options.every((opt) => opt.kind !== "system")) {
-      const systemIcon = info.exists ? await getFileIconDataUrl(info.resolvedPath) : undefined;
+      const firstIcon = systemApps.find((a) => a.iconDataUrl)?.iconDataUrl;
       options.unshift({
         key: "system",
         kind: "system",
         appName: "系统默认关联",
-        iconDataUrl: systemIcon,
+        iconDataUrl: firstIcon,
         isDefault: !preferred
       });
     }

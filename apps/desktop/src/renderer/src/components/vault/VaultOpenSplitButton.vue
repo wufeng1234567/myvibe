@@ -1,6 +1,6 @@
 <template>
   <div ref="rootRef" class="open-split">
-    <!-- 主按钮：直接打开（默认打开方式；图标即实际调用的应用图标，惰性取默认，不触发枚举） -->
+    <!-- 主按钮：直接打开（默认打开方式；图标即实际调用的应用图标） -->
     <button type="button" class="open-split-main" :title="mainTitle" @click="openDefault">
       <span class="open-split-icon">
         <img v-if="defaultIcon" :src="defaultIcon" alt="" />
@@ -9,7 +9,7 @@
       <span class="open-split-label">打开</span>
     </button>
 
-    <!-- 右侧箭头：下拉切换其他打开方式（菜单秒开，内部异步加载系统应用） -->
+    <!-- 右侧箭头：下拉切换其他打开方式 -->
     <button
       type="button"
       class="open-split-caret"
@@ -20,11 +20,6 @@
     </button>
 
     <div v-if="menuOpen" class="open-split-menu" role="menu">
-      <div v-if="loading && options.length === 0" class="open-split-loading">
-        <span class="open-split-spinner" aria-hidden="true" />
-        正在读取可用应用…
-      </div>
-
       <button
         v-for="opt in options"
         :key="opt.key"
@@ -58,9 +53,10 @@
 <script setup lang="ts">
 /**
  * 文件「打开」分体按钮（Open-with Split Button）：
- * - 主按钮：直接以默认方式打开；图标取「轻量默认」（用户首选程序 或 文件关联图标），不触发注册表枚举，避免选中文件即卡顿
- * - 右侧箭头：点击后菜单**立即弹出**，再异步枚举系统已关联应用（含图标/名称，默认排第一），加载态期间显示「正在读取可用应用…」
- * 通过 `@open-default / @open-with-app / @pick-custom / @system-dialog` 交由父级统一调用原生打开动作。
+ * - 进入页面即在后台预热该后缀的「打开方式」列表（图标提取全部在子进程完成，不阻塞主线程），
+ *   因此下拉菜单点开即为就绪列表，无需任何“正在读取”提示；
+ * - 主按钮直接打开默认方式；图标取默认应用 logo（未就绪时用文件类型图标占位）；
+ * - 列表按后缀缓存（内存 + 主进程磁盘缓存），同类型文件秒显。
  */
 import type { OpenerOption } from "../../../../shared/ipcContract.js";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -84,37 +80,51 @@ const emit = defineEmits<{
 
 const rootRef = ref<HTMLElement | null>(null);
 const menuOpen = ref(false);
-const loading = ref(false);
 const options = ref<OpenerOption[]>([]);
 const defaultOption = ref<OpenerOption | null>(null);
 
-// 按后缀缓存「默认打开方式（含图标）」，避免进入每个文件都去主进程取图标导致瞬间卡顿
+// 按后缀缓存，进入不同文件时直接复用，避免重复请求
+const optionsCache = new Map<string, OpenerOption[]>();
 const defaultOptionCache = new Map<string, OpenerOption>();
+const inFlight = new Set<string>();
 
 const defaultIcon = computed(() => defaultOption.value?.iconDataUrl || "");
 const mainTitle = computed(() =>
   defaultOption.value ? `打开（${defaultOption.value.appName}）` : "打开"
 );
 
-/** 完整枚举（系统已关联应用 + 用户登记程序），仅在展开下拉时按需调用 */
-async function loadOptions() {
-  if (!props.assetId) return;
-  loading.value = true;
+function extKey(): string {
+  return (props.ext || "").toLowerCase();
+}
+
+function seedFromCache(): void {
+  const key = extKey();
+  options.value = key ? optionsCache.get(key) || [] : [];
+  defaultOption.value = key ? defaultOptionCache.get(key) || null : null;
+}
+
+/** 后台预热/加载该后缀的打开方式（图标与枚举均在主进程子进程中完成，不阻塞 UI） */
+async function ensureLoaded(force = false): Promise<void> {
+  const key = extKey();
+  if (!key || !props.assetId) return;
+  if (!force && inFlight.has(key)) return;
+  if (!force && optionsCache.has(key)) {
+    seedFromCache();
+    return;
+  }
+  inFlight.add(key);
   try {
     const res = await window.myvibe.resolveOpenWith(props.assetId);
+    optionsCache.set(key, res.options);
+    defaultOptionCache.set(key, res.default);
     options.value = res.options;
     defaultOption.value = res.default;
-    const cacheKey = (props.ext || res.ext || "").toLowerCase();
-    if (cacheKey) defaultOptionCache.set(cacheKey, res.default);
   } catch {
     if (options.value.length === 0) {
-      options.value = [
-        { key: "system", kind: "system", appName: "系统默认关联", isDefault: true }
-      ];
-      defaultOption.value = options.value[0];
+      options.value = [];
     }
   } finally {
-    loading.value = false;
+    inFlight.delete(key);
   }
 }
 
@@ -123,9 +133,9 @@ function toggleMenu() {
     menuOpen.value = false;
     return;
   }
-  // 菜单先秒开，再异步加载，避免首次点击等待枚举造成卡顿感
   menuOpen.value = true;
-  void loadOptions();
+  // 若已预热好则立即展示；否则后台补齐（不显示加载文案）
+  void ensureLoaded();
 }
 
 function openDefault() {
@@ -169,10 +179,9 @@ watch(
   () => props.assetId,
   () => {
     menuOpen.value = false;
-    options.value = [];
-    // 进入页面零 IPC：优先用同后缀已缓存的默认图标，否则先显示通用图标
-    const cacheKey = (props.ext || "").toLowerCase();
-    defaultOption.value = cacheKey ? defaultOptionCache.get(cacheKey) || null : null;
+    seedFromCache();
+    // 进入页面即后台预热（异步、不阻塞），用户点开下拉时通常已就绪
+    void ensureLoaded();
   },
   { immediate: true }
 );
