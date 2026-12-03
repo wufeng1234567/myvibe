@@ -2,12 +2,9 @@
   <div class="split-pane" :class="{ 'has-detail': Boolean(detail) }">
     <VaultListPane
       :search-query="searchQuery"
-      :active-filter="activeFilter"
-      :all-total="allTotal"
       :items="items"
       :selected-id="selectedId"
       @update:search-query="searchQuery = $event"
-      @set-filter="setFilter"
       @reload="reloadList"
       @refresh-health="runHealthCheck"
       @pick-files="pickFilesDialog"
@@ -66,15 +63,14 @@
 /**
  * 模块二文档工作台协调容器：
  * - 全局监听 `Ctrl+V` / `Cmd+V`（兼容系统资源管理器文件/文件夹复制、文本路径粘贴与内存文件流粘贴）
- * - 支持目录递归自动映射文件与双源入库（原地链接 / 拷贝托管）
- * - 支持重型文件快捷打开与自由选择任意外部程序打开
+ * - 协同左侧多维格式/目录分组筛选列表与右侧富格式预览舞台
  */
-import type { CustomOpenerApp, SourceMode, VaultFileDetail, VaultListFilters } from "@myvibe/core";
+import type { CustomOpenerApp, SourceMode, VaultFileDetail } from "@myvibe/core";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import VaultDetailPane from "./vault/VaultDetailPane.vue";
 import VaultIngestModal from "./vault/VaultIngestModal.vue";
-import VaultListPane, { type VaultDisplayItem, type VaultFilterMode } from "./vault/VaultListPane.vue";
+import VaultListPane, { type VaultDisplayItem } from "./vault/VaultListPane.vue";
 import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
 
 const emit = defineEmits<{
@@ -85,8 +81,6 @@ const emit = defineEmits<{
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const searchQuery = ref("");
-const activeFilter = ref<VaultFilterMode>("all");
-const allTotal = ref(0);
 const items = ref<VaultDisplayItem[]>([]);
 const selectedId = ref<string | null>(null);
 const detail = ref<VaultFileDetail | null>(null);
@@ -119,40 +113,15 @@ function clearPendingIngest() {
 async function reloadList() {
   const q = searchQuery.value.trim();
   if (q) {
-    if (allTotal.value === 0) {
-      const counts = await runWithErrorToast(notify, () => window.myvibe.listVaultFiles());
-      if (counts) allTotal.value = counts.allTotal;
-    }
-    const hits = await runWithErrorToast(notify, () =>
-      window.myvibe.searchVault({
-        query: q,
-        subKind:
-          activeFilter.value === "light_text" || activeFilter.value === "heavy_doc"
-            ? activeFilter.value
-            : undefined
-      })
-    );
+    const hits = await runWithErrorToast(notify, () => window.myvibe.searchVault({ query: q, limit: 50 }));
     if (hits) items.value = hits;
     return;
   }
 
-  const filters: VaultListFilters = {};
-  if (activeFilter.value === "light_text" || activeFilter.value === "heavy_doc") {
-    filters.subKind = activeFilter.value;
-  } else if (activeFilter.value === "missing_source") {
-    filters.status = "missing_source";
-  }
-
-  const res = await runWithErrorToast(notify, () => window.myvibe.listVaultFiles(filters));
+  const res = await runWithErrorToast(notify, () => window.myvibe.listVaultFiles());
   if (res) {
-    allTotal.value = res.allTotal;
     items.value = res.items;
   }
-}
-
-function setFilter(f: VaultFilterMode) {
-  activeFilter.value = f;
-  void reloadList();
 }
 
 async function selectItem(id: string) {
@@ -168,7 +137,6 @@ async function selectItem(id: string) {
   companionTagsText.value = (res.asset.tags || []).join(", ");
 }
 
-/** 校验文件/文件夹路径集合并弹出入库确认框 */
 async function inspectAndQueuePaths(rawPaths: string[]) {
   const cleaned = rawPaths.map((s) => s.trim()).filter(Boolean);
   if (cleaned.length === 0) return;
@@ -214,13 +182,14 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(binary);
 }
 
-/** 处理浏览器内存文件对象（例如截图粘贴或纯 Web 模式选择的文件） */
 async function ingestBrowserFiles(files: File[]) {
   if (files.length === 0) return;
   const encoded: Array<{ fileName: string; base64: string }> = [];
   for (const f of files) {
     const buf = await f.arrayBuffer();
-    const fallbackName = f.name || `粘贴文件_${Date.now()}.${(f.type.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "")}`;
+    const relName = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+    const fallbackName =
+      relName || `粘贴文件_${Date.now()}.${(f.type.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "")}`;
     encoded.push({ fileName: fallbackName, base64: arrayBufferToBase64(buf) });
   }
   const imported = await runWithErrorToast(notify, () => window.myvibe.ingestVaultBuffers({ files: encoded }));
@@ -228,10 +197,9 @@ async function ingestBrowserFiles(files: File[]) {
   await reloadList();
   emit("refresh-status");
   await selectItem(imported[0].id);
-  notify(`已粘贴入库 ${imported.length} 个文件`);
+  notify(`已入库 ${imported.length} 个文件`);
 }
 
-/** 主动从系统剪贴板读取已复制的文件、文件夹或路径文本 */
 async function pasteFromSystemClipboard() {
   const paths = await runWithErrorToast(notify, () => window.myvibe.readClipboardPaths());
   if (!paths || paths.length === 0) {
@@ -241,7 +209,6 @@ async function pasteFromSystemClipboard() {
   await inspectAndQueuePaths(paths);
 }
 
-/** 全局键盘 Ctrl+V 粘贴监听（自动避让输入框正常文字编辑） */
 async function onWindowPaste(e: ClipboardEvent) {
   const target = e.target as HTMLElement | null;
   if (
@@ -251,7 +218,6 @@ async function onWindowPaste(e: ClipboardEvent) {
     return;
   }
 
-  // 1. 检查 Web DataTransfer 文件列表
   const dtFiles = Array.from(e.clipboardData?.files || []);
   if (dtFiles.length > 0) {
     e.preventDefault();
@@ -264,7 +230,6 @@ async function onWindowPaste(e: ClipboardEvent) {
     return;
   }
 
-  // 2. 检查纯文本中是否粘贴了真实存在的本地文件/目录路径
   const plainText = e.clipboardData?.getData("text/plain")?.trim() || "";
   if (plainText) {
     const candidateLines = plainText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -278,7 +243,6 @@ async function onWindowPaste(e: ClipboardEvent) {
     }
   }
 
-  // 3. 回退读取操作系统原生 FileDropList（Windows 资源管理器 Ctrl+C 复制的任意文件与文件夹）
   e.preventDefault();
   await pasteFromSystemClipboard();
 }

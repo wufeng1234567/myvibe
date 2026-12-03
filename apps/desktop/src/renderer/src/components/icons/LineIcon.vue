@@ -169,6 +169,17 @@
     <!-- 返回箭头 -->
     <path v-else-if="name === 'arrow-left'" d="M19 12H5M12 19l-7-7 7-7" />
 
+    <!-- 折叠右箭头 -->
+    <path v-else-if="name === 'chevron-right'" d="M9 6l6 6-6 6" />
+
+    <!-- 展开下箭头 -->
+    <path v-else-if="name === 'chevron-down'" d="M6 9l6 6 6-6" />
+
+    <!-- 目录分组树切换 -->
+    <template v-else-if="name === 'list-tree'">
+      <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+    </template>
+
     <!-- 修复断链 / 巡检 -->
     <path
       v-else-if="name === 'wrench'"

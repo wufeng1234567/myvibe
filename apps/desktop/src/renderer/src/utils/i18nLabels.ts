@@ -32,7 +32,10 @@ export type LineIconName =
   | "edit"
   | "eye"
   | "wrench"
-  | "arrow-left";
+  | "arrow-left"
+  | "chevron-right"
+  | "chevron-down"
+  | "list-tree";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
   ready: "已索引",
@@ -108,6 +111,24 @@ export function formatSourceMode(mode: string): string {
 
 export function formatOpenMode(mode: string): string {
   return OPEN_MODE_LABELS[mode as OpenMode] || mode;
+}
+
+const FILE_CATEGORY_LABELS: Record<FileCategory, string> = {
+  pdf: "PDF",
+  word: "Word",
+  excel: "Excel / 表格",
+  markdown: "Markdown",
+  text: "纯文本",
+  html: "网页 HTML",
+  xml: "XML",
+  code: "源码文件",
+  archive: "压缩包",
+  image: "图片",
+  other: "其他格式"
+};
+
+export function formatFileCategory(category?: FileCategory): string {
+  return (category && FILE_CATEGORY_LABELS[category]) || "其他格式";
 }
 
 export function getFileCategoryIcon(category?: FileCategory): LineIconName {
