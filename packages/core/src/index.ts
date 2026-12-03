@@ -57,7 +57,13 @@ export {
 export { describeFileType, isLightTextExtension, type FileTypeDescriptor } from "./extractors/fileTypes.js";
 export { buildRar5StoreBuffer, buildZipBuffer, computeCrc32, listArchiveEntries } from "./extractors/archiveParser.js";
 export { convertOmmlFragmentToText, preprocessDocxOmmlBuffer } from "./extractors/ommlParser.js";
-export { classifyExtension, extractFileText, isHeavyExtractExt } from "./extractors/extractText.js";
+export {
+  classifyExtension,
+  extractFileText,
+  isHeavyExtractExt,
+  type ExtractionResult,
+  type RawChunk
+} from "./extractors/extractText.js";
 export { buildVaultRichPreview } from "./extractors/renderPreview.js";
 export { extractFileInBackground, terminateExtractWorker } from "./extractors/workerRunner.js";
 export {

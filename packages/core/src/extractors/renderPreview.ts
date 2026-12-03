@@ -107,7 +107,11 @@ export async function buildVaultRichPreview(filePath: string): Promise<VaultRich
     }
 
     return { kind: "fallback" };
-  } catch {
-    return { kind: "fallback" };
+  } catch (err) {
+    const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err || "Preview error");
+    return {
+      kind: "fallback",
+      errorMessage: raw.replace(/\s+/g, " ").trim().slice(0, 240)
+    };
   }
 }

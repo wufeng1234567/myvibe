@@ -52,6 +52,12 @@ export interface ExtractionResult {
   detectedTitle?: string;
   fullText: string;
   chunks: RawChunk[];
+  errorMessage?: string;
+}
+
+function formatErrorReason(err: unknown): string {
+  const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err || "Unknown extraction error");
+  return raw.replace(/\s+/g, " ").trim().slice(0, 240);
 }
 
 /** 判定扩展名所属分级类别、中文格式标签与默认打开策略 */
@@ -317,7 +323,12 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
     }
 
     return { indexStatus: "unsupported_binary", fullText: "", chunks: [] };
-  } catch {
-    return { indexStatus: "error", fullText: "", chunks: [] };
+  } catch (err) {
+    return {
+      indexStatus: "error",
+      fullText: "",
+      chunks: [],
+      errorMessage: formatErrorReason(err)
+    };
   }
 }

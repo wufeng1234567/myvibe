@@ -228,6 +228,7 @@ function mapBatchedRowToVaultAsset(root: string, row: Record<string, unknown>): 
     fileMtimeMs: Number(row.file_mtime_ms || 0),
     contentHash: String(row.content_hash || ""),
     indexStatus: String(row.index_status) as IndexStatus,
+    indexError: row.index_error ? String(row.index_error) : undefined,
     chunkCount: Number(row.chunk_count || 0),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at)
@@ -254,9 +255,9 @@ async function reindexExistingAsset(
 
   db.prepare(
     `UPDATE assets
-     SET file_size = ?, file_mtime_ms = ?, content_hash = ?, index_status = ?, updated_at = ?
+     SET file_size = ?, file_mtime_ms = ?, content_hash = ?, index_status = ?, index_error = ?, updated_at = ?
      WHERE id = ?`
-  ).run(stat.size, Math.round(stat.mtimeMs), contentHash, extracted.indexStatus, now, id);
+  ).run(stat.size, Math.round(stat.mtimeMs), contentHash, extracted.indexStatus, extracted.errorMessage || "", now, id);
 
   db.prepare("DELETE FROM extracted_chunks WHERE asset_id = ?").run(id);
   const insertChunk = db.prepare(
@@ -338,8 +339,8 @@ export async function ingestVaultFile(
     `INSERT INTO assets (
       id, kind, sub_kind, title, summary, source_mode, open_mode, file_path, ext,
       companion_note_path, companion_preview, has_sensitive_hint, file_size, file_mtime_ms, content_hash,
-      index_status, created_at, updated_at
-    ) VALUES (?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
+      index_status, index_error, created_at, updated_at
+    ) VALUES (?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     subKind,
@@ -355,6 +356,7 @@ export async function ingestVaultFile(
     Math.round(stat.mtimeMs),
     contentHash,
     extracted.indexStatus,
+    extracted.errorMessage || "",
     now,
     now
   );
@@ -761,7 +763,7 @@ export async function relocateVaultFile(root: string, id: string, newPath: strin
   db.prepare(
     `UPDATE assets
      SET source_mode = 'linked', sub_kind = ?, open_mode = ?, file_path = ?, ext = ?,
-         file_size = ?, file_mtime_ms = ?, content_hash = ?, index_status = ?, updated_at = ?
+         file_size = ?, file_mtime_ms = ?, content_hash = ?, index_status = ?, index_error = ?, updated_at = ?
      WHERE id = ?`
   ).run(
     subKind,
@@ -772,6 +774,7 @@ export async function relocateVaultFile(root: string, id: string, newPath: strin
     Math.round(stat.mtimeMs),
     computeFileHash(absNew, stat),
     extracted.indexStatus,
+    extracted.errorMessage || "",
     now,
     id
   );

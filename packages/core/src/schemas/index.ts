@@ -113,6 +113,7 @@ export interface VaultAsset {
   fileMtimeMs: number;
   contentHash: string;
   indexStatus: IndexStatus;
+  indexError?: string;
   chunkCount: number;
   createdAt: string;
   updatedAt: string;
@@ -210,6 +211,7 @@ export interface VaultRichPreview {
   sheets?: SpreadsheetSheetPreview[];
   archiveEntries?: ArchiveEntrySummary[];
   totalArchiveEntries?: number;
+  errorMessage?: string;
 }
 
 export interface VaultFileDetail {

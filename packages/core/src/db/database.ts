@@ -43,6 +43,7 @@ function initSchema(db: DatabaseSync, root: string): void {
       file_mtime_ms INTEGER NOT NULL DEFAULT 0,
       content_hash TEXT DEFAULT '',
       index_status TEXT NOT NULL DEFAULT 'ready',
+      index_error TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -82,6 +83,9 @@ function initSchema(db: DatabaseSync, root: string): void {
 
   // 幂等兼容迁移：旧库若缺少 companion_preview 列，则在线补列并从伴生便签一次性回填摘要
   const columns = db.prepare("PRAGMA table_info(assets)").all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === "index_error")) {
+    db.exec("ALTER TABLE assets ADD COLUMN index_error TEXT NOT NULL DEFAULT ''");
+  }
   const hasCompanionPreview = columns.some((c) => c.name === "companion_preview");
   if (!hasCompanionPreview) {
     db.exec("ALTER TABLE assets ADD COLUMN companion_preview TEXT NOT NULL DEFAULT ''");

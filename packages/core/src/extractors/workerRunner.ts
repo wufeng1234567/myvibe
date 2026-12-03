@@ -26,17 +26,17 @@ let nextTaskId = 1;
 const pendingTasks = new Map<number, PendingTask>();
 
 function settleWorkerFailure(reason: string): void {
+  const errorMessage = String(reason || "worker failure").replace(/\s+/g, " ").trim().slice(0, 240);
   for (const [taskId, task] of pendingTasks.entries()) {
     clearTimeout(task.timer);
     pendingTasks.delete(taskId);
-    task.resolve({ indexStatus: "error", fullText: "", chunks: [] });
+    task.resolve({ indexStatus: "error", fullText: "", chunks: [], errorMessage });
   }
   if (activeWorker) {
     const w = activeWorker;
     activeWorker = null;
     void w.terminate().catch(() => {});
   }
-  void reason;
 }
 
 function getOrCreateWorker(): Worker {
@@ -56,7 +56,11 @@ function getOrCreateWorker(): Worker {
     }
 
     if (msg.error || !msg.result) {
-      task.resolve({ indexStatus: "error", fullText: "", chunks: [] });
+      const errorMessage = String(msg.error || "Worker returned empty extraction result")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 240);
+      task.resolve({ indexStatus: "error", fullText: "", chunks: [], errorMessage });
       return;
     }
     task.resolve(msg.result);
@@ -106,7 +110,7 @@ export async function extractFileInBackground(filePath: string): Promise<Extract
     const timer = setTimeout(() => {
       pendingTasks.delete(id);
       settleWorkerFailure("extraction timeout");
-      resolve({ indexStatus: "error", fullText: "", chunks: [] });
+      resolve({ indexStatus: "error", fullText: "", chunks: [], errorMessage: "Extraction timed out (30s)" });
     }, TASK_TIMEOUT_MS);
 
     pendingTasks.set(id, { resolve, timer });
@@ -120,7 +124,7 @@ export async function terminateExtractWorker(): Promise<void> {
   for (const [taskId, task] of pendingTasks.entries()) {
     clearTimeout(task.timer);
     pendingTasks.delete(taskId);
-    task.resolve({ indexStatus: "error", fullText: "", chunks: [] });
+    task.resolve({ indexStatus: "error", fullText: "", chunks: [], errorMessage: "Extraction worker terminated" });
   }
   if (activeWorker) {
     const worker = activeWorker;
