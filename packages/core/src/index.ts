@@ -191,12 +191,23 @@ export {
 } from "./persona/personaSync.js";
 export {
   listAgentGlobalRuleFiles,
+  listProjectAgentRuleFiles,
+  listRuleFileBackups,
   readAgentGlobalRuleFile,
+  readProjectAgentRuleFile,
   resolveAgentRuleEntry,
+  restoreRuleFileBackup,
   saveAgentGlobalRuleFile,
+  saveProjectAgentRuleFile,
   toggleAgentRuleSync,
+  toggleProjectRuleSync,
   type AgentRuleCatalogOptions
 } from "./persona/agentRuleCatalog.js";
+export {
+  assertAllowedLocalProjectDir,
+  registerAllowedLocalProjectDir
+} from "./persona/localRepoGuard.js";
+export { syncLocalAgentSessions } from "./persona/multiAgentSessions.js";
 export {
   cleanUserQueryForTransport,
   clearAllPendingDialogueTurns,
@@ -245,8 +256,11 @@ export {
   savePersonaMarkdown,
   selectL0CharterBuckets,
   togglePersonaRulePin,
+  upsertPersonaProfileRule,
   writePersonaLastTrace
 } from "./persona/personaFiles.js";
+export { listRepoSourceFiles, readRepoSourceFiles } from "./bricks/projectExtractor.js";
+export { getDataRepoGitStatus, syncDataRepoGit } from "./bricks/dataRepoGit.js";
 export {
   discoverLocalGitRepos,
   logPersonaEditDiff,

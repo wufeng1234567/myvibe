@@ -15,7 +15,8 @@ import type {
   PersonaObservationItem,
   PersonaOverview,
   PersonaProfileItem,
-  PersonaReflectionTrace
+  PersonaReflectionTrace,
+  UpsertPersonaRulePayload
 } from "../schemas/index.js";
 import {
   clearAllPendingDialogueTurns,
@@ -873,4 +874,102 @@ export function deletePersonaCandidate(root: string, candidateId: string): Perso
   writeObservationCandidates(root, remaining);
   tryAutoCommit(root, `persona(clean): 移除误判习惯候选条目`);
   return getPersonaOverview(root);
+}
+
+const VALID_UPSERT_DIMS = new Set<PersonaDimension>([
+  "communication",
+  "stack",
+  "workflow",
+  "anti_patterns"
+]);
+
+/** 新增或就地更新单条结构化画像规则，写回 `PROFILE.md` 并立即同步至已启用的 Agent 规则文件 */
+export function upsertPersonaProfileRule(
+  root: string,
+  payload: UpsertPersonaRulePayload
+): PersonaOverview {
+  const cleanRule = String(payload?.rule || "").replace(/\s+/g, " ").trim();
+  if (!cleanRule) {
+    throw new Error("习惯规则正文不能为空");
+  }
+  if (cleanRule.length > 240) {
+    throw new Error("习惯规则正文请控制在 240 字以内");
+  }
+
+  const dimension: PersonaDimension = VALID_UPSERT_DIMS.has(payload.dimension)
+    ? payload.dimension
+    : "workflow";
+  const scope = String(payload.scope || "global").trim() || "global";
+  const cleanWhen = payload.when ? String(payload.when).replace(/\s+/g, " ").trim().slice(0, 40) : "";
+  const cleanDont = payload.dont ? String(payload.dont).replace(/\s+/g, " ").trim().slice(0, 48) : "";
+  const cleanNoteRef = payload.noteRef ? String(payload.noteRef).trim() : "";
+
+  return withPersonaLock(root, () => {
+    ensurePersonaInitialized(root);
+    const entries = parseProfileEntries(fs.readFileSync(getPersonaProfilePath(root), "utf8"));
+    const nowIso = new Date().toISOString();
+    const editIdx = payload.id ? entries.findIndex((e) => e.id === payload.id) : -1;
+
+    let next: PersonaProfileItem[];
+    if (editIdx >= 0) {
+      const prev = entries[editIdx];
+      const updatedItem: PersonaProfileItem = {
+        id: prev.id,
+        dimension,
+        scope,
+        rule: cleanRule,
+        ...(cleanWhen ? { when: cleanWhen } : {}),
+        ...(cleanDont ? { dont: cleanDont } : {}),
+        hits: Math.max(1, prev.hits || 1),
+        ...(payload.pinned !== undefined ? (payload.pinned ? { pinned: true } : {}) : prev.pinned ? { pinned: true } : {}),
+        ...(cleanNoteRef ? { noteRef: cleanNoteRef } : prev.noteRef ? { noteRef: prev.noteRef } : {}),
+        updatedAt: nowIso
+      };
+      next = entries.map((e, i) => (i === editIdx ? updatedItem : e));
+    } else {
+      const dupIdx = entries.findIndex(
+        (e) => e.dimension === dimension && e.rule.toLowerCase() === cleanRule.toLowerCase()
+      );
+      if (dupIdx >= 0) {
+        const prev = entries[dupIdx];
+        next = entries.map((e, i) =>
+          i === dupIdx
+            ? {
+                ...prev,
+                scope,
+                ...(cleanWhen ? { when: cleanWhen } : {}),
+                ...(cleanDont ? { dont: cleanDont } : {}),
+                hits: Math.max(2, (prev.hits || 1) + 1),
+                ...(payload.pinned ? { pinned: true } : prev.pinned ? { pinned: true } : {}),
+                updatedAt: nowIso
+              }
+            : e
+        );
+      } else {
+        const newId = makeProfileRuleId(dimension, cleanRule);
+        const createdItem: PersonaProfileItem = {
+          id: newId,
+          dimension,
+          scope,
+          rule: cleanRule,
+          ...(cleanWhen ? { when: cleanWhen } : {}),
+          ...(cleanDont ? { dont: cleanDont } : {}),
+          hits: 2,
+          ...(payload.pinned ? { pinned: true } : {}),
+          ...(cleanNoteRef ? { noteRef: cleanNoteRef } : {}),
+          updatedAt: nowIso
+        };
+        next = [...entries, createdItem];
+      }
+    }
+
+    writeProfileEntries(root, next);
+    tryAutoCommit(
+      root,
+      editIdx >= 0
+        ? `persona(edit): 更新画像规则「${cleanRule.slice(0, 20)}」`
+        : `persona(add): 新增画像规则「${cleanRule.slice(0, 20)}」`
+    );
+    return getPersonaOverview(root);
+  });
 }

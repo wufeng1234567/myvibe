@@ -584,6 +584,7 @@ export function ingestDialogueTurn(
       turnId: turn.turnId,
       sessionId: turn.sessionId,
       createdAt: turn.createdAt,
+      ...(turn.sourceAgent ? { sourceAgent: String(turn.sourceAgent).slice(0, 40) } : {}),
       ...(turn.workspaceLabel ? { workspaceLabel: turn.workspaceLabel } : {}),
       workspaceStack: Array.isArray(turn.workspaceStack) ? turn.workspaceStack : [],
       ...(turn.hasAttachment || staged.length > 0 ? { hasAttachment: true } : {}),
@@ -598,6 +599,10 @@ export function ingestDialogueTurn(
       const prev = existing[existingIdx];
       let patched = false;
       const nextItem: PersonaDialogueTurn = { ...prev };
+      if (!prev.sourceAgent && sanitizedTurn.sourceAgent) {
+        nextItem.sourceAgent = sanitizedTurn.sourceAgent;
+        patched = true;
+      }
       if (!prev.assistantSummary && sanitizedTurn.assistantSummary) {
         nextItem.assistantSummary = sanitizedTurn.assistantSummary;
         patched = true;

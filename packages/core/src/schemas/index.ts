@@ -604,6 +604,8 @@ export interface PersonaDialogueTurn {
   turnId: string;
   sessionId: string;
   createdAt: string;
+  /** 来源编码客户端标识（如 antigravity / deepseek-harness / claude-code / workbuddy） */
+  sourceAgent?: string;
   workspaceLabel?: string;
   workspaceStack: string[];
   hasAttachment?: boolean;
@@ -705,4 +707,76 @@ export interface PersonaReflectionResult {
   errorCode?: PersonaGatewayErrorCode;
   errorMessage?: string;
   trace?: PersonaReflectionTrace;
+}
+
+export interface MultiAgentSyncReport {
+  scannedFiles: number;
+  importedTurns: number;
+  byAgent: Record<string, number>;
+}
+
+export interface AgentRuleBackupEntry {
+  backupId: string;
+  createdAt: string;
+  sizeBytes: number;
+  reason: "save" | "sync" | "restore";
+  previewSnippet: string;
+}
+
+export type ProjectRuleFileKey = "AGENTS.md" | "CLAUDE.md" | ".cursorrules" | "CODEBUDDY.md";
+
+export interface ProjectAgentRuleEntry {
+  fileKey: ProjectRuleFileKey;
+  fileName: string;
+  filePath: string;
+  repoName: string;
+  repoPath: string;
+  fileExists: boolean;
+  sizeBytes: number;
+  hasSyncedBlock: boolean;
+  syncEnabled: boolean;
+  clientHint: string;
+}
+
+export interface ProjectAgentRuleDetail {
+  entry: ProjectAgentRuleEntry;
+  content: string;
+}
+
+export interface UpsertPersonaRulePayload {
+  id?: string;
+  dimension: PersonaDimension;
+  scope: string;
+  rule: string;
+  when?: string;
+  dont?: string;
+  pinned?: boolean;
+  noteRef?: string;
+}
+
+export interface RepoCandidateFileEntry {
+  path: string;
+  sizeBytes: number;
+  ext: string;
+}
+
+export interface DataRepoGitStatus {
+  isGitRepo: boolean;
+  rootPath: string;
+  branch: string;
+  remoteUrl: string;
+  dirtyCount: number;
+  aheadCount: number;
+  behindCount: number;
+  lastCommitAt: string;
+  lastCommitSubject: string;
+}
+
+export interface DataRepoGitSyncResult {
+  pushed: boolean;
+  committed: boolean;
+  redLightBlocked: boolean;
+  report: OutboundSecurityReport;
+  status: DataRepoGitStatus;
+  message: string;
 }

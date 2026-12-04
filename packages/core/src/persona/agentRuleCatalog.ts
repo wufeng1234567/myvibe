@@ -3,14 +3,21 @@
  * - 内置 16 家主流海内外客户端（含 DeepSeek Harness CLI/Web/桌面端 多形态探测）+ 本机隐藏目录启发式自动发现
  * - 统一收口按注册 `agentId` 的安全读取、创建编辑与按端独立启停画像同步，绝不向渲染层暴露任意路径读写能力
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
   AgentGlobalRuleDetail,
   AgentGlobalRuleEntry,
-  PersonaOverview
+  AgentRuleBackupEntry,
+  PersonaOverview,
+  ProjectAgentRuleDetail,
+  ProjectAgentRuleEntry,
+  ProjectRuleFileKey
 } from "../schemas/index.js";
+import { getPersonaStreamsDir } from "./dialogueStream.js";
+import { assertAllowedLocalProjectDir } from "./localRepoGuard.js";
 import { getPersonaConfig, savePersonaConfig } from "./personaConfig.js";
 import { getPersonaOverview } from "./personaFiles.js";
 import {
@@ -21,6 +28,18 @@ import {
 } from "./personaSync.js";
 
 const MAX_RULE_FILE_BYTES = 512 * 1024;
+const MAX_BACKUPS_PER_RULE_FILE = 8;
+
+const PROJECT_RULE_SPECS: ReadonlyArray<{
+  fileKey: ProjectRuleFileKey;
+  relPath: string;
+  clientHint: string;
+}> = [
+  { fileKey: "AGENTS.md", relPath: "AGENTS.md", clientHint: "Antigravity · DSH · Codex · OpenCode 通用标准" },
+  { fileKey: "CLAUDE.md", relPath: "CLAUDE.md", clientHint: "Claude Code 项目级记忆" },
+  { fileKey: ".cursorrules", relPath: ".cursorrules", clientHint: "Cursor 项目级规则" },
+  { fileKey: "CODEBUDDY.md", relPath: "CODEBUDDY.md", clientHint: "CodeBuddy / WorkBuddy 项目指令" }
+];
 
 const IGNORED_DOT_DIRS = new Set([
   ".ssh",
@@ -585,7 +604,7 @@ export function readAgentGlobalRuleFile(
 }
 
 /**
- * 保存编辑后的 AI 客户端全局规则文件（不存在时自动创建父目录与文件，原子替换写入）。
+ * 保存编辑后的 AI 客户端全局规则文件（不存在时自动创建父目录与文件，修改前自动留存历史快照）。
  */
 export function saveAgentGlobalRuleFile(
   root: string,
@@ -598,6 +617,7 @@ export function saveAgentGlobalRuleFile(
     throw new Error(`${entry.name} 将全局规则保存在客户端内置数据库中，不支持直接文本写入`);
   }
   const normalized = String(content ?? "").replace(/\r\n/g, "\n");
+  snapshotRuleFileBeforeChange(root, entry.filePath, normalized, "save");
   writeAtomicUtf8(entry.filePath, normalized);
   return readAgentGlobalRuleFile(root, agentId, opts);
 }
@@ -656,6 +676,9 @@ export function toggleAgentRuleSync(
     nextTargets.push(targetAbs);
   }
 
+  if (fs.existsSync(targetAbs)) {
+    snapshotRuleFileBeforeChange(root, targetAbs, null, "sync");
+  }
   savePersonaConfig(root, { syncRuleTargets: nextTargets });
 
   if (enabled) {
@@ -671,6 +694,297 @@ export function toggleAgentRuleSync(
   return {
     entries: listAgentGlobalRuleFiles(root, opts),
     detail: readAgentGlobalRuleFile(root, agentId, opts),
+    overview: getPersonaOverview(root)
+  };
+}
+
+interface StoredRuleBackup {
+  backupId: string;
+  filePath: string;
+  createdAt: string;
+  sizeBytes: number;
+  reason: "save" | "sync" | "restore";
+  content: string;
+}
+
+function getRuleBackupBucketDir(root: string, filePath: string): string {
+  const hash = crypto.createHash("sha1").update(normalizePathKey(filePath)).digest("hex").slice(0, 16);
+  return path.join(getPersonaStreamsDir(root), "rule-backups", hash);
+}
+
+/** 修改已有规则文件前自动留存一份不可变快照，供一键历史回滚（保留最近 8 份） */
+function snapshotRuleFileBeforeChange(
+  root: string,
+  filePath: string,
+  incomingNormalized: string | null,
+  reason: "save" | "sync" | "restore"
+): void {
+  try {
+    if (!fs.existsSync(filePath)) return;
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size === 0 || st.size > MAX_RULE_FILE_BYTES) return;
+    const prevRaw = fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
+    if (!prevRaw.trim()) return;
+    if (incomingNormalized !== null && prevRaw === incomingNormalized) return;
+
+    const bucketDir = getRuleBackupBucketDir(root, filePath);
+    fs.mkdirSync(bucketDir, { recursive: true });
+    const now = new Date();
+    const backupId = `${now.toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(2).toString("hex")}`;
+    const record: StoredRuleBackup = {
+      backupId,
+      filePath: path.resolve(filePath),
+      createdAt: now.toISOString(),
+      sizeBytes: Buffer.byteLength(prevRaw, "utf8"),
+      reason,
+      content: prevRaw
+    };
+    const dest = path.join(bucketDir, `${backupId}.json`);
+    const tmp = `${dest}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(record), "utf8");
+    fs.renameSync(tmp, dest);
+
+    const files = fs
+      .readdirSync(bucketDir)
+      .filter((n) => n.endsWith(".json"))
+      .sort()
+      .reverse();
+    for (const stale of files.slice(MAX_BACKUPS_PER_RULE_FILE)) {
+      fs.rmSync(path.join(bucketDir, stale), { force: true });
+    }
+  } catch {
+    // 快照写入异常不阻断正常保存流程
+  }
+}
+
+function resolveRuleFilePathByTarget(
+  root: string,
+  target: { agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey },
+  opts: AgentRuleCatalogOptions = {}
+): string {
+  if (target.agentId) {
+    const entry = resolveAgentRuleEntry(root, target.agentId, opts);
+    if (!entry.editable) {
+      throw new Error(`${entry.name} 不支持外部文本快照回滚`);
+    }
+    return entry.filePath;
+  }
+  if (target.repoPath && target.fileKey) {
+    return resolveProjectRuleSpec(root, target.repoPath, target.fileKey).filePath;
+  }
+  throw new Error("请指定有效的规则目标（agentId 或项目规则文件）");
+}
+
+function makeBackupSnippet(content: string): string {
+  const firstLine = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l && !l.startsWith("<!--"));
+  if (!firstLine) return "（空白快照）";
+  return firstLine.length > 56 ? `${firstLine.slice(0, 56)}…` : firstLine;
+}
+
+/** 列出指定规则文件的历史快照（按时间倒序） */
+export function listRuleFileBackups(
+  root: string,
+  target: { agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey },
+  opts: AgentRuleCatalogOptions = {}
+): AgentRuleBackupEntry[] {
+  const filePath = resolveRuleFilePathByTarget(root, target, opts);
+  const bucketDir = getRuleBackupBucketDir(root, filePath);
+  if (!fs.existsSync(bucketDir)) return [];
+  const entries: AgentRuleBackupEntry[] = [];
+  for (const name of fs.readdirSync(bucketDir)) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(path.join(bucketDir, name), "utf8")
+      ) as StoredRuleBackup;
+      if (!parsed.backupId || typeof parsed.content !== "string") continue;
+      entries.push({
+        backupId: parsed.backupId,
+        createdAt: parsed.createdAt,
+        sizeBytes: parsed.sizeBytes,
+        reason: parsed.reason || "save",
+        previewSnippet: makeBackupSnippet(parsed.content)
+      });
+    } catch {
+      // 忽略损坏快照文件
+    }
+  }
+  return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** 一键恢复指定历史备份快照（恢复前自动先留存当前版本快照） */
+export function restoreRuleFileBackup(
+  root: string,
+  payload: { backupId: string; agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey },
+  opts: AgentRuleCatalogOptions = {}
+): { content: string; backups: AgentRuleBackupEntry[] } {
+  const cleanId = String(payload.backupId || "").trim();
+  if (!/^[a-zA-Z0-9._-]+$/.test(cleanId)) {
+    throw new Error("无效的快照标识");
+  }
+  const filePath = resolveRuleFilePathByTarget(root, payload, opts);
+  const bucketDir = getRuleBackupBucketDir(root, filePath);
+  const snapshotPath = path.resolve(bucketDir, `${cleanId}.json`);
+  if (!snapshotPath.startsWith(path.resolve(bucketDir) + path.sep) || !fs.existsSync(snapshotPath)) {
+    throw new Error(`未找到历史快照：${cleanId}`);
+  }
+  const record = JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as StoredRuleBackup;
+  const restored = String(record.content ?? "").replace(/\r\n/g, "\n");
+  snapshotRuleFileBeforeChange(root, filePath, restored, "restore");
+  writeAtomicUtf8(filePath, restored);
+  return {
+    content: restored,
+    backups: listRuleFileBackups(root, payload, opts)
+  };
+}
+
+function resolveProjectRuleSpec(
+  root: string,
+  repoPath: string,
+  fileKey: ProjectRuleFileKey
+): { absRepo: string; filePath: string; fileName: string; clientHint: string } {
+  const absRepo = assertAllowedLocalProjectDir(root, repoPath);
+  const spec = PROJECT_RULE_SPECS.find((s) => s.fileKey === fileKey);
+  if (!spec) {
+    throw new Error(`不支持的项目级规则文件名：${String(fileKey)}`);
+  }
+  const filePath = path.resolve(absRepo, spec.relPath);
+  if (!filePath.startsWith(absRepo + path.sep)) {
+    throw new Error(`项目规则路径越界：${filePath}`);
+  }
+  return { absRepo, filePath, fileName: spec.fileKey, clientHint: spec.clientHint };
+}
+
+/** 列出指定本地项目仓库下的 4 类 Agent 项目级规则文件状态 */
+export function listProjectAgentRuleFiles(
+  root: string,
+  repoPath: string
+): ProjectAgentRuleEntry[] {
+  const absRepo = assertAllowedLocalProjectDir(root, repoPath);
+  const repoName = path.basename(absRepo);
+  const cfg = getPersonaConfig(root);
+  const activeSyncSet = new Set((cfg.syncRuleTargets || []).map((p) => normalizePathKey(p)));
+
+  return PROJECT_RULE_SPECS.map((spec) => {
+    const filePath = path.resolve(absRepo, spec.relPath);
+    const fileExists = fs.existsSync(filePath);
+    let sizeBytes = 0;
+    let hasSyncedBlock = false;
+    if (fileExists) {
+      try {
+        const st = fs.statSync(filePath);
+        sizeBytes = st.size;
+        if (st.isFile() && st.size <= MAX_RULE_FILE_BYTES) {
+          const raw = fs.readFileSync(filePath, "utf8");
+          const bIdx = raw.indexOf(PERSONA_SYNC_BEGIN);
+          const eIdx = raw.indexOf(PERSONA_SYNC_END);
+          hasSyncedBlock = bIdx >= 0 && eIdx > bIdx;
+        }
+      } catch {
+        // 忽略单文件读取异常
+      }
+    }
+    return {
+      fileKey: spec.fileKey,
+      fileName: spec.fileKey,
+      filePath,
+      repoName,
+      repoPath: absRepo,
+      fileExists,
+      sizeBytes,
+      hasSyncedBlock,
+      syncEnabled: activeSyncSet.has(normalizePathKey(filePath)),
+      clientHint: spec.clientHint
+    };
+  });
+}
+
+export function readProjectAgentRuleFile(
+  root: string,
+  repoPath: string,
+  fileKey: ProjectRuleFileKey
+): ProjectAgentRuleDetail {
+  const list = listProjectAgentRuleFiles(root, repoPath);
+  const entry = list.find((item) => item.fileKey === fileKey);
+  if (!entry) {
+    throw new Error(`未识别的项目规则文件：${String(fileKey)}`);
+  }
+  if (!entry.fileExists) {
+    return { entry, content: "" };
+  }
+  if (entry.sizeBytes > MAX_RULE_FILE_BYTES) {
+    throw new Error(`项目规则文件超过 512 KB 上限，无法直接打开：${entry.fileName}`);
+  }
+  return {
+    entry,
+    content: fs.readFileSync(entry.filePath, "utf8")
+  };
+}
+
+export function saveProjectAgentRuleFile(
+  root: string,
+  repoPath: string,
+  fileKey: ProjectRuleFileKey,
+  content: string
+): ProjectAgentRuleDetail {
+  const spec = resolveProjectRuleSpec(root, repoPath, fileKey);
+  const normalized = String(content ?? "").replace(/\r\n/g, "\n");
+  snapshotRuleFileBeforeChange(root, spec.filePath, normalized, "save");
+  writeAtomicUtf8(spec.filePath, normalized);
+  return readProjectAgentRuleFile(root, spec.absRepo, fileKey);
+}
+
+export function toggleProjectRuleSync(
+  root: string,
+  repoPath: string,
+  fileKey: ProjectRuleFileKey,
+  enabled: boolean
+): {
+  entries: ProjectAgentRuleEntry[];
+  detail: ProjectAgentRuleDetail;
+  overview: PersonaOverview;
+} {
+  const spec = resolveProjectRuleSpec(root, repoPath, fileKey);
+  const targetAbs = path.resolve(spec.filePath);
+  const targetKey = normalizePathKey(targetAbs);
+  const cfg = getPersonaConfig(root);
+  const baseTargets = Array.isArray(cfg.syncRuleTargets) ? cfg.syncRuleTargets : [];
+
+  const seen = new Set<string>();
+  const nextTargets: string[] = [];
+  for (const rawPath of baseTargets) {
+    const abs = path.resolve(rawPath);
+    const key = normalizePathKey(abs);
+    if (seen.has(key)) continue;
+    if (!enabled && key === targetKey) continue;
+    seen.add(key);
+    nextTargets.push(abs);
+  }
+  if (enabled && !seen.has(targetKey)) {
+    nextTargets.push(targetAbs);
+  }
+
+  if (fs.existsSync(targetAbs)) {
+    snapshotRuleFileBeforeChange(root, targetAbs, null, "sync");
+  }
+  savePersonaConfig(root, { syncRuleTargets: nextTargets });
+
+  if (enabled) {
+    syncPersonaToRuleFiles(root, { targetFiles: [targetAbs] });
+  } else if (fs.existsSync(targetAbs)) {
+    const raw = fs.readFileSync(targetAbs, "utf8");
+    const stripped = stripPersonaBlockFromMarkdown(raw);
+    if (stripped !== raw.replace(/\r\n/g, "\n")) {
+      writeAtomicUtf8(targetAbs, stripped);
+    }
+  }
+
+  return {
+    entries: listProjectAgentRuleFiles(root, spec.absRepo),
+    detail: readProjectAgentRuleFile(root, spec.absRepo, fileKey),
     overview: getPersonaOverview(root)
   };
 }

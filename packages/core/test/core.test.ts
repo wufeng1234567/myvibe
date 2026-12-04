@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import zlib from "node:zlib";
 import {
   CURRENT_SCHEMA_VERSION,
   analyzeVaultFileWithMultimodal,
@@ -27,6 +28,7 @@ import {
   getAiGatewayConfig,
   getBrick,
   getCompanionNote,
+  getDataRepoGitStatus,
   getDatabase,
   getPreferredOpenerForExt,
   getSchemaVersion,
@@ -58,13 +60,19 @@ import {
   isFlashTierModel,
   listAgentGlobalRuleFiles,
   listPendingDialogueBatches,
+  listProjectAgentRuleFiles,
+  listRepoSourceFiles,
+  listRuleFileBackups,
   logPersonaEditDiff,
   logPersonaObservation,
   PERSONA_SYNC_BEGIN,
   PERSONA_SYNC_END,
   promoteCandidateToProfile,
   readAgentGlobalRuleFile,
+  readProjectAgentRuleFile,
+  readRepoSourceFiles,
   resolvePersonaAttachmentFile,
+  restoreRuleFileBackup,
   runPersonaReflection,
   saveAgentGlobalRuleFile,
   saveAiGatewayConfig,
@@ -74,13 +82,18 @@ import {
   saveNote,
   savePersonaConfig,
   savePersonaMarkdown,
+  saveProjectAgentRuleFile,
   sanitizePreviewHtml,
   scanGitRepoHabits,
   searchVault,
   summarizeVaultFileWithAi,
+  syncDataRepoGit,
+  syncLocalAgentSessions,
   syncPersonaToRuleFiles,
   toggleAgentRuleSync,
-  togglePersonaRulePin
+  togglePersonaRulePin,
+  toggleProjectRuleSync,
+  upsertPersonaProfileRule
 } from "../src/index.js";
 
 const tempDirs: string[] = [];
@@ -2087,5 +2100,199 @@ describe("@myvibe/core v0.1.0", () => {
       () => saveAgentGlobalRuleFile(root, "cursor", "invalid", { homeDir, appDataDir }),
       /内置数据库/
     );
+  });
+
+  it("syncs multi-agent sessions incrementally, backs up and restores global/project rules, upserts persona rules, extracts repo bricks, and gates data repo git sync", () => {
+    const root = makeTempDir("myvibe-5tracks-root-");
+    const homeDir = makeTempDir("myvibe-5tracks-home-");
+    execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@myvibe.local"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "MyVibe Test"], { cwd: root, stdio: "ignore" });
+
+    savePersonaConfig(root, { enabled: true, mode: "auto" });
+
+    // Track 1: 多帧 Zstandard DSH 会话 + WorkBuddy JSONL + Claude history.jsonl
+    const dshSessFile = path.join(homeDir, ".dsh", "sessions", "--D-demo--", "sess-dsh-1", "session.v4.jsonl.zstd");
+    fs.mkdirSync(path.dirname(dshSessFile), { recursive: true });
+    const dshFrame1 = zlib.zstdCompressSync(
+      Buffer.from(
+        JSON.stringify({
+          type: "session",
+          id: "sess-dsh-1",
+          createdAt: Date.now(),
+          cwd: root,
+          isSeeded: false,
+          delegationDepth: 0
+        }) + "\n",
+        "utf8"
+      )
+    );
+    const dshFrame2 = zlib.zstdCompressSync(
+      Buffer.from(
+        [
+          JSON.stringify({
+            type: "user/message",
+            seq: 2,
+            time: Date.now(),
+            data: { id: "u1", role: "user", content: [{ type: "text", text: "按钮不要放多余英文括号" }] }
+          }),
+          JSON.stringify({
+            type: "assistant/message",
+            seq: 3,
+            time: Date.now(),
+            data: { message: { role: "assistant", content: [{ type: "text", text: "好的，已去除多余英文括号说明。" }] } }
+          })
+        ].join("\n") + "\n",
+        "utf8"
+      )
+    );
+    fs.writeFileSync(dshSessFile, Buffer.concat([dshFrame1, dshFrame2]));
+
+    const wbSessFile = path.join(homeDir, ".workbuddy", "projects", "demo-proj", "wb-sess-1.jsonl");
+    fs.mkdirSync(path.dirname(wbSessFile), { recursive: true });
+    fs.writeFileSync(
+      wbSessFile,
+      [
+        JSON.stringify({
+          id: "m1",
+          type: "message",
+          role: "user",
+          sessionId: "wb-sess-1",
+          cwd: root,
+          timestamp: Date.now(),
+          content: [{ type: "text", text: "下拉列表边框别用双层实线套娃" }]
+        }),
+        JSON.stringify({
+          id: "m2",
+          type: "message",
+          role: "assistant",
+          sessionId: "wb-sess-1",
+          timestamp: Date.now(),
+          content: [{ type: "text", text: "了解，改为无边框融合组。" }]
+        })
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const claudeHist = path.join(homeDir, ".claude", "history.jsonl");
+    fs.mkdirSync(path.dirname(claudeHist), { recursive: true });
+    fs.writeFileSync(
+      claudeHist,
+      JSON.stringify({
+        display: "提交代码时明确暂存文件列表，不要用 git add -A",
+        timestamp: Date.now(),
+        project: root,
+        sessionId: "cl-hist-1"
+      }) + "\n",
+      "utf8"
+    );
+
+    const syncReport1 = syncLocalAgentSessions(root, { homeDir });
+    assert.equal(syncReport1.importedTurns, 3);
+    assert.equal(syncReport1.byAgent["deepseek-harness"], 1);
+    assert.equal(syncReport1.byAgent["workbuddy"], 1);
+    assert.equal(syncReport1.byAgent["claude-code"], 1);
+
+    const overviewAfterSync = getPersonaOverview(root);
+    assert.ok(overviewAfterSync.dialogueTurns.some((t) => t.sourceAgent === "deepseek-harness"));
+    assert.ok(overviewAfterSync.dialogueTurns.some((t) => t.sourceAgent === "workbuddy"));
+    assert.ok(overviewAfterSync.dialogueTurns.some((t) => t.sourceAgent === "claude-code"));
+
+    // 游标幂等：第二次无变化扫描 0 文件、0 新增
+    const syncReport2 = syncLocalAgentSessions(root, { homeDir });
+    assert.equal(syncReport2.scannedFiles, 0);
+    assert.equal(syncReport2.importedTurns, 0);
+
+    // Track 2: 规则快照备份与恢复 + 项目级规则文件读写切换同步
+    const dshRulePath = path.join(homeDir, ".dsh", "AGENTS.md");
+    fs.writeFileSync(dshRulePath, "# DSH v1\n- Keep UI minimal\n", "utf8");
+    saveAgentGlobalRuleFile(root, "deepseek-harness", "# DSH v2\n- Updated line\n", { homeDir, appDataDir: path.join(homeDir, "AppData") });
+    const backups = listRuleFileBackups(root, { agentId: "deepseek-harness" }, { homeDir, appDataDir: path.join(homeDir, "AppData") });
+    assert.equal(backups.length, 1);
+    assert.equal(backups[0].reason, "save");
+    const restored = restoreRuleFileBackup(
+      root,
+      { agentId: "deepseek-harness", backupId: backups[0].backupId },
+      { homeDir, appDataDir: path.join(homeDir, "AppData") }
+    );
+    assert.equal(restored.content, "# DSH v1\n- Keep UI minimal\n");
+    assert.equal(restored.backups.length, 2);
+
+    const sampleRepo = makeTempDir("myvibe-sample-repo-");
+    execFileSync("git", ["init"], { cwd: sampleRepo, stdio: "ignore" });
+    const projRulesInit = listProjectAgentRuleFiles(root, sampleRepo);
+    assert.equal(projRulesInit.length, 4);
+    assert.equal(projRulesInit[0].fileKey, "AGENTS.md");
+    const savedProj = saveProjectAgentRuleFile(root, sampleRepo, "AGENTS.md", "# Repo Rules\n- Use pnpm\n");
+    assert.equal(savedProj.entry.fileExists, true);
+    const syncedProj = toggleProjectRuleSync(root, sampleRepo, "AGENTS.md", true);
+    assert.equal(syncedProj.detail.entry.syncEnabled, true);
+    assert.ok(syncedProj.detail.content.includes(PERSONA_SYNC_BEGIN));
+    assert.ok(readProjectAgentRuleFile(root, sampleRepo, "AGENTS.md").content.includes("Use pnpm"));
+
+    // Track 3: 开发画像直增直改
+    const upAdded = upsertPersonaProfileRule(root, {
+      dimension: "communication",
+      scope: "domain:ui",
+      when: "新增偏好规则时",
+      rule: "支持单条习惯就地编辑并同步各端",
+      dont: "禁强制手改原始配置文件",
+      pinned: true
+    });
+    const addedItem = upAdded.profileItems.find((i) => i.rule.includes("支持单条习惯就地编辑"));
+    assert.ok(addedItem && addedItem.pinned);
+    const upEdited = upsertPersonaProfileRule(root, {
+      id: addedItem.id,
+      dimension: "communication",
+      scope: "domain:ui",
+      when: "新增或修改规则时",
+      rule: "支持单条习惯就地编辑并立即热同步",
+      dont: "禁强制手改原始配置文件",
+      pinned: false
+    });
+    const editedItem = upEdited.profileItems.find((i) => i.id === addedItem.id);
+    assert.ok(editedItem && editedItem.rule.includes("立即热同步") && !editedItem.pinned);
+
+    // Track 4: 从本地仓库提取轮子文件（含共同路径前缀剥离与越界拒绝）
+    fs.mkdirSync(path.join(sampleRepo, "src", "components"), { recursive: true });
+    fs.mkdirSync(path.join(sampleRepo, "node_modules", "pkg"), { recursive: true });
+    fs.writeFileSync(path.join(sampleRepo, "src", "components", "Alpha.vue"), "<template><div /></template>\n", "utf8");
+    fs.writeFileSync(path.join(sampleRepo, "src", "components", "helper.ts"), "export const x = 1;\n", "utf8");
+    fs.writeFileSync(path.join(sampleRepo, "node_modules", "pkg", "skip.js"), "ignored", "utf8");
+    fs.writeFileSync(path.join(sampleRepo, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const candidates = listRepoSourceFiles(root, sampleRepo);
+    assert.ok(candidates.some((c) => c.path === "src/components/Alpha.vue"));
+    assert.ok(!candidates.some((c) => c.path.includes("node_modules")));
+    assert.ok(!candidates.some((c) => c.path === "logo.png"));
+
+    const extracted = readRepoSourceFiles(root, sampleRepo, [
+      "src/components/Alpha.vue",
+      "src/components/helper.ts"
+    ]);
+    assert.deepEqual(extracted.map((f) => f.path), ["Alpha.vue", "helper.ts"]);
+    assert.throws(() => readRepoSourceFiles(root, sampleRepo, ["../escape.txt"]), /Invalid relative/);
+
+    // Track 5: 数据仓 Git 状态与红灯阻断同步
+    const cleanSync = syncDataRepoGit(root, { commitMessage: "chore(data): 测试干净同步" });
+    assert.equal(cleanSync.redLightBlocked, false);
+    assert.equal(cleanSync.committed, true);
+    const gitStatus = getDataRepoGitStatus(root);
+    assert.equal(gitStatus.isGitRepo, true);
+    assert.equal(gitStatus.lastCommitSubject, "chore(data): 测试干净同步");
+
+    const dynamicSecret = ["sk", "proj", "1234567890abcdefghijklmnop"].join("-");
+    saveNote(root, {
+      id: "refs/leak-gate-test",
+      title: "红灯拦截验证",
+      summary: "包含模拟密钥以验证数据仓推送拦截",
+      content: `KEY=${dynamicSecret}`,
+      allowSensitive: true
+    });
+    const blockedSync = syncDataRepoGit(root);
+    assert.equal(blockedSync.redLightBlocked, true);
+    assert.equal(blockedSync.committed, false);
+    assert.equal(blockedSync.pushed, false);
+    assert.ok(!blockedSync.report.passed);
   });
 });
