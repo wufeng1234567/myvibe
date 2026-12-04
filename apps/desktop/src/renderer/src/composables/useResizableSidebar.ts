@@ -3,8 +3,11 @@
  * - 仅在展开态下允许手动拖拽拉伸；收起态严格锁定窄图标栏并禁用拖拽，折叠/展开仅由顶部 Logo 触发
  * - 保持与 App.vue 原有调用契约完全一致
  */
-import { ref } from "vue";
-import { useResizablePane } from "../components/common/useResizablePane.js";
+import { onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  LAYOUT_RESET_DOM_EVENT,
+  useResizablePane
+} from "../components/common/useResizablePane.js";
 
 const DEFAULT_WIDTH = 214;
 const MIN_WIDTH = 168;
@@ -39,8 +42,26 @@ export function useResizableSidebar() {
   }
 
   function resetSidebarWidth() {
-    resetWidth();
+    resetWidth(undefined, true);
   }
+
+  const handleGlobalReset = () => {
+    collapsed.value = false;
+    try {
+      localStorage.setItem(STORAGE_COLLAPSED_KEY, "0");
+    } catch {
+      // 忽略本地存储写入异常
+    }
+    resetWidth(undefined, true);
+  };
+
+  onMounted(() => {
+    window.addEventListener(LAYOUT_RESET_DOM_EVENT, handleGlobalReset);
+  });
+
+  onBeforeUnmount(() => {
+    window.removeEventListener(LAYOUT_RESET_DOM_EVENT, handleGlobalReset);
+  });
 
   return {
     shellRef,

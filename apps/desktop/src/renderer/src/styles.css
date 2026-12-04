@@ -3420,6 +3420,7 @@ mark.hl-mark.is-current {
   border-radius: 10px;
   background: var(--bg-canvas);
   overflow: hidden;
+  container-type: inline-size;
 }
 
 .persona-split > .persona-pane:first-child {
@@ -3796,6 +3797,21 @@ mark.hl-mark.is-current {
   font-weight: 600;
 }
 
+.tag-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-1);
+  white-space: nowrap;
+  flex: none;
+}
+
 .tag-pill.is-running {
   background: rgba(15, 23, 42, 0.1);
   color: var(--text-1);
@@ -3876,16 +3892,18 @@ mark.hl-mark.is-current {
 .persona-rule-group-head {
   position: sticky;
   top: -12px;
-  z-index: 1;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px 4px;
+  margin: 0 -4px;
+  padding: 8px 4px 6px;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-2);
   background: var(--bg-canvas);
   border-bottom: 1px solid var(--border);
+  box-shadow: 0 -10px 0 0 var(--bg-canvas);
 }
 
 .persona-rule-card.is-pinned {

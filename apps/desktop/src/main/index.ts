@@ -131,7 +131,8 @@ import {
   type CachedOpenWithResult,
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
-  VAULT_AUTO_SYNCED_EVENT
+  VAULT_AUTO_SYNCED_EVENT,
+  WINDOW_RESET_LAYOUT_EVENT
 } from "../shared/ipcContract.js";
 import {
   launchFileWithApplication,
@@ -280,6 +281,17 @@ function buildChineseMenuSubmenus(): Record<AppMenuKey, MenuItemConstructorOptio
       { label: "全选", role: "selectAll" }
     ],
     view: [
+      {
+        label: "恢复默认比例",
+        accelerator: "CmdOrCtrl+Shift+0",
+        click: () => {
+          const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+          if (win && !win.isDestroyed()) {
+            win.webContents.send(WINDOW_RESET_LAYOUT_EVENT);
+          }
+        }
+      },
+      { type: "separator" },
       { label: "实际大小", role: "resetZoom" },
       { label: "放大", role: "zoomIn" },
       { label: "缩小", role: "zoomOut" },

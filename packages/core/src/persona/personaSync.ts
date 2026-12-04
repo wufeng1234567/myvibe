@@ -239,29 +239,43 @@ export function syncPersonaToRuleFiles(
 }
 
 /**
- * 只读检查当前各目标规则文件中的同步状态（不产生磁盘写入）。
+ * 只读检查当前各目标规则文件中的同步状态（严格比对与当前 PROFILE 编译出的 L0 区块内容是否一致，不产生磁盘写入）。
  */
 export function inspectSyncedRuleFiles(root: string): PersonaRuleSyncTargetStatus[] {
-  const cfg = getPersonaConfig(root);
-  const shouldBeActive = cfg.enabled && cfg.mode !== "off";
+  const { block: expectedBlock, active: shouldBeActive } = buildPersonaSyncedRuleBlock(root);
   const targets = resolveDefaultSyncRuleTargets(root);
 
   return targets.map((target) => {
     try {
       if (!fs.existsSync(target.path)) {
-        return { path: target.path, label: target.label, synced: false, changed: false };
+        return {
+          path: target.path,
+          label: target.label,
+          synced: !shouldBeActive,
+          changed: shouldBeActive
+        };
       }
-      const raw = fs.readFileSync(target.path, "utf8");
-      const beginIdx = raw.indexOf(PERSONA_SYNC_BEGIN);
-      const endIdx = raw.indexOf(PERSONA_SYNC_END);
+      const norm = fs.readFileSync(target.path, "utf8").replace(/\r\n/g, "\n");
+      const beginIdx = norm.indexOf(PERSONA_SYNC_BEGIN);
+      const endIdx = norm.indexOf(PERSONA_SYNC_END);
       if (beginIdx < 0 || endIdx <= beginIdx) {
-        return { path: target.path, label: target.label, synced: false, changed: false };
+        return {
+          path: target.path,
+          label: target.label,
+          synced: !shouldBeActive,
+          changed: shouldBeActive
+        };
       }
-      const inner = raw.slice(beginIdx + PERSONA_SYNC_BEGIN.length, endIdx).trim();
-      const synced = shouldBeActive ? inner.length > 0 : true;
-      return { path: target.path, label: target.label, synced, changed: false };
+      const currentBlock = norm.slice(beginIdx, endIdx + PERSONA_SYNC_END.length);
+      const matches = currentBlock === expectedBlock;
+      return {
+        path: target.path,
+        label: target.label,
+        synced: matches,
+        changed: !matches
+      };
     } catch {
-      return { path: target.path, label: target.label, synced: false, changed: false };
+      return { path: target.path, label: target.label, synced: false, changed: shouldBeActive };
     }
   });
 }

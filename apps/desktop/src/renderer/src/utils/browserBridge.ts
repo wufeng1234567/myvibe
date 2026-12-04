@@ -168,6 +168,7 @@ export function ensureBrowserBridge(): void {
     openDirectory: (dirPath) => postBridge(IPC_CHANNELS.SHELL_OPEN_DIR, dirPath),
     openDataDir: () => postBridge(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
     popupMenu: (menuKey, x, y) => postBridge(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
+    onLayoutReset: () => () => {},
     pickFiles: () => postBridge(IPC_CHANNELS.DIALOG_PICK_FILES),
     pickDirectory: (title) => postBridge(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)
   };

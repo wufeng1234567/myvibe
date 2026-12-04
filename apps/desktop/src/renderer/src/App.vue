@@ -7,6 +7,27 @@
           <button type="button" class="titlebar-menu-btn" @click="openMenu('app', $event)">应用</button>
           <button type="button" class="titlebar-menu-btn" @click="openMenu('edit', $event)">编辑</button>
           <button type="button" class="titlebar-menu-btn" @click="openMenu('view', $event)">视图</button>
+          <button
+            type="button"
+            class="titlebar-menu-btn"
+            data-tip="恢复侧边栏与分栏默认宽度 (Ctrl+Shift+0)"
+            @click="handleResetLayout"
+          >
+            默认比例
+          </button>
+        </div>
+        <span class="titlebar-sep" aria-hidden="true" />
+      </template>
+      <template v-else>
+        <div class="titlebar-menus">
+          <button
+            type="button"
+            class="titlebar-menu-btn"
+            data-tip="恢复侧边栏与分栏默认宽度 (Ctrl+Shift+0)"
+            @click="handleResetLayout"
+          >
+            默认比例
+          </button>
         </div>
         <span class="titlebar-sep" aria-hidden="true" />
       </template>
@@ -152,7 +173,7 @@
               @notify="showToast"
               @jump-ai="activeTab = 'ai'"
               @jump-note="onJumpNote"
-              @jump-agents="activeTab = 'agents'"
+              @jump-agents="(id) => (id ? onJumpAgent(id) : (activeTab = 'agents'))"
             />
             <AgentRulesView
               v-else-if="activeTab === 'agents'"
@@ -225,6 +246,7 @@ import LineIcon from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
 import PersonaView from "./components/PersonaView.vue";
 import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
+import { resetAllLayoutProportions } from "./components/common/useResizablePane.js";
 import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
@@ -302,6 +324,7 @@ let jumpSeq = 0;
 let toastTimer: number | undefined;
 let stopPersonaListener: (() => void) | undefined;
 let stopMicroTip: (() => void) | undefined;
+let stopLayoutResetListener: (() => void) | undefined;
 
 const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; count: number | null }>>(() => [
   { id: "vault", icon: "folder", label: "文件台", count: status.value?.totalVaultFiles ?? 0 },
@@ -413,10 +436,20 @@ function onDraftNoteFromVault(seed: NoteDraftSeed) {
   activeTab.value = "notes";
 }
 
+function handleResetLayout() {
+  resetAllLayoutProportions();
+  showToast("已恢复默认分栏比例");
+}
+
 function onGlobalKeyDown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     globalSearchOpen.value = !globalSearchOpen.value;
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "0" || e.code === "Digit0")) {
+    e.preventDefault();
+    handleResetLayout();
   }
 }
 
@@ -433,6 +466,9 @@ onMounted(() => {
   stopPersonaListener = window.myvibe.onPersonaUpdated(() => {
     void refreshStatus();
   });
+  stopLayoutResetListener = window.myvibe.onLayoutReset?.(() => {
+    handleResetLayout();
+  });
   void refreshStatus();
 });
 
@@ -440,6 +476,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onGlobalKeyDown);
   stopMicroTip?.();
   stopPersonaListener?.();
+  stopLayoutResetListener?.();
   if (toastTimer) window.clearTimeout(toastTimer);
 });
 </script>

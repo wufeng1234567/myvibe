@@ -11,7 +11,8 @@ import {
   type IpcContract,
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
-  VAULT_AUTO_SYNCED_EVENT
+  VAULT_AUTO_SYNCED_EVENT,
+  WINDOW_RESET_LAYOUT_EVENT
 } from "../shared/ipcContract.js";
 
 function invokeIpc<K extends IpcChannel>(
@@ -250,6 +251,15 @@ const api = {
   openDataDir: () => invokeIpc(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
   popupMenu: (menuKey: AppMenuKey, x?: number, y?: number) =>
     invokeIpc(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
+  onLayoutReset: (callback: () => void): (() => void) => {
+    const listener = () => {
+      callback();
+    };
+    ipcRenderer.on(WINDOW_RESET_LAYOUT_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(WINDOW_RESET_LAYOUT_EVENT, listener);
+    };
+  },
   pickFiles: () => invokeIpc(IPC_CHANNELS.DIALOG_PICK_FILES),
   pickDirectory: (title?: string) => invokeIpc(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)
 };

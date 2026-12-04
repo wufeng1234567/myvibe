@@ -288,45 +288,50 @@
       <!-- 左栏：待确认习惯 / 待提炼对话 / 不学习的目录 -->
       <section class="persona-pane">
         <div class="persona-pane-head">
-          <div class="chips" style="margin-top: 0">
+          <div class="seg-group persona-seg-group" role="tablist" aria-label="画像待处理队列">
             <button
               type="button"
-              class="chip"
+              class="seg-btn"
               :class="{ active: leftTab === 'candidates' }"
               data-tip="出现 1 次的新习惯，点采纳即长期生效"
               @click="leftTab = 'candidates'"
             >
-              待确认习惯 ({{ overview?.candidates.length || 0 }})
+              待确认 ({{ overview?.candidates.length || 0 }})
             </button>
             <button
               type="button"
-              class="chip"
+              class="seg-btn"
               :class="{ active: leftTab === 'inbox' }"
-              data-tip="攒满 4 条自动提炼，也可点右上角立即提炼"
+              data-tip="攒满自动提炼，也可点右上角立即提炼"
               @click="leftTab = 'inbox'"
             >
-              待提炼对话 ({{ overview?.totalPendingCount || 0 }})
+              待提炼 ({{ overview?.totalPendingCount || 0 }})
             </button>
             <button
               type="button"
-              class="chip"
+              class="seg-btn"
               :class="{ active: leftTab === 'excluded' }"
-              data-tip="这些项目下的对话不会记录习惯"
+              data-tip="不参与画像学习的忽略目录"
               @click="leftTab = 'excluded'"
             >
-              不学习的目录 ({{ overview?.config.excludedWorkspaces.length || 0 }})
+              忽略 ({{ overview?.config.excludedWorkspaces.length || 0 }})
             </button>
           </div>
           <div v-if="leftTab === 'candidates'" class="persona-head-actions">
-            <button type="button" class="btn btn-sm" @click="obsRawEdit = !obsRawEdit">
+            <button
+              type="button"
+              class="btn btn-sm persona-head-btn"
+              data-tip="直接编辑 OBSERVATIONS.md 原始文件"
+              @click="obsRawEdit = !obsRawEdit"
+            >
               <LineIcon name="edit" :size="12" />
-              <span>{{ obsRawEdit ? '卡片视图' : '编辑 OBSERVATIONS.md' }}</span>
+              <span>{{ obsRawEdit ? '卡片视图' : '编辑源码' }}</span>
             </button>
           </div>
           <div v-else-if="leftTab === 'inbox'" class="persona-head-actions">
             <button
               type="button"
-              class="btn btn-sm persona-compact-btn"
+              class="btn btn-sm persona-head-btn"
               :disabled="syncingSessions"
               data-tip="增量采集多 Agent 本地对话"
               @click="syncSessionsManual"
@@ -337,7 +342,7 @@
             <button
               v-if="(overview?.totalPendingCount || 0) > 0"
               type="button"
-              class="btn btn-sm persona-compact-btn"
+              class="btn btn-sm persona-head-btn"
               @click="clearInboxAll"
             >
               清空队列
@@ -366,9 +371,13 @@
                 :class="{ 'is-highlighted': highlightedItemId === c.id }"
               >
                 <div class="persona-item-top">
-                  <span class="tag-pill">{{ formatDimension(c.dimension) }}</span>
-                  <span class="badge">{{ c.scope || 'global' }}</span>
-                  <span class="meta-line" style="margin-top: 0; margin-left: auto">命中 {{ c.hits }} 次</span>
+                  <div class="persona-rule-tags">
+                    <span class="tag-pill">{{ formatDimension(c.dimension) }}</span>
+                    <span class="badge">{{ c.scope || 'global' }}</span>
+                  </div>
+                  <div class="persona-rule-card-actions">
+                    <span class="persona-hit-count">命中 {{ c.hits }} 次</span>
+                  </div>
                 </div>
                 <div class="persona-item-rule">{{ c.rule }}</div>
                 <div v-if="c.evidence" class="meta-line" style="margin-top: 4px">依据：{{ c.evidence }}</div>
@@ -402,31 +411,34 @@
             <div v-if="(overview?.totalPendingCount || 0) > 0" class="persona-card-list">
               <div v-for="turn in overview?.dialogueTurns || []" :key="turn.turnId" class="persona-item-card">
                 <div class="persona-item-top">
-                  <span class="tag-pill">对话问答流</span>
-                  <span v-if="turn.workspaceLabel" class="badge">{{ turn.workspaceLabel }}</span>
-                  <span v-if="turn.sourceAgent" class="badge persona-agent-badge">
-                    {{ formatSourceAgent(turn.sourceAgent) }}
-                  </span>
-                  <button
-                    v-if="turn.attachments && turn.attachments.length > 0"
-                    type="button"
-                    class="badge badge-clickable"
-                    title="点击查看截图附件"
-                    @click="openAttachmentPreview(turn.attachments, 0)"
-                  >
-                    <LineIcon name="file-image" :size="11" />
-                    <span>查看截图 ({{ turn.attachments.length }})</span>
-                  </button>
-                  <span v-else-if="turn.hasAttachment" class="badge" title="旧记录未保存原图副本">含截图/附件</span>
-                  <button
-                    type="button"
-                    class="btn btn-sm btn-icon-only"
-                    style="margin-left: auto"
-                    title="移除该轮对话"
-                    @click="removeDialogueTurn(turn.turnId)"
-                  >
-                    <LineIcon name="trash" :size="12" />
-                  </button>
+                  <div class="persona-rule-tags">
+                    <span class="tag-pill">对话问答流</span>
+                    <span v-if="turn.workspaceLabel" class="badge">{{ turn.workspaceLabel }}</span>
+                    <span v-if="turn.sourceAgent" class="badge persona-agent-badge">
+                      {{ formatSourceAgent(turn.sourceAgent) }}
+                    </span>
+                    <button
+                      v-if="turn.attachments && turn.attachments.length > 0"
+                      type="button"
+                      class="badge badge-clickable"
+                      title="点击查看截图附件"
+                      @click="openAttachmentPreview(turn.attachments, 0)"
+                    >
+                      <LineIcon name="file-image" :size="11" />
+                      <span>查看截图 ({{ turn.attachments.length }})</span>
+                    </button>
+                    <span v-else-if="turn.hasAttachment" class="badge" title="旧记录未保存原图副本">含截图/附件</span>
+                  </div>
+                  <div class="persona-rule-card-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-icon-only persona-card-icon-btn"
+                      data-tip="移除该轮对话"
+                      @click="removeDialogueTurn(turn.turnId)"
+                    >
+                      <LineIcon name="trash" :size="12" />
+                    </button>
+                  </div>
                 </div>
                 <div class="persona-item-rule">{{ turn.userQuery }}</div>
                 <div v-if="turn.attachments && turn.attachments.length > 0" class="persona-turn-thumbs">
@@ -457,18 +469,21 @@
 
               <div v-for="item in overview?.inboxItems || []" :key="item.id" class="persona-item-card">
                 <div class="persona-item-top">
-                  <span class="tag-pill">{{ formatSignalType(item.signalType) }}</span>
-                  <span class="badge">{{ formatDimension(item.dimension) }}</span>
-                  <span v-if="item.workspaceLabel" class="meta-line" style="margin-top: 0">{{ item.workspaceLabel }}</span>
-                  <button
-                    type="button"
-                    class="btn btn-sm btn-icon-only"
-                    style="margin-left: auto"
-                    title="移除该切片"
-                    @click="removeInboxItem(item.id)"
-                  >
-                    <LineIcon name="trash" :size="12" />
-                  </button>
+                  <div class="persona-rule-tags">
+                    <span class="tag-pill">{{ formatSignalType(item.signalType) }}</span>
+                    <span class="badge">{{ formatDimension(item.dimension) }}</span>
+                    <span v-if="item.workspaceLabel" class="meta-line" style="margin-top: 0">{{ item.workspaceLabel }}</span>
+                  </div>
+                  <div class="persona-rule-card-actions">
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-icon-only persona-card-icon-btn"
+                      data-tip="移除该切片"
+                      @click="removeInboxItem(item.id)"
+                    >
+                      <LineIcon name="trash" :size="12" />
+                    </button>
+                  </div>
                 </div>
                 <div class="persona-item-rule">{{ item.scene }}</div>
                 <div v-if="item.userQuote" class="meta-line" style="margin-top: 4px">摘录：{{ item.userQuote }}</div>
@@ -534,8 +549,8 @@
       <!-- 右栏：长期画像 2.0 (规则视图 / AI 视角模拟 / 白盒 Markdown) -->
       <section class="persona-pane">
         <div class="persona-pane-head">
-          <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap">
-            <strong style="font-size: 13.5px">长期画像 (PROFILE.md)</strong>
+          <div class="persona-pane-title-group">
+            <strong style="font-size: 13.5px; white-space: nowrap">长期画像 (PROFILE.md)</strong>
             <span class="badge" :data-tip="headerBadgeTip">
               常驻 {{ l0Preview?.l0Count ?? overview?.coreBulletCount ?? 0 }} 条 · 总库
               {{ overview?.coreBulletCount || 0 }} / {{ overview?.maxProfileCapacity || 48 }} 条 · 约
@@ -545,8 +560,8 @@
               v-if="syncedRuleLabel"
               type="button"
               class="persona-sync-jump-pill"
-              data-tip="前往「Agent 规则」查看各端规则并切换同步"
-              @click="$emit('jump-agents')"
+              data-tip="前往「Agent 规则」直达对应客户端校验同步内容"
+              @click="jumpToSyncedAgent"
             >
               {{ syncedRuleLabel }} →
             </button>
@@ -554,7 +569,7 @@
           <div class="persona-head-actions">
             <button
               type="button"
-              class="btn btn-sm persona-compact-btn"
+              class="btn btn-sm persona-head-btn"
               :class="{ 'btn-primary': addingRule }"
               data-tip="直接添加长期习惯并热同步各端"
               @click="toggleAddRuleForm"
@@ -562,10 +577,10 @@
               <LineIcon name="plus" :size="13" />
               <span>新增规则</span>
             </button>
-            <div class="chips" style="margin-top: 0">
+            <div class="seg-group persona-seg-group" role="tablist" aria-label="长期画像视图">
               <button
                 type="button"
-                class="chip"
+                class="seg-btn"
                 :class="{ active: rightViewMode === 'rules' }"
                 data-tip="结构化查看每条习惯、置顶常驻层并核对正反例"
                 @click="rightViewMode = 'rules'"
@@ -574,7 +589,7 @@
               </button>
               <button
                 type="button"
-                class="chip"
+                class="seg-btn"
                 :class="{ active: rightViewMode === 'ai' }"
                 data-tip="模拟 AI 在真实提问下实际收到的分层画像上下文"
                 @click="switchToAiView"
@@ -583,7 +598,7 @@
               </button>
               <button
                 type="button"
-                class="chip"
+                class="seg-btn"
                 :class="{ active: rightViewMode === 'markdown' }"
                 data-tip="直接查看或手改原始 PROFILE.md 文件"
                 @click="rightViewMode = 'markdown'"
@@ -593,7 +608,7 @@
             </div>
             <button
               type="button"
-              class="btn btn-sm btn-icon-only"
+              class="btn btn-sm btn-icon-only persona-head-btn"
               data-tip="打开本地画像数据目录"
               @click="openDataFolder"
             >
@@ -763,9 +778,54 @@
                       </div>
                     </form>
                     <template v-else>
-                      <div class="persona-item-top">
-                        <span class="tag-pill">{{ formatScopeLabel(item.scope) }}</span>
-                        <span v-if="item.when" class="badge">{{ item.when }}</span>
+                      <div class="persona-item-top persona-rule-top">
+                        <div class="persona-rule-tags">
+                          <span class="tag-pill">{{ formatScopeLabel(item.scope) }}</span>
+                          <span v-if="item.when" class="badge persona-when-badge" :title="item.when">{{ item.when }}</span>
+                          <span
+                            v-if="item.inL0 && !item.pinned"
+                            class="badge persona-l0-badge"
+                            data-tip="全局高频规则，已自动纳入 AGENTS.md 常驻同步"
+                          >
+                            常驻
+                          </span>
+                        </div>
+                        <div class="persona-rule-card-actions">
+                          <span class="persona-hit-count">命中 {{ item.hits }}</span>
+                          <button
+                            type="button"
+                            class="btn btn-sm persona-pin-btn"
+                            :class="{ 'btn-primary': item.pinned }"
+                            :data-tip="
+                              item.pinned
+                                ? '已锁定在 AGENTS.md 常驻同步，点击取消置顶'
+                                : '置顶后将直接写入 AGENTS.md 常驻同步'
+                            "
+                            @click="togglePinRule(item.id)"
+                          >
+                            {{ item.pinned ? '已置顶' : '置顶' }}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-sm btn-icon-only persona-card-icon-btn"
+                            data-tip="编辑该条规则"
+                            @click="startEditRule(item)"
+                          >
+                            <LineIcon name="edit" :size="12" />
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-sm btn-icon-only persona-card-icon-btn"
+                            data-tip="删除该条习惯规则"
+                            @click="removeProfileRule(item.id)"
+                          >
+                            <LineIcon name="trash" :size="12" />
+                          </button>
+                        </div>
+                      </div>
+                      <div class="persona-item-rule">{{ item.rule }}</div>
+                      <div v-if="item.dont || item.noteRef" class="persona-rule-foot">
+                        <span v-if="item.dont" class="persona-rule-dont">禁：{{ item.dont }}</span>
                         <button
                           v-if="item.noteRef"
                           type="button"
@@ -775,37 +835,7 @@
                         >
                           <span>{{ item.noteRef }} →</span>
                         </button>
-                        <div class="persona-rule-card-actions">
-                          <span class="meta-line" style="margin-top: 0">命中 {{ item.hits }}</span>
-                          <button
-                            type="button"
-                            class="btn btn-sm persona-pin-btn"
-                            :class="{ 'btn-primary': item.pinned }"
-                            data-tip="锁定在常驻底线层，每次对话必生效且永不淘汰"
-                            @click="togglePinRule(item.id)"
-                          >
-                            {{ item.pinned ? '已置顶' : '置顶常驻' }}
-                          </button>
-                          <button
-                            type="button"
-                            class="btn btn-sm btn-icon-only"
-                            data-tip="编辑该条规则"
-                            @click="startEditRule(item)"
-                          >
-                            <LineIcon name="edit" :size="12" />
-                          </button>
-                          <button
-                            type="button"
-                            class="btn btn-sm btn-icon-only"
-                            data-tip="删除该条习惯规则"
-                            @click="removeProfileRule(item.id)"
-                          >
-                            <LineIcon name="trash" :size="12" />
-                          </button>
-                        </div>
                       </div>
-                      <div class="persona-item-rule">{{ item.rule }}</div>
-                      <div v-if="item.dont" class="persona-rule-dont">禁：{{ item.dont }}</div>
                     </template>
                   </div>
                 </div>
@@ -927,7 +957,7 @@ const emit = defineEmits<{
   (e: "refresh-status"): void;
   (e: "jump-ai"): void;
   (e: "jump-note", id: string): void;
-  (e: "jump-agents"): void;
+  (e: "jump-agents", agentId?: string): void;
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
@@ -1050,6 +1080,22 @@ const syncedRuleLabel = computed(() => {
   const match = synced[0].label.match(/\(([^)]+)\)/);
   return `已同步 ${match ? match[1] : synced[0].label}`;
 });
+
+function jumpToSyncedAgent() {
+  const synced = (overview.value?.syncedRuleFiles || []).filter((f) => f.synced);
+  const firstPath = (synced[0]?.path || "").replace(/\\/g, "/").toLowerCase();
+  let agentId: string | undefined;
+  if (firstPath.includes("plugins/myvibe")) {
+    agentId = "antigravity-plugin";
+  } else if (firstPath.includes("/.gemini/")) {
+    agentId = "gemini-global";
+  } else if (firstPath.includes("/.dsh/")) {
+    agentId = "deepseek-harness";
+  } else if (firstPath.includes("/.claude/")) {
+    agentId = "claude-code";
+  }
+  emit("jump-agents", agentId);
+}
 
 const headerBadgeTip = computed(() => {
   const synced = (overview.value?.syncedRuleFiles || []).filter((f) => f.synced);
@@ -1819,10 +1865,49 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.persona-compact-btn {
+.persona-compact-btn,
+.persona-head-btn {
   height: 28px;
   padding: 0 9px;
   font-size: 12px;
+}
+
+.persona-head-btn.btn-icon-only {
+  width: 28px;
+  padding: 0;
+}
+
+.persona-seg-group {
+  height: 28px;
+  padding: 2px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+
+.persona-seg-group .seg-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.persona-pane-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+@container (max-width: 640px) {
+  .persona-pane-head {
+    align-items: flex-start;
+  }
+  .persona-pane-title-group,
+  .persona-head-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
 }
 
 .persona-rules-view {
@@ -1840,29 +1925,96 @@ onBeforeUnmount(() => {
 }
 
 .persona-item-top {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.persona-rule-tags {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
+  min-height: 24px;
 }
 
-.persona-note-pill {
-  height: 20px;
-  padding: 0 7px;
-  font-size: 11px;
-  max-width: 190px;
+.persona-when-badge,
+.persona-l0-badge {
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
 }
 
-.persona-note-pill > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.persona-l0-badge {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+  font-weight: 600;
 }
 
 .persona-rule-card-actions {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
+  align-self: flex-start;
+  min-height: 24px;
+}
+
+.persona-hit-count {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+}
+
+.persona-pin-btn {
+  height: 24px !important;
+  padding: 0 8px !important;
+  font-size: 11.5px !important;
+  line-height: 1 !important;
+  border-radius: 6px !important;
+}
+
+.persona-card-icon-btn {
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+}
+
+.persona-rule-foot {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.persona-rule-foot .persona-rule-dont {
+  margin-top: 0;
+}
+
+.persona-note-pill {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.persona-note-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @container (max-width: 430px) {

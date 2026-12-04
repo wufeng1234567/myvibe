@@ -249,13 +249,13 @@ function buildBuiltinSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
     },
     {
       id: "gemini-global",
-      name: "Antigravity / Gemini CLI",
+      name: "Gemini CLI · 全局",
       clientDir: path.join(home, ".gemini"),
       filePath: path.join(home, ".gemini", "AGENTS.md"),
       editable: true,
       syncSupported: true,
       detectedForms: geminiForms,
-      scopeNote: "~/.gemini 用户级全局 AGENTS.md（与 GEMINI.md 同级）"
+      scopeNote: "~/.gemini/AGENTS.md 用户级全局指令（如需在 AGY 顶栏全局规则面板同步显示，可开启此项同步）"
     },
     {
       id: "claude-code",

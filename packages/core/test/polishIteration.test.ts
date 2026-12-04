@@ -9,8 +9,10 @@ import {
   ensureDataRepoGitignore,
   getBrick,
   getBrickOriginStatus,
+  getPersonaOverview,
   getVaultRelativeImageAsset,
   ingestVaultFile,
+  inspectSyncedRuleFiles,
   listAgentGlobalRuleFiles,
   listAllDiscoveredProjectRuleFiles,
   listRuleFileBackups,
@@ -24,7 +26,9 @@ import {
   PERSONA_SYNC_END,
   saveAgentGlobalRuleFile,
   savePersonaConfig,
-  savePersonaMarkdown
+  savePersonaMarkdown,
+  togglePersonaRulePin,
+  upsertPersonaProfileRule
 } from "../src/index.js";
 import { LOCAL_MACHINE_IGNORED_FILES } from "../src/bricks/repoCommon.js";
 
@@ -365,5 +369,57 @@ describe("polish iteration: relative image asset resolution", () => {
 
     const blockedScheme = getVaultRelativeImageAsset(root, asset.id, "file:///C:/secret.png");
     assert.equal(blockedScheme.exists, false);
+  });
+});
+
+describe("polish iteration: persona sync parity and self-healing", () => {
+  it("syncs rule mutations in real time, marks inL0 entries, and self-heals drifted AGENTS.md blocks", () => {
+    const root = makeTempDir("myvibe-persona-parity-root-");
+    const targetDir = makeTempDir("myvibe-persona-parity-agy-");
+    const targetAgentsPath = path.join(targetDir, "AGENTS.md");
+    fs.writeFileSync(
+      targetAgentsPath,
+      `<!-- BEGIN myvibe-rule -->\n# Header\n<!-- END myvibe-rule -->\n`,
+      "utf8"
+    );
+
+    setupPersona(root);
+    savePersonaConfig(root, { syncRuleTargets: [targetAgentsPath] });
+
+    const addedOv = upsertPersonaProfileRule(root, {
+      dimension: "workflow",
+      scope: "global",
+      rule: "每次新增校验规则必须附带回归单测",
+      pinned: true
+    });
+    const addedItem = addedOv.profileItems.find((i) => i.rule.includes("回归单测"));
+    assert.ok(addedItem);
+    assert.equal(addedItem.inL0, true);
+    assert.equal(addedItem.pinned, true);
+
+    const afterAddAgents = fs.readFileSync(targetAgentsPath, "utf8");
+    assert.ok(afterAddAgents.includes("每次新增校验规则必须附带回归单测"));
+    assert.deepEqual(
+      inspectSyncedRuleFiles(root).map((t) => ({ synced: t.synced, changed: t.changed })),
+      [{ synced: true, changed: false }]
+    );
+
+    // 取消置顶应立即热更新目标文件，且若外部篡改造成漂移，getPersonaOverview 应准确检出并自愈
+    const unpinnedOv = togglePersonaRulePin(root, addedItem.id);
+    const unpinnedItem = unpinnedOv.profileItems.find((i) => i.id === addedItem.id);
+    assert.equal(unpinnedItem?.pinned, undefined);
+
+    const stale = afterAddAgents.replace("界面文案删繁就简", "过期旧规则文案");
+    fs.writeFileSync(targetAgentsPath, stale, "utf8");
+    const drifted = inspectSyncedRuleFiles(root);
+    assert.equal(drifted[0]?.synced, false);
+    assert.equal(drifted[0]?.changed, true);
+
+    const healedOv = getPersonaOverview(root);
+    assert.equal(healedOv.syncedRuleFiles?.[0]?.synced, true);
+    assert.equal(healedOv.syncedRuleFiles?.[0]?.changed, false);
+    const healedAgents = fs.readFileSync(targetAgentsPath, "utf8");
+    assert.ok(healedAgents.includes("界面文案删繁就简"));
+    assert.ok(!healedAgents.includes("过期旧规则文案"));
   });
 });

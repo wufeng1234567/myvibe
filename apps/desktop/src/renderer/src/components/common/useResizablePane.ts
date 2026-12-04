@@ -4,7 +4,43 @@
  * - 拖拽态为 body 挂载 `mv-global-col-resizing`，锁定全局光标与禁用文本选中并屏蔽内嵌 iframe/embed 指针吞噬
  * - 仅在松手（pointerup / pointercancel）或复位时写入一次 localStorage 并派发一次 window resize 事件
  */
-import { isRef, onBeforeUnmount, ref, type Ref } from "vue";
+import { isRef, onBeforeUnmount, onMounted, ref, type Ref } from "vue";
+
+export const LAYOUT_RESET_DOM_EVENT = "myvibe:reset-layout-proportions";
+const activePaneResetters = new Set<() => void>();
+
+/** 一键清空侧栏与所有分栏拖拽持久化宽度，并立刻还原为默认布局比例 */
+export function resetAllLayoutProportions(): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (
+          key === "myvibe:sidebar-width" ||
+          key === "myvibe:sidebar-collapsed" ||
+          key?.startsWith("myvibe:pane-width:")
+        ) {
+          toRemove.push(key);
+        }
+      }
+      for (const k of toRemove) {
+        window.localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // 忽略本地存储清理异常
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(LAYOUT_RESET_DOM_EVENT));
+  }
+  for (const resetFn of activePaneResetters) {
+    resetFn();
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("resize"));
+  }
+}
 
 export interface ResizablePaneOptions {
   /** localStorage 持久化键名 */
@@ -235,8 +271,8 @@ export function useResizablePane(options: ResizablePaneOptions) {
     window.dispatchEvent(new Event("resize"));
   }
 
-  function resetWidth(fallbackParent?: HTMLElement | null): void {
-    if (isDisabled()) return;
+  function resetWidth(fallbackParent?: HTMLElement | null, force = false): void {
+    if (!force && isDisabled()) return;
     const host = resolveHost(fallbackParent);
     width.value = defaultWidth;
     if (clearVarOnReset) {
@@ -251,7 +287,16 @@ export function useResizablePane(options: ResizablePaneOptions) {
     window.dispatchEvent(new Event("resize"));
   }
 
+  const forceResetFromGlobal = () => {
+    resetWidth(undefined, true);
+  };
+
+  onMounted(() => {
+    activePaneResetters.add(forceResetFromGlobal);
+  });
+
   onBeforeUnmount(() => {
+    activePaneResetters.delete(forceResetFromGlobal);
     activeCleanup?.();
     document.body?.classList.remove(GLOBAL_RESIZING_BODY_CLASS);
   });

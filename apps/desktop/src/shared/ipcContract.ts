@@ -159,6 +159,7 @@ export const IPC_CHANNELS = {
 export const VAULT_AUTO_SYNCED_EVENT = "vault:autoSynced";
 export const PERSONA_UPDATED_EVENT = "persona:updated";
 export const PERSONA_REFLECT_PROGRESS_EVENT = "persona:reflectProgress";
+export const WINDOW_RESET_LAYOUT_EVENT = "window:reset-layout";
 
 export type AppMenuKey = "app" | "edit" | "view";
 

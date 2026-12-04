@@ -534,6 +534,8 @@ export interface PersonaProfileItem {
   updatedAt?: string;
   /** 关联的深度经验笔记 ID（如 "prefs/collapsible-disclosure-ux"） */
   noteRef?: string;
+  /** 是否当前处于常驻底线层 L0（直接写入全局 AGENTS.md） */
+  inL0?: boolean;
 }
 
 /** 分层按需编译后的 AI 画像上下文结果（L0 常驻底线 + L1 任务/技术栈动态召回 + L2 深度笔记互链） */

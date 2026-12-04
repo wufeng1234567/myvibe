@@ -680,7 +680,7 @@ import type {
   ProjectAgentRuleEntry,
   ProjectRuleFileKey
 } from "@myvibe/core";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { getBuiltinAgentIconDataUrl } from "../utils/agentBrandMarks.js";
 import {
@@ -1849,11 +1849,13 @@ useActiveDomListeners(() => {
   };
 });
 
+let skipFirstActivation = true;
+
 onMounted(() => {
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
     if (editing.value) return;
     if (scopeMode.value === "global") {
-      void loadEntries(true);
+      void loadEntries(true, true);
     } else if (selectedRepoPath.value) {
       void loadProjectEntries(selectedRepoPath.value, true);
     }
@@ -1862,6 +1864,20 @@ onMounted(() => {
     void initProjectScope();
   }
   void loadEntries(true);
+});
+
+// KeepAlive 切回本页时强制绕过 SWR 读盘，确保展示最新热同步内容
+onActivated(() => {
+  if (skipFirstActivation) {
+    skipFirstActivation = false;
+    return;
+  }
+  if (editing.value) return;
+  if (scopeMode.value === "global") {
+    void loadEntries(true, true);
+  } else if (selectedRepoPath.value) {
+    void loadProjectEntries(selectedRepoPath.value, true);
+  }
 });
 
 onBeforeUnmount(() => {

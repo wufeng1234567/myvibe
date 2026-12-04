@@ -757,7 +757,13 @@ export function getPersonaOverview(root: string): PersonaOverview {
     pendingCount: totalPendingCount
   };
   const coreEntries = parseProfileEntries(profileMarkdown);
+  const l0Selection = selectL0CharterBuckets(coreEntries, 360);
   const l0Compiled = compilePersonaPrompt(root, { mode: "l0" });
+  let syncedRuleFiles = runPersonaInspectTargetsHook(root);
+  if (syncedRuleFiles.some((t) => t.changed)) {
+    notifyPersonaProfileWritten(root);
+    syncedRuleFiles = runPersonaInspectTargetsHook(root);
+  }
 
   return {
     config: getPersonaConfig(root),
@@ -770,12 +776,15 @@ export function getPersonaOverview(root: string): PersonaOverview {
     totalPendingCount,
     coreBulletCount: coreEntries.length,
     maxProfileCapacity: MAX_TOTAL_PROFILE_ENTRIES,
-    profileItems: coreEntries,
+    profileItems: coreEntries.map((item) => ({
+      ...item,
+      inL0: l0Selection.keptIds.has(item.id)
+    })),
     estimatedTokens: l0Compiled.estimatedTokens,
     profilePath,
     observationsPath,
     lastTrace: readPersonaLastTrace(root),
-    syncedRuleFiles: runPersonaInspectTargetsHook(root)
+    syncedRuleFiles
   };
 }
 
