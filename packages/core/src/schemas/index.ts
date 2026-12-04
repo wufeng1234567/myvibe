@@ -548,6 +548,27 @@ export interface PersonaRuleSyncReport {
   targets: PersonaRuleSyncTargetStatus[];
 }
 
+export interface AgentGlobalRuleEntry {
+  id: string;
+  name: string;
+  fileName: string;
+  filePath: string;
+  clientDir: string;
+  clientInstalled: boolean;
+  fileExists: boolean;
+  editable: boolean;
+  syncSupported: boolean;
+  syncEnabled: boolean;
+  hasSyncedBlock: boolean;
+  sizeBytes: number;
+  scopeNote: string;
+}
+
+export interface AgentGlobalRuleDetail {
+  entry: AgentGlobalRuleEntry;
+  content: string;
+}
+
 export interface PersonaConfig {
   enabled: boolean;
   mode: PersonaCaptureMode;

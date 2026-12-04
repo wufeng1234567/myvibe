@@ -4039,3 +4039,147 @@ mark.hl-mark.is-current {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.persona-agents-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+
+.persona-agent-list {
+  flex: none;
+  max-height: 196px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.persona-agent-list:hover {
+  scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
+}
+
+.persona-agent-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.persona-agent-list::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.persona-agent-list:hover::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+}
+
+.persona-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.persona-agent-row:hover {
+  background: var(--bg-hover);
+}
+
+.persona-agent-row.is-selected {
+  background: var(--bg-subtle);
+}
+
+.persona-agent-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  flex: none;
+  min-width: 118px;
+}
+
+.persona-agent-status {
+  flex: none;
+  font-size: 10.5px;
+}
+
+.persona-agent-status.is-synced {
+  background: var(--btn-ink);
+  border-color: var(--btn-ink);
+  color: #ffffff;
+}
+
+.persona-agent-status.is-existing {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.persona-agent-status.is-absent {
+  opacity: 0.6;
+}
+
+.persona-agent-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-family: Consolas, "Cascadia Code", monospace;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.persona-agent-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.persona-agent-editor {
+  flex: 1;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.persona-agent-editor-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.persona-agent-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.persona-agent-readonly {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+}
+
+.persona-inline-code {
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+}

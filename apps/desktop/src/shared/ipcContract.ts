@@ -3,6 +3,8 @@
  * 注意：仅允许 `import type` 引入 `@myvibe/core` 类型，避免预加载脚本打包阶段引入 Node 运行时依赖。
  */
 import type {
+  AgentGlobalRuleDetail,
+  AgentGlobalRuleEntry,
   AiGatewayConfig,
   ApplyBrickResult,
   BrickFileEntry,
@@ -90,6 +92,11 @@ export const IPC_CHANNELS = {
   PERSONA_TOGGLE_PIN: "persona:togglePin",
   PERSONA_DELETE_RULE: "persona:deleteRule",
   PERSONA_COMPILE_PREVIEW: "persona:compilePreview",
+  PERSONA_LIST_AGENT_RULES: "persona:listAgentRules",
+  PERSONA_READ_AGENT_RULE: "persona:readAgentRule",
+  PERSONA_SAVE_AGENT_RULE: "persona:saveAgentRule",
+  PERSONA_TOGGLE_AGENT_SYNC: "persona:toggleAgentSync",
+  PERSONA_REVEAL_AGENT_RULE: "persona:revealAgentRule",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -378,6 +385,30 @@ export interface IpcContract {
   [IPC_CHANNELS.PERSONA_COMPILE_PREVIEW]: {
     args: [opts: { intent?: string; cwd?: string; mode?: "l0" | "contextual" | "full" }];
     result: CompiledPersonaContext;
+  };
+  [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: {
+    args: [];
+    result: AgentGlobalRuleEntry[];
+  };
+  [IPC_CHANNELS.PERSONA_READ_AGENT_RULE]: {
+    args: [agentId: string];
+    result: AgentGlobalRuleDetail;
+  };
+  [IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE]: {
+    args: [payload: { agentId: string; content: string }];
+    result: AgentGlobalRuleDetail;
+  };
+  [IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC]: {
+    args: [payload: { agentId: string; enabled: boolean }];
+    result: {
+      entries: AgentGlobalRuleEntry[];
+      detail: AgentGlobalRuleDetail;
+      overview: PersonaOverview;
+    };
+  };
+  [IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE]: {
+    args: [agentId: string];
+    result: boolean;
   };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];

@@ -311,6 +311,15 @@ export function myvibeDevApiPlugin(): Plugin {
               core.deletePersonaProfileRule(root, itemId),
             [IPC_CHANNELS.PERSONA_COMPILE_PREVIEW]: (opts) =>
               core.compilePersonaPrompt(root, opts || {}),
+            [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: () =>
+              core.listAgentGlobalRuleFiles(root),
+            [IPC_CHANNELS.PERSONA_READ_AGENT_RULE]: (agentId) =>
+              core.readAgentGlobalRuleFile(root, agentId),
+            [IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE]: (payload) =>
+              core.saveAgentGlobalRuleFile(root, payload.agentId, payload.content),
+            [IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC]: (payload) =>
+              core.toggleAgentRuleSync(root, payload.agentId, payload.enabled),
+            [IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE]: () => false,
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,

@@ -185,9 +185,18 @@ export {
   buildPersonaSyncedRuleBlock,
   inspectSyncedRuleFiles,
   resolveDefaultSyncRuleTargets,
+  stripPersonaBlockFromMarkdown,
   syncPersonaBlockIntoMarkdown,
   syncPersonaToRuleFiles
 } from "./persona/personaSync.js";
+export {
+  listAgentGlobalRuleFiles,
+  readAgentGlobalRuleFile,
+  resolveAgentRuleEntry,
+  saveAgentGlobalRuleFile,
+  toggleAgentRuleSync,
+  type AgentRuleCatalogOptions
+} from "./persona/agentRuleCatalog.js";
 export {
   cleanUserQueryForTransport,
   clearAllPendingDialogueTurns,

@@ -145,6 +145,15 @@ const api = {
   compilePersonaPreview: (
     opts: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_COMPILE_PREVIEW>>[1]
   ) => invokeIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, opts),
+  listAgentRuleFiles: () => invokeIpc(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES),
+  readAgentRuleFile: (agentId: string) => invokeIpc(IPC_CHANNELS.PERSONA_READ_AGENT_RULE, agentId),
+  saveAgentRuleFile: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE, payload),
+  toggleAgentRuleSync: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC, payload),
+  revealAgentRuleFile: (agentId: string) => invokeIpc(IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE, agentId),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),

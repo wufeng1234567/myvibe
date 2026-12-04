@@ -182,7 +182,7 @@ export function getPersonaConfig(root: string): PersonaConfig {
       reflectionModel: String(parsed.reflectionModel || "").trim(),
       autoReflectThreshold: threshold,
       excludedWorkspaces: excluded,
-      ...(syncRuleTargets && syncRuleTargets.length > 0 ? { syncRuleTargets } : {}),
+      ...(syncRuleTargets !== undefined ? { syncRuleTargets } : {}),
       updatedAt: String(parsed.updatedAt || defaults.updatedAt)
     };
   } catch {
@@ -232,7 +232,7 @@ export function savePersonaConfig(root: string, patch: Partial<PersonaConfig>): 
         : current.reflectionModel,
     autoReflectThreshold: nextThreshold,
     excludedWorkspaces: nextExcluded,
-    ...(nextSyncTargets && nextSyncTargets.length > 0 ? { syncRuleTargets: nextSyncTargets } : {}),
+    ...(nextSyncTargets !== undefined ? { syncRuleTargets: nextSyncTargets } : {}),
     updatedAt: new Date().toISOString()
   };
 

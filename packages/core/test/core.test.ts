@@ -56,14 +56,17 @@ import {
   getPersonaOverview,
   ingestDialogueTurn,
   isFlashTierModel,
+  listAgentGlobalRuleFiles,
   listPendingDialogueBatches,
   logPersonaEditDiff,
   logPersonaObservation,
   PERSONA_SYNC_BEGIN,
   PERSONA_SYNC_END,
   promoteCandidateToProfile,
+  readAgentGlobalRuleFile,
   resolvePersonaAttachmentFile,
   runPersonaReflection,
+  saveAgentGlobalRuleFile,
   saveAiGatewayConfig,
   saveCompanionNote,
   saveCustomOpener,
@@ -76,6 +79,7 @@ import {
   searchVault,
   summarizeVaultFileWithAi,
   syncPersonaToRuleFiles,
+  toggleAgentRuleSync,
   togglePersonaRulePin
 } from "../src/index.js";
 
@@ -1979,6 +1983,84 @@ describe("@myvibe/core v0.1.0", () => {
     assert.equal(
       clearedContent,
       `${surroundingHead}${PERSONA_SYNC_BEGIN}\n${PERSONA_SYNC_END}\n${surroundingTail}`
+    );
+  });
+
+  it("discovers multi-agent global rule files, edits safely by agentId, and toggles per-agent persona sync cleanly", () => {
+    const root = makeTempDir("myvibe-agent-catalog-");
+    const homeDir = makeTempDir("myvibe-fake-home-");
+    const appDataDir = path.join(homeDir, "AppData", "Roaming");
+
+    // 模拟本机仅安装了 Antigravity 插件、WorkBuddy(含 USER.md) 与空目录 .claude
+    const pluginAgents = path.join(homeDir, ".gemini", "config", "plugins", "myvibe", "rules", "AGENTS.md");
+    fs.mkdirSync(path.dirname(pluginAgents), { recursive: true });
+    fs.writeFileSync(pluginAgents, "<!-- BEGIN myvibe-rule -->\n<!-- END myvibe-rule -->\n", "utf8");
+
+    const workbuddyUser = path.join(homeDir, ".workbuddy", "USER.md");
+    fs.mkdirSync(path.dirname(workbuddyUser), { recursive: true });
+    fs.writeFileSync(workbuddyUser, "# USER\n- Prefer Chinese replies\n", "utf8");
+
+    fs.mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+
+    savePersonaConfig(root, { enabled: true, mode: "auto" });
+    savePersonaMarkdown(
+      root,
+      "profile",
+      [
+        "# 开发者核心画像（PROFILE）",
+        "",
+        "## 高频雷区与禁忌",
+        '<!-- persona-rule:{"id":"rule-no-fluff","hits":5,"pinned":true} -->',
+        "- 界面文案删繁就简，去掉冗余说明"
+      ].join("\n")
+    );
+
+    const catalog = listAgentGlobalRuleFiles(root, { homeDir, appDataDir });
+    assert.equal(catalog.length, 12);
+
+    const pluginEntry = catalog.find((e) => e.id === "antigravity-plugin");
+    const wbEntry = catalog.find((e) => e.id === "workbuddy");
+    const claudeEntry = catalog.find((e) => e.id === "claude-code");
+    const codexEntry = catalog.find((e) => e.id === "codex");
+
+    assert.ok(pluginEntry && pluginEntry.syncEnabled && pluginEntry.fileExists);
+    assert.ok(wbEntry && wbEntry.clientInstalled && wbEntry.fileExists && !wbEntry.syncEnabled);
+    assert.ok(claudeEntry && claudeEntry.clientInstalled && !claudeEntry.fileExists);
+    assert.ok(codexEntry && !codexEntry.clientInstalled && !codexEntry.fileExists);
+
+    // 排序校验：已同步/已存在/已安装客户端应排在未安装客户端之前
+    const claudeIdx = catalog.findIndex((e) => e.id === "claude-code");
+    const codexIdx = catalog.findIndex((e) => e.id === "codex");
+    assert.ok(claudeIdx < codexIdx);
+
+    // 通过 agentId 直接创建并保存 Claude Code 全局 CLAUDE.md
+    const saved = saveAgentGlobalRuleFile(root, "claude-code", "# Claude Custom Rules\n- Always write clean TypeScript.\n", {
+      homeDir,
+      appDataDir
+    });
+    assert.equal(saved.entry.fileExists, true);
+    assert.ok(saved.content.includes("Always write clean TypeScript."));
+
+    // 开启 Claude Code 画像同步：保留原有内容并追加 L0 区块
+    const enabledRes = toggleAgentRuleSync(root, "claude-code", true, { homeDir, appDataDir });
+    assert.equal(enabledRes.detail.entry.syncEnabled, true);
+    assert.equal(enabledRes.detail.entry.hasSyncedBlock, true);
+    assert.ok(enabledRes.detail.content.includes("Always write clean TypeScript."));
+    assert.ok(enabledRes.detail.content.includes(PERSONA_SYNC_BEGIN));
+    assert.ok(enabledRes.detail.content.includes("界面文案删繁就简"));
+
+    // 关闭 Claude Code 画像同步：干净剥离同步区块且原内容完好无损
+    const disabledRes = toggleAgentRuleSync(root, "claude-code", false, { homeDir, appDataDir });
+    assert.equal(disabledRes.detail.entry.syncEnabled, false);
+    assert.equal(disabledRes.detail.entry.hasSyncedBlock, false);
+    assert.equal(disabledRes.detail.content, "# Claude Custom Rules\n- Always write clean TypeScript.\n");
+
+    // 验证 Cursor 内置数据库条目不可直接文本覆盖
+    const cursorRead = readAgentGlobalRuleFile(root, "cursor", { homeDir, appDataDir });
+    assert.equal(cursorRead.entry.editable, false);
+    assert.throws(
+      () => saveAgentGlobalRuleFile(root, "cursor", "invalid", { homeDir, appDataDir }),
+      /内置数据库/
     );
   });
 });

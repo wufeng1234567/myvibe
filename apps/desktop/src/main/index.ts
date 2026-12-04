@@ -4,6 +4,7 @@
  * 启动期对账 SQLite、配置中文原生菜单以及强类型混合全文/子串检索 IPC 通道。
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,7 @@ import {
   ingestVaultMixedPaths,
   invokeGatewayChat,
   listBricks,
+  listAgentGlobalRuleFiles,
   listCustomOpeners,
   listNotes,
   listVaultCustomFolders,
@@ -72,13 +74,16 @@ import {
   promoteCandidateToProfile,
   publishBrick,
   readFileChunk,
+  readAgentGlobalRuleFile,
   reconcileDiskAssetsToDb,
   refreshVaultHealth,
   relocateVaultFile,
   relocateVaultFileSmart,
   removeWatchedFolder,
+  resolveAgentRuleEntry,
   resolvePersonaAttachmentFile,
   runPersonaReflection,
+  saveAgentGlobalRuleFile,
   saveAiGatewayConfig,
   saveCompanionNote,
   saveCustomOpener,
@@ -91,6 +96,7 @@ import {
   startVaultFolderWatcher,
   summarizeVaultFileWithAi,
   syncPersonaToRuleFiles,
+  toggleAgentRuleSync,
   togglePersonaRulePin,
   type VaultAsset,
   type VaultFolderWatcherHandle
@@ -605,6 +611,32 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, (opts) =>
     compilePersonaPrompt(MYVIBE_HOME, opts || {})
   );
+  handleIpc(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES, () =>
+    listAgentGlobalRuleFiles(MYVIBE_HOME)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_READ_AGENT_RULE, (agentId) =>
+    readAgentGlobalRuleFile(MYVIBE_HOME, agentId)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE, (payload) =>
+    saveAgentGlobalRuleFile(MYVIBE_HOME, payload.agentId, payload.content)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC, (payload) =>
+    toggleAgentRuleSync(MYVIBE_HOME, payload.agentId, payload.enabled)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE, async (agentId) => {
+    const entry = resolveAgentRuleEntry(MYVIBE_HOME, agentId);
+    if (fs.existsSync(entry.filePath)) {
+      shell.showItemInFolder(entry.filePath);
+      return true;
+    }
+    const candidates = [path.dirname(entry.filePath), entry.clientDir, os.homedir()];
+    const existingDir = candidates.find((d) => fs.existsSync(d)) || os.homedir();
+    const err = await shell.openPath(existingDir);
+    if (err) {
+      throw new Error(`无法打开规则目录：${err}`);
+    }
+    return true;
+  });
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());

@@ -132,6 +132,25 @@ export function syncPersonaBlockIntoMarkdown(existingContent: string, block: str
 }
 
 /**
+ * 从目标规则文件正文中干净剥离 `<!-- BEGIN myvibe-persona-l0 -->...<!-- END myvibe-persona-l0 -->` 区块，
+ * 保留用户原有其余规则内容并整理多余空行。
+ */
+export function stripPersonaBlockFromMarkdown(existingContent: string): string {
+  const normalized = String(existingContent || "").replace(/\r\n/g, "\n");
+  const beginIdx = normalized.indexOf(PERSONA_SYNC_BEGIN);
+  const endIdx = normalized.indexOf(PERSONA_SYNC_END);
+  if (beginIdx < 0 || endIdx <= beginIdx) {
+    return normalized;
+  }
+  const before = normalized.slice(0, beginIdx).replace(/\n+$/, "");
+  const after = normalized.slice(endIdx + PERSONA_SYNC_END.length).replace(/^\n+/, "");
+  if (!before && !after) return "";
+  if (!before) return `${after}\n`.replace(/\n+$/, "\n");
+  if (!after) return `${before}\n`;
+  return `${before}\n\n${after}`.replace(/\n+$/, "\n");
+}
+
+/**
  * 解析当前环境允许同步的全局规则目标文件（优先显式参数 -> 用户配置 -> 宿主已存在规则文件）。
  */
 export function resolveDefaultSyncRuleTargets(
@@ -146,34 +165,38 @@ export function resolveDefaultSyncRuleTargets(
   }
 
   const cfg = getPersonaConfig(root);
-  if (Array.isArray(cfg.syncRuleTargets) && cfg.syncRuleTargets.length > 0) {
+  const isolated = isTestIsolatedEnvironment(root);
+
+  if (isolated) {
+    if (Array.isArray(cfg.syncRuleTargets)) {
+      const tmpPrefix = path.resolve(os.tmpdir()).toLowerCase();
+      return cfg.syncRuleTargets
+        .map((p) => String(p || "").trim())
+        .filter(Boolean)
+        .map((p) => path.resolve(p))
+        .filter((abs) => {
+          const low = abs.toLowerCase();
+          return low === tmpPrefix || low.startsWith(`${tmpPrefix}${path.sep}`);
+        })
+        .map((abs) => ({ path: abs, label: path.basename(abs) }));
+    }
+    return [];
+  }
+
+  if (Array.isArray(cfg.syncRuleTargets)) {
     return cfg.syncRuleTargets
       .map((p) => String(p || "").trim())
       .filter(Boolean)
       .map((p) => ({ path: path.resolve(p), label: path.basename(p) }));
   }
 
-  if (isTestIsolatedEnvironment(root)) {
-    return [];
-  }
-
   const home = os.homedir();
-  const candidates: Array<{ path: string; label: string }> = [
-    {
-      path: path.join(home, ".gemini", "config", "plugins", "myvibe", "rules", "AGENTS.md"),
-      label: "Antigravity (AGENTS.md)"
-    },
-    {
-      path: path.join(home, ".claude", "CLAUDE.md"),
-      label: "Claude Code (CLAUDE.md)"
-    },
-    {
-      path: path.join(home, ".codex", "AGENTS.md"),
-      label: "Codex (AGENTS.md)"
-    }
-  ];
+  const defaultPluginRule = {
+    path: path.join(home, ".gemini", "config", "plugins", "myvibe", "rules", "AGENTS.md"),
+    label: "Antigravity (AGENTS.md)"
+  };
 
-  return candidates.filter((c) => fs.existsSync(c.path));
+  return fs.existsSync(defaultPluginRule.path) ? [defaultPluginRule] : [];
 }
 
 /**

@@ -489,7 +489,7 @@
               常驻 {{ l0Preview?.l0Count ?? overview?.coreBulletCount ?? 0 }} 条 · 总库
               {{ overview?.coreBulletCount || 0 }} / {{ overview?.maxProfileCapacity || 48 }} 条 · 约
               {{ l0Preview?.estimatedTokens ?? overview?.estimatedTokens ?? 0 }} tok
-              <template v-if="hasSyncedRules"> · 已同步 AGENTS.md</template>
+              <template v-if="syncedRuleLabel"> · {{ syncedRuleLabel }}</template>
             </span>
           </div>
           <div class="persona-head-actions">
@@ -520,6 +520,15 @@
                 @click="rightViewMode = 'markdown'"
               >
                 Markdown
+              </button>
+              <button
+                type="button"
+                class="chip"
+                :class="{ active: rightViewMode === 'agents' }"
+                data-tip="查看各家 AI 客户端全局规则存放路径并直接修改"
+                @click="switchToAgentsView"
+              >
+                各端规则
               </button>
             </div>
             <button
@@ -648,7 +657,7 @@
           </div>
 
           <!-- 视图 3：白盒 Markdown 原始编辑 -->
-          <div v-else class="persona-raw-wrap">
+          <div v-else-if="rightViewMode === 'markdown'" class="persona-raw-wrap">
             <textarea v-model="profileMarkdownDraft" class="textarea persona-raw-textarea" />
             <div class="persona-raw-footer">
               <span class="meta-line" style="margin-top: 0">
@@ -657,6 +666,128 @@
               <button type="button" class="btn btn-primary btn-sm" :disabled="savingMd" @click="saveProfileMd">
                 保存 PROFILE.md
               </button>
+            </div>
+          </div>
+
+          <!-- 视图 4：各家 AI 客户端全局规则文件路径、直编与按端同步 -->
+          <div v-else class="persona-agents-view">
+            <div class="persona-agent-list">
+              <div
+                v-for="entry in agentRuleEntries"
+                :key="entry.id"
+                role="button"
+                tabindex="0"
+                class="persona-agent-row"
+                :class="{ 'is-selected': selectedAgentId === entry.id }"
+                @click="selectAgentRule(entry.id)"
+                @keydown.enter.prevent="selectAgentRule(entry.id)"
+              >
+                <span class="persona-agent-name">{{ entry.name }}</span>
+                <span
+                  class="badge persona-agent-status"
+                  :class="agentStatusClass(entry)"
+                >
+                  {{ agentStatusLabel(entry) }}
+                </span>
+                <span class="persona-agent-path" :title="entry.filePath">{{ entry.filePath }}</span>
+                <div class="persona-agent-row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-icon-only"
+                    data-tip="复制规则文件路径"
+                    @click.stop="copyAgentPath(entry.filePath)"
+                  >
+                    <LineIcon name="clipboard" :size="12" />
+                  </button>
+                  <button
+                    v-if="isElectron"
+                    type="button"
+                    class="btn btn-sm btn-icon-only"
+                    data-tip="在资源管理器中定位"
+                    @click.stop="revealAgentRule(entry.id)"
+                  >
+                    <LineIcon name="folder-open" :size="12" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="selectedAgentEntry" class="persona-agent-editor">
+              <div class="persona-agent-editor-head">
+                <div style="min-width: 0; flex: 1">
+                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                    <strong style="font-size: 13px">{{ selectedAgentEntry.name }}</strong>
+                    <span class="meta-line" style="margin-top: 0">{{ selectedAgentEntry.fileName }}</span>
+                  </div>
+                  <div class="meta-line" style="margin-top: 2px">{{ selectedAgentEntry.scopeNote }}</div>
+                </div>
+                <div class="persona-agent-editor-actions">
+                  <button
+                    v-if="selectedAgentEntry.syncSupported"
+                    type="button"
+                    class="btn btn-sm"
+                    :class="{ 'btn-primary': selectedAgentEntry.syncEnabled }"
+                    :disabled="togglingAgentSync"
+                    data-tip="将拾叶常驻画像自动热同步至该客户端规则文件，保留原有内容"
+                    @click="toggleSelectedAgentSync"
+                  >
+                    {{ selectedAgentEntry.syncEnabled ? '已开启画像同步' : '同步我的画像' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-tip="复制该规则文件完整路径"
+                    @click="copyAgentPath(selectedAgentEntry.filePath)"
+                  >
+                    复制路径
+                  </button>
+                  <button
+                    v-if="isElectron"
+                    type="button"
+                    class="btn btn-sm"
+                    data-tip="打开所在目录"
+                    @click="revealAgentRule(selectedAgentEntry.id)"
+                  >
+                    打开目录
+                  </button>
+                  <button
+                    v-if="selectedAgentEntry.editable"
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="savingAgentRule"
+                    data-tip="保存内容到磁盘 (Ctrl+S)"
+                    @click="saveSelectedAgentRule"
+                  >
+                    {{ selectedAgentEntry.fileExists ? '保存修改' : '创建并保存' }}
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                v-if="selectedAgentEntry.editable"
+                v-model="agentRuleDraft"
+                class="textarea persona-raw-textarea"
+                :placeholder="
+                  selectedAgentEntry.fileExists
+                    ? '文件内容为空，可直接输入全局规则…'
+                    : '该规则文件尚未创建，输入内容后点右上角「创建并保存」即可生成…'
+                "
+              />
+
+              <div v-else class="persona-agent-readonly">
+                <div class="meta-line" style="margin-top: 0">
+                  存放位置：<code class="persona-inline-code">{{ selectedAgentEntry.filePath }}</code>
+                </div>
+                <div class="meta-line" style="margin-top: 6px">
+                  Cursor 将全局 User Rules 保存在客户端内部 SQLite（<code>state.vscdb</code>，可通过 Cursor Settings → Rules 查看与修改）；项目级规则位于仓库目录 <code>.cursor/rules/*.mdc</code>。
+                </div>
+                <div style="margin-top: 12px">
+                  <button type="button" class="btn btn-primary btn-sm" @click="copyL0CharterForCursor">
+                    <LineIcon name="clipboard" :size="13" />
+                    <span>复制常驻画像规则</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -740,6 +871,7 @@
  * - 展示待反刍队列、网关报错排障告警与白盒 Markdown（PROFILE.md / OBSERVATIONS.md）直编
  */
 import type {
+  AgentGlobalRuleEntry,
   AiGatewayConfig,
   CompiledPersonaContext,
   DiscoveredGitRepo,
@@ -801,10 +933,15 @@ watch(
   { immediate: true, deep: true }
 );
 const leftTab = ref<"candidates" | "inbox" | "excluded">("candidates");
-const rightViewMode = ref<"rules" | "ai" | "markdown">("rules");
+const rightViewMode = ref<"rules" | "ai" | "markdown" | "agents">("rules");
 const obsRawEdit = ref(false);
 const profileMarkdownDraft = ref("");
 const obsMarkdownDraft = ref("");
+const agentRuleEntries = ref<AgentGlobalRuleEntry[]>([]);
+const selectedAgentId = ref("");
+const agentRuleDraft = ref("");
+const savingAgentRule = ref(false);
+const togglingAgentSync = ref(false);
 const simIntent = ref("写一个向下展开的可折叠日志分组列表，并写测试脱敏密钥且提交 Git");
 const simCwd = ref("");
 const l0Preview = ref<CompiledPersonaContext | null>(null);
@@ -828,8 +965,16 @@ const highlightedItemId = ref("");
 let reflectClockTimer: number | undefined;
 let highlightTimer: number | undefined;
 
-const hasSyncedRules = computed(() =>
-  Boolean(overview.value?.syncedRuleFiles?.some((f) => f.synced))
+const syncedRuleLabel = computed(() => {
+  const synced = (overview.value?.syncedRuleFiles || []).filter((f) => f.synced);
+  if (synced.length === 0) return "";
+  if (synced.length > 1) return `已同步 ${synced.length} 端`;
+  const match = synced[0].label.match(/\(([^)]+)\)/);
+  return `已同步 ${match ? match[1] : synced[0].label}`;
+});
+
+const selectedAgentEntry = computed(
+  () => agentRuleEntries.value.find((e) => e.id === selectedAgentId.value) || null
 );
 
 const headerBadgeTip = computed(() => {
@@ -1366,6 +1511,124 @@ async function quickExcludeRepo(dirPath: string) {
   await patchConfig({ excludedWorkspaces: next }, `已忽略项目：${dirPath}`);
 }
 
+function agentStatusLabel(entry: AgentGlobalRuleEntry): string {
+  if (entry.syncEnabled) return "已同步";
+  if (!entry.editable) return "内置库";
+  if (entry.fileExists) return "已存在";
+  if (entry.clientInstalled) return "可创建";
+  return "未安装";
+}
+
+function agentStatusClass(entry: AgentGlobalRuleEntry): string {
+  if (entry.syncEnabled) return "is-synced";
+  if (entry.fileExists) return "is-existing";
+  if (entry.clientInstalled) return "is-installed";
+  return "is-absent";
+}
+
+async function loadAgentRuleEntries(preserveSelected = true) {
+  const list = await runWithErrorToast(notify, () => window.myvibe.listAgentRuleFiles());
+  if (!list) return;
+  agentRuleEntries.value = list;
+  const nextId =
+    preserveSelected && selectedAgentId.value && list.some((e) => e.id === selectedAgentId.value)
+      ? selectedAgentId.value
+      : list[0]?.id || "";
+  if (nextId) {
+    await selectAgentRule(nextId);
+  }
+}
+
+async function switchToAgentsView() {
+  rightViewMode.value = "agents";
+  await loadAgentRuleEntries(true);
+}
+
+async function selectAgentRule(agentId: string) {
+  selectedAgentId.value = agentId;
+  const detail = await runWithErrorToast(notify, () => window.myvibe.readAgentRuleFile(agentId));
+  if (!detail) return;
+  agentRuleEntries.value = agentRuleEntries.value.map((e) =>
+    e.id === detail.entry.id ? detail.entry : e
+  );
+  agentRuleDraft.value = detail.content;
+}
+
+async function saveSelectedAgentRule() {
+  if (!selectedAgentEntry.value?.editable || savingAgentRule.value) return;
+  savingAgentRule.value = true;
+  try {
+    const detail = await runWithErrorToast(notify, () =>
+      window.myvibe.saveAgentRuleFile(
+        toIpcPlain({
+          agentId: selectedAgentEntry.value!.id,
+          content: agentRuleDraft.value
+        })
+      )
+    );
+    if (!detail) return;
+    agentRuleDraft.value = detail.content;
+    agentRuleEntries.value = agentRuleEntries.value.map((e) =>
+      e.id === detail.entry.id ? detail.entry : e
+    );
+    notify(`已保存：${detail.entry.name}`);
+  } finally {
+    savingAgentRule.value = false;
+  }
+}
+
+async function toggleSelectedAgentSync() {
+  const target = selectedAgentEntry.value;
+  if (!target?.syncSupported || togglingAgentSync.value) return;
+  togglingAgentSync.value = true;
+  try {
+    const nextEnabled = !target.syncEnabled;
+    const res = await runWithErrorToast(notify, () =>
+      window.myvibe.toggleAgentRuleSync(
+        toIpcPlain({
+          agentId: target.id,
+          enabled: nextEnabled
+        })
+      )
+    );
+    if (!res) return;
+    agentRuleEntries.value = res.entries;
+    agentRuleDraft.value = res.detail.content;
+    syncDrafts(res.overview);
+    emit("refresh-status");
+    notify(nextEnabled ? `已开启 ${target.name} 画像同步` : `已关闭 ${target.name} 画像同步`);
+  } finally {
+    togglingAgentSync.value = false;
+  }
+}
+
+async function copyAgentPath(filePath: string) {
+  try {
+    await navigator.clipboard.writeText(filePath);
+    notify(`已复制路径：${filePath}`);
+  } catch {
+    notify("写入剪贴板失败", true);
+  }
+}
+
+async function revealAgentRule(agentId: string) {
+  await runWithErrorToast(notify, () => window.myvibe.revealAgentRuleFile(agentId));
+}
+
+async function copyL0CharterForCursor() {
+  const text = l0Preview.value?.promptBlock || "";
+  if (!text) {
+    notify("暂无常驻画像规则可复制", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    notify("已复制常驻画像规则，可粘贴至 Cursor Rules");
+  } catch {
+    notify("写入剪贴板失败", true);
+  }
+}
+
 async function openDataFolder() {
   await runWithErrorToast(notify, () => window.myvibe.openDataDir());
 }
@@ -1386,6 +1649,9 @@ function onPersonaKeyDown(e: KeyboardEvent) {
     if (rightViewMode.value === "markdown") {
       e.preventDefault();
       void saveProfileMd();
+    } else if (rightViewMode.value === "agents" && selectedAgentEntry.value?.editable) {
+      e.preventDefault();
+      void saveSelectedAgentRule();
     } else if (leftTab.value === "candidates" && obsRawEdit.value) {
       e.preventDefault();
       void saveObsMd();
