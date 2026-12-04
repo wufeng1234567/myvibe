@@ -1,9 +1,15 @@
 <template>
   <CollapsibleFolderSection
+    class="vault-tree-section"
+    :class="{ 'has-children-content': node.children.length > 0 || node.items.length > 0 }"
+    :style="{
+      '--tree-guide-left': `${15 + node.depth * 16}px`,
+      '--tree-sep-left': `${26 + (node.depth + 1) * 16}px`
+    }"
     :title="node.label"
     :hint="node.fullHint"
     :count="node.totalCount"
-    :badge-text="node.isManaged ? '本地' : '外链'"
+    :badge-text="node.depth === 0 ? (node.isManaged ? '本地' : '外链') : ''"
     :badge-tone="node.isManaged ? 'solid' : 'muted'"
     :expanded="expandedKeys.has(node.key)"
     :constrain-height="false"
@@ -16,28 +22,33 @@
       <LineIcon :name="node.isManaged && node.dirPath === '' ? 'blocks' : 'folder'" :size="14" />
     </template>
 
-    <!-- 1. 递归渲染子文件夹（缩进层级 +1） -->
-    <VaultFolderTreeNode
-      v-for="child in node.children"
-      :key="child.key"
-      :node="child"
-      :expanded-keys="expandedKeys"
-      :selected-folder-key="selectedFolderKey"
-      :selected-id="selectedId"
-      :is-search-active="isSearchActive"
-      :search-query="searchQuery"
-      @toggle-folder="$emit('toggle-folder', $event)"
-      @contextmenu-folder="(ev, n) => $emit('contextmenu-folder', ev, n)"
-      @select-item="(id, loc) => $emit('select-item', id, loc)"
-      @toggle-pin="$emit('toggle-pin', $event)"
-      @contextmenu-file="(ev, entry) => $emit('contextmenu-file', ev, entry)"
-    />
+    <!-- 1. 递归渲染子文件夹（同级子文件夹严格聚拢在前，缩进层级 +1） -->
+    <div v-if="node.children.length > 0" class="folder-subfolders">
+      <VaultFolderTreeNode
+        v-for="child in node.children"
+        :key="child.key"
+        :node="child"
+        :expanded-keys="expandedKeys"
+        :selected-folder-key="selectedFolderKey"
+        :selected-id="selectedId"
+        :is-search-active="isSearchActive"
+        :search-query="searchQuery"
+        @toggle-folder="$emit('toggle-folder', $event)"
+        @contextmenu-folder="(ev, n) => $emit('contextmenu-folder', ev, n)"
+        @select-item="(id, loc) => $emit('select-item', id, loc)"
+        @toggle-pin="$emit('toggle-pin', $event)"
+        @contextmenu-file="(ev, entry) => $emit('contextmenu-file', ev, entry)"
+      />
+    </div>
 
-    <!-- 2. 本级直属文件：与同级子文件夹图标/标题保持像素级左对齐 -->
+    <!-- 2. 本级直属文件：严格聚拢在子文件夹块之后，与同级子文件夹图标/标题保持像素级左对齐 -->
     <div
       v-if="node.items.length > 0"
       class="folder-direct-files"
-      :class="{ 'is-constrained': node.items.length > 8 }"
+      :class="{
+        'is-constrained': node.items.length > 8,
+        'has-sibling-folders': node.children.length > 0
+      }"
       :style="node.items.length > 8 ? { maxHeight: isSearchActive ? '360px' : '288px' } : undefined"
     >
       <div

@@ -435,7 +435,9 @@ import VaultFolderTreeNode from "./VaultFolderTreeNode.vue";
 import {
   buildVaultFolderTree,
   collectSubtreeKeys,
+  compareNaturalText,
   comparePinnedEntries,
+  compareVaultFileEntries,
   computeVaultScopeItems,
   extractFolderAndShortName,
   filterVaultDecorated,
@@ -609,7 +611,9 @@ const facetDimensions = computed<FacetDimension[]>(() => {
   const folderOptions = [...folderMap.values()]
     .sort((a, b) => {
       if (a.folder.isManaged !== b.folder.isManaged) return a.folder.isManaged ? -1 : 1;
-      return b.count - a.count || a.folder.label.localeCompare(b.folder.label);
+      if (a.folder.key === "managed:__root") return -1;
+      if (b.folder.key === "managed:__root") return 1;
+      return b.count - a.count || compareNaturalText(a.folder.label, b.folder.label);
     })
     .map(({ folder, count }) => ({
       value: folder.key,
@@ -661,14 +665,21 @@ watch(
   }
 );
 
-const flatDecoratedItems = computed(() => [...filteredDecorated.value].sort(comparePinnedEntries));
+const isSearchActive = computed(() => Boolean(props.searchQuery.trim()));
+
+const flatDecoratedItems = computed(() =>
+  [...filteredDecorated.value].sort(isSearchActive.value ? comparePinnedEntries : compareVaultFileEntries)
+);
 
 const folderTree = computed<FolderTreeNode[]>(() => {
   const isFiltering =
-    Boolean(props.searchQuery.trim()) ||
+    isSearchActive.value ||
     (selectedFacets.value.format?.length || 0) > 0 ||
     (selectedFacets.value.folder?.length || 0) > 0;
-  return buildVaultFolderTree(filteredDecorated.value, createdFolders.value, { isFiltering });
+  return buildVaultFolderTree(filteredDecorated.value, createdFolders.value, {
+    isFiltering,
+    preserveItemOrder: isSearchActive.value
+  });
 });
 
 const allFolderNodesFlat = computed<FolderTreeNode[]>(() => flattenFolderTree(folderTree.value));
@@ -692,8 +703,6 @@ const currentCreateTarget = computed<CtxCreateTarget>(() => {
   }
   return { isManaged: true, dirPath: "", label: "本地托管库" };
 });
-
-const isSearchActive = computed(() => Boolean(props.searchQuery.trim()));
 
 const hasAnyFilterActive = computed(
   () =>

@@ -7,6 +7,26 @@ import type { FacetScopeItem } from "../common/facetFilterTypes.js";
 import type { DecoratedEntry, FolderTreeNode, VaultDisplayItem } from "./vaultTreeTypes.js";
 
 const SYSTEM_CONTAINER_NAMES = new Set(["users", "home", "desktop", "downloads", "documents"]);
+const NATURAL_COLLATOR = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+export function compareNaturalText(a: string, b: string): number {
+  return NATURAL_COLLATOR.compare(a, b);
+}
+
+/** 按「词干优先 + 扩展名次之」做中文自然数字排序，确保未命名.txt 排在 未命名 (2).txt 之前 */
+export function compareNaturalFileName(a: string, b: string): number {
+  const splitName = (name: string): [string, string] => {
+    const lastDot = name.lastIndexOf(".");
+    return lastDot > 0 ? [name.slice(0, lastDot), name.slice(lastDot)] : [name, ""];
+  };
+  const [stemA, extA] = splitName(a);
+  const [stemB, extB] = splitName(b);
+  return (
+    compareNaturalText(stemA, stemB) ||
+    compareNaturalText(extA, extB) ||
+    compareNaturalText(a, b)
+  );
+}
 
 export function comparePinnedEntries(a: DecoratedEntry, b: DecoratedEntry): number {
   const pinDiff = Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned));
@@ -15,6 +35,24 @@ export function comparePinnedEntries(a: DecoratedEntry, b: DecoratedEntry): numb
     return (b.item.pinnedAt || "").localeCompare(a.item.pinnedAt || "");
   }
   return 0;
+}
+
+export function compareVaultFileEntries(a: DecoratedEntry, b: DecoratedEntry): number {
+  return (
+    comparePinnedEntries(a, b) ||
+    compareNaturalFileName(a.shortName, b.shortName) ||
+    compareNaturalText(a.folder.label, b.folder.label) ||
+    (b.item.updatedAt || "").localeCompare(a.item.updatedAt || "") ||
+    a.item.id.localeCompare(b.item.id)
+  );
+}
+
+function compareFolderNodes(a: FolderTreeNode, b: FolderTreeNode): number {
+  return (
+    compareNaturalText(a.label, b.label) ||
+    compareNaturalText(a.dirPath, b.dirPath) ||
+    a.key.localeCompare(b.key)
+  );
 }
 
 export function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
@@ -122,7 +160,12 @@ export function filterVaultDecorated(
 export function getPinnedDecoratedItems(filteredDecorated: DecoratedEntry[]): DecoratedEntry[] {
   return filteredDecorated
     .filter((entry) => Boolean(entry.item.pinned))
-    .sort((a, b) => comparePinnedEntries(a, b) || a.shortName.localeCompare(b.shortName));
+    .sort(
+      (a, b) =>
+        comparePinnedEntries(a, b) ||
+        compareNaturalFileName(a.shortName, b.shortName) ||
+        a.item.id.localeCompare(b.item.id)
+    );
 }
 
 function isGenericSystemContainer(normDir: string): boolean {
@@ -156,7 +199,7 @@ function makeLinkedContainerBucket(dirRaw: string): FolderTreeNode {
 export function buildVaultFolderTree(
   filteredDecorated: DecoratedEntry[],
   createdFolders: CreatedFolder[],
-  opts: { isFiltering: boolean }
+  opts: { isFiltering: boolean; preserveItemOrder?: boolean }
 ): FolderTreeNode[] {
   const buckets = new Map<string, FolderTreeNode>();
   for (const entry of filteredDecorated) {
@@ -296,21 +339,22 @@ export function buildVaultFolderTree(
     if (depth > 0 && node.leafDirName) {
       node.label = node.leafDirName;
     }
-    node.items.sort(comparePinnedEntries);
-    node.children.sort((a, b) => a.label.localeCompare(b.label));
-    let sum = node.items.length;
+    // 必须先递归规范化子目录的 leafDirName，再按统一标签做自然排序
+    let sum = 0;
     for (const child of node.children) {
       sum += finalizeNode(child, depth + 1);
     }
-    node.totalCount = sum;
-    return sum;
+    node.children.sort(compareFolderNodes);
+    node.items.sort(opts.preserveItemOrder ? comparePinnedEntries : compareVaultFileEntries);
+    node.totalCount = node.items.length + sum;
+    return node.totalCount;
   };
 
   roots.sort((a, b) => {
     if (a.isManaged !== b.isManaged) return a.isManaged ? -1 : 1;
     if (a.key === "managed:__root") return -1;
     if (b.key === "managed:__root") return 1;
-    return a.label.localeCompare(b.label);
+    return compareFolderNodes(a, b);
   });
 
   for (const root of roots) {

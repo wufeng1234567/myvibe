@@ -1975,10 +1975,54 @@ body,
   gap: 1px;
 }
 
+.vault-tree-section > .cfs-body {
+  position: relative;
+}
+
+/* 轻量竖向层级引导线：无卡片边框前提下清晰表达展开子树归属 */
+.vault-tree-section.has-children-content > .cfs-body::before {
+  content: "";
+  position: absolute;
+  left: var(--tree-guide-left, 15px);
+  top: 2px;
+  bottom: 6px;
+  width: 1px;
+  background: rgba(22, 29, 41, 0.08);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.folder-subfolders {
+  display: flex;
+  flex-direction: column;
+}
+
+.folder-subfolders > .cfs-section:last-child {
+  margin-bottom: 0;
+}
+
 .folder-direct-files {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+/* 同级既有子目录又有直属文件时，顶部补一条轻量分割线区分「文件夹块」与「文件块」 */
+.folder-direct-files.has-sibling-folders {
+  position: relative;
+  margin-top: 4px;
+  padding-top: 5px;
+}
+
+.folder-direct-files.has-sibling-folders::before {
+  content: "";
+  position: absolute;
+  left: var(--tree-sep-left, 42px);
+  right: 8px;
+  top: 0;
+  height: 1px;
+  background: rgba(22, 29, 41, 0.08);
+  pointer-events: none;
 }
 
 .folder-direct-files.is-constrained {

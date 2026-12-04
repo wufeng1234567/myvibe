@@ -4,7 +4,10 @@ import type { VaultAsset } from "@myvibe/core";
 import {
   buildVaultFolderTree,
   collectSubtreeKeys,
+  compareNaturalFileName,
+  compareNaturalText,
   comparePinnedEntries,
+  compareVaultFileEntries,
   computeVaultScopeItems,
   extractFolderAndShortName,
   filterVaultDecorated,
@@ -209,6 +212,152 @@ describe("vault file tree builder & deleted source handling", () => {
       "linked:d:/samples/pdfs",
       "linked:d:/samples/web"
     ]);
+  });
+
+  it("sorts subfolders naturally by leafDirName and sorts direct files deterministically independent of updatedAt", () => {
+    const customFolders = [
+      { key: "managed:11", name: "11", parentKey: "managed:__root", sourceMode: "managed" as const, dirPath: "11" },
+      { key: "managed:2", name: "2", parentKey: "managed:__root", sourceMode: "managed" as const, dirPath: "2" },
+      { key: "managed:10", name: "10", parentKey: "managed:__root", sourceMode: "managed" as const, dirPath: "10" },
+      { key: "managed:哈基米", name: "哈基米", parentKey: "managed:__root", sourceMode: "managed" as const, dirPath: "哈基米" }
+    ];
+
+    // 故意按倒序/乱序 updatedAt 注入文件，验证树构建与平铺列表不会沿用 SQLite 插入乱序
+    const items: VaultAsset[] = [
+      makeAsset({
+        id: "m-pin-newer",
+        sourceMode: "managed",
+        title: "image.png",
+        pinned: true,
+        pinnedAt: "2026-12-04T12:00:00.000Z",
+        updatedAt: "2026-12-03T12:28:12.000Z"
+      }),
+      makeAsset({
+        id: "m-unpinned-copy",
+        sourceMode: "managed",
+        title: "image.png",
+        pinned: false,
+        updatedAt: "2026-12-03T10:43:09.000Z"
+      }),
+      makeAsset({
+        id: "m-unnamed-2",
+        sourceMode: "managed",
+        title: "未命名 (2).txt",
+        updatedAt: "2026-12-03T09:26:40.000Z"
+      }),
+      makeAsset({
+        id: "m-unnamed-1",
+        sourceMode: "managed",
+        title: "未命名.txt",
+        updatedAt: "2026-12-03T09:08:28.000Z"
+      }),
+      makeAsset({
+        id: "m-github",
+        sourceMode: "managed",
+        title: "github-token.txt",
+        updatedAt: "2026-12-03T06:55:36.847Z"
+      }),
+      makeAsset({
+        id: "m-gitee",
+        sourceMode: "managed",
+        title: "gitee-token.txt",
+        updatedAt: "2026-12-03T06:55:36.837Z"
+      }),
+      makeAsset({
+        id: "m-gitcode",
+        sourceMode: "managed",
+        title: "gitcode-token.txt",
+        updatedAt: "2026-12-03T06:55:36.828Z"
+      }),
+      makeAsset({
+        id: "m-sub-doc",
+        sourceMode: "managed",
+        title: "aaa/nested/doc.txt",
+        updatedAt: "2026-12-03T05:00:00.000Z"
+      }),
+      makeAsset({
+        id: "l-q37",
+        resolvedPath: "D:\\exam\\images\\题37_图1.png.txt",
+        updatedAt: "2026-12-03T07:24:22.213Z"
+      }),
+      makeAsset({
+        id: "l-q26",
+        resolvedPath: "D:\\exam\\images\\题26_图1.png.txt",
+        updatedAt: "2026-12-03T07:24:22.173Z"
+      }),
+      makeAsset({
+        id: "l-q1",
+        resolvedPath: "D:\\exam\\images\\题1_图1.png.txt",
+        updatedAt: "2026-12-03T07:24:22.147Z"
+      })
+    ];
+
+    const decorated = items.map(extractFolderAndShortName);
+    const roots = buildVaultFolderTree(decorated, customFolders, { isFiltering: false });
+    const managedRoot = roots.find((r) => r.key === "managed:__root");
+    assert.ok(managedRoot);
+
+    // 1. 子目录规范化为 leafDirName 并按中文自然数字排序（2 -> 10 -> 11 -> 哈基米 -> aaa）
+    assert.deepEqual(
+      managedRoot.children.map((c) => c.label),
+      ["2", "10", "11", "哈基米", "aaa"].sort(compareNaturalText)
+    );
+    const childLabels = managedRoot.children.map((c) => c.label);
+    assert.ok(childLabels.indexOf("2") < childLabels.indexOf("10"));
+    assert.ok(childLabels.indexOf("10") < childLabels.indexOf("11"));
+
+    // 2. 本地托管库直属文件：置顶优先，未置顶按「词干优先 + 自然数字」稳定排序
+    const managedNames = managedRoot.items.map((e) => `${e.item.id}:${e.shortName}`);
+    assert.equal(managedNames[0], "m-pin-newer:image.png");
+    const unpinnedManagedNames = managedRoot.items.slice(1).map((e) => e.shortName);
+    assert.deepEqual(
+      unpinnedManagedNames,
+      ["未命名 (2).txt", "未命名.txt", "gitcode-token.txt", "gitee-token.txt", "github-token.txt", "image.png"].sort(
+        compareNaturalFileName
+      )
+    );
+    assert.ok(
+      unpinnedManagedNames.indexOf("未命名.txt") < unpinnedManagedNames.indexOf("未命名 (2).txt")
+    );
+    assert.ok(
+      unpinnedManagedNames.indexOf("gitcode-token.txt") < unpinnedManagedNames.indexOf("gitee-token.txt")
+    );
+    assert.ok(
+      unpinnedManagedNames.indexOf("gitee-token.txt") < unpinnedManagedNames.indexOf("github-token.txt")
+    );
+
+    // 3. 外链数字序号文件名自然序：题1 -> 题26 -> 题37
+    const examFolder = roots.find((r) => r.key === "linked:d:/exam/images");
+    assert.ok(examFolder);
+    assert.deepEqual(
+      examFolder.items.map((e) => e.shortName),
+      ["题1_图1.png.txt", "题26_图1.png.txt", "题37_图1.png.txt"]
+    );
+
+    // 4. 搜索模式下传入 preserveItemOrder: true 保留原始 BM25 相关度顺序（置顶仍优先）
+    const searchTree = buildVaultFolderTree(decorated, customFolders, {
+      isFiltering: true,
+      preserveItemOrder: true
+    });
+    const searchManaged = searchTree.find((r) => r.key === "managed:__root");
+    assert.ok(searchManaged);
+    assert.deepEqual(
+      searchManaged.items.map((e) => e.item.id),
+      ["m-pin-newer", "m-unpinned-copy", "m-unnamed-2", "m-unnamed-1", "m-github", "m-gitee", "m-gitcode"]
+    );
+
+    // 5. 平铺排序对跨目录同名及同目录同名均具备确定性顺序
+    const flatSameName = [
+      makeAsset({ id: "b-old", resolvedPath: "D:\\proj-b\\dup.txt", updatedAt: "2026-12-01T00:00:00.000Z" }),
+      makeAsset({ id: "a-old", resolvedPath: "D:\\proj-a\\dup.txt", updatedAt: "2026-12-01T00:00:00.000Z" }),
+      makeAsset({ id: "a-new", resolvedPath: "D:\\proj-a\\dup.txt", updatedAt: "2026-12-02T00:00:00.000Z" })
+    ]
+      .map(extractFolderAndShortName)
+      .sort(compareVaultFileEntries);
+    assert.deepEqual(
+      flatSameName.map((e) => e.item.id),
+      ["a-new", "a-old", "b-old"]
+    );
   });
 
   it("purges duplicate Windows shell generic exe icon entries while keeping distinct valid icons", () => {
