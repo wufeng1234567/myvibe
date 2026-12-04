@@ -22,6 +22,7 @@
       @new-folder="openNewFolder"
       @open-item="openInSystem"
       @reveal-item="locateInFolder"
+      @relocate-item="relocateById"
       @delete-item="removeAssetById"
       @open-dir="openDirectoryInSystem"
       @delete-folder="removeEmptyFolder"
@@ -270,6 +271,7 @@ const newFolderOpen = ref(false);
 const newFolderTarget = ref<{ isManaged: boolean; dirPath: string; label: string } | null>(null);
 const relocateModalOpen = ref(false);
 const relocatePathDraft = ref("");
+const relocateTargetId = ref<string | null>(null);
 const foldersVersion = ref(0);
 let reloadSeq = 0;
 let stopAutoSyncListener: (() => void) | undefined;
@@ -345,6 +347,33 @@ async function selectItem(id: string, matchedLocator?: string) {
   const res = await runWithErrorToast(notify, () => window.myvibe.getVaultDetail(id));
   if (!res || selectedId.value !== id) return;
   detail.value = res;
+  // 若点开文件时触发了后台断链检测或重索引，同步左栏状态以防树形列表 / 已置顶徽标滞后
+  const prevRow = allItems.value.find((item) => item.id === id);
+  if (
+    prevRow &&
+    (prevRow.indexStatus !== res.asset.indexStatus ||
+      prevRow.fileSize !== res.asset.fileSize ||
+      prevRow.fileMtimeMs !== res.asset.fileMtimeMs ||
+      Boolean(prevRow.pinned) !== Boolean(res.asset.pinned))
+  ) {
+    const syncRow = <T extends VaultDisplayItem>(list: T[]): T[] =>
+      list.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              indexStatus: res.asset.indexStatus,
+              fileSize: res.asset.fileSize,
+              fileMtimeMs: res.asset.fileMtimeMs,
+              pinned: res.asset.pinned,
+              pinnedAt: res.asset.pinnedAt,
+              updatedAt: res.asset.updatedAt
+            }
+          : item
+      );
+    allItems.value = syncRow(allItems.value);
+    items.value = syncRow(items.value);
+    setCachedVaultItems({ allTotal: allItems.value.length, items: allItems.value });
+  }
   inlineDraft.value = res.inlineContent ?? "";
   savedInlineBaseline.value = inlineDraft.value;
   companionDraft.value = res.companionMarkdown || "";
@@ -889,11 +918,12 @@ async function executeSmartRelocate(id: string, newPath: string) {
   }
 }
 
-async function relocateCurrent() {
-  if (!detail.value) return;
-  const id = detail.value.asset.id;
+async function relocateById(id: string) {
+  const row = allItems.value.find((item) => item.id === id) || items.value.find((item) => item.id === id);
+  const currentPath = (detail.value?.asset.id === id ? detail.value.asset.resolvedPath : row?.resolvedPath) || "";
   if (window.myvibe.isElectron === false) {
-    relocatePathDraft.value = detail.value.asset.resolvedPath || "";
+    relocateTargetId.value = id;
+    relocatePathDraft.value = currentPath;
     relocateModalOpen.value = true;
     return;
   }
@@ -902,12 +932,19 @@ async function relocateCurrent() {
   await executeSmartRelocate(id, picked[0]);
 }
 
-async function confirmWebRelocate() {
+async function relocateCurrent() {
   if (!detail.value) return;
+  await relocateById(detail.value.asset.id);
+}
+
+async function confirmWebRelocate() {
+  const targetId = relocateTargetId.value || detail.value?.asset.id;
+  if (!targetId) return;
   const targetPath = relocatePathDraft.value.trim();
   if (!targetPath) return;
   relocateModalOpen.value = false;
-  await executeSmartRelocate(detail.value.asset.id, targetPath);
+  relocateTargetId.value = null;
+  await executeSmartRelocate(targetId, targetPath);
 }
 
 async function removeAssetById(id: string) {
@@ -972,9 +1009,17 @@ let mountedJustNow = false;
 
 onMounted(() => {
   mountedJustNow = true;
-  stopAutoSyncListener = window.myvibe.onVaultAutoSynced((report) => {
-    void reloadList();
+  stopAutoSyncListener = window.myvibe.onVaultAutoSynced(async (report) => {
+    await reloadList();
     emit("refresh-status");
+    if (selectedId.value) {
+      const stillExists = allItems.value.some((item) => item.id === selectedId.value);
+      if (!stillExists) {
+        clearSelection();
+      } else if ((report.missing > 0 || report.reindexed > 0) && inlineDraft.value === savedInlineBaseline.value) {
+        await selectItem(selectedId.value, activeMatchedLocator.value);
+      }
+    }
     if ((report.added || 0) > 0) {
       notify(`监听目录自动同步：新增 ${report.added} 项`);
     }

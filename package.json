@@ -7,7 +7,7 @@
     "prepare": "node scripts/install-hooks.mjs",
     "build": "pnpm -r --workspace-concurrency=1 build",
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
-    "test": "pnpm --filter @myvibe/core test && pnpm --filter @myvibe/mcp test",
+    "test": "pnpm --filter @myvibe/core test && pnpm --filter @myvibe/mcp test && pnpm --filter @myvibe/desktop test",
     "dev:desktop": "pnpm --filter @myvibe/desktop dev",
     "dev:web": "pnpm --filter @myvibe/desktop dev:web",
     "start:mcp": "node --no-warnings=ExperimentalWarning apps/mcp/dist/index.js",

@@ -9,7 +9,8 @@
     "dev:web": "vite --config vite.web.config.ts",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test dist-test/test/vaultTree.test.js"
   },
   "dependencies": {
     "@myvibe/core": "workspace:*",

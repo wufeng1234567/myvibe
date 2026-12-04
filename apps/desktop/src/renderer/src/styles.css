@@ -4870,3 +4870,25 @@ html.is-electron .modal-mask {
   border-color: #f59e0b;
   color: #78350f;
 }
+
+.missing-source-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.missing-source-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.missing-source-empty .missing-source-path {
+  max-width: min(560px, 90%);
+  font-size: 12px;
+  color: var(--text-3);
+  word-break: break-all;
+}

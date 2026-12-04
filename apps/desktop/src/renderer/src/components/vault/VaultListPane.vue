@@ -334,6 +334,15 @@
                 <span>打开所在文件夹</span>
               </button>
             </template>
+            <button
+              v-else
+              type="button"
+              class="action-menu-item"
+              @click="ctxRelocateFile"
+            >
+              <LineIcon name="wrench" :size="14" />
+              <span>重新关联原件</span>
+            </button>
             <button type="button" class="action-menu-item" @click="ctxCopyPath(ctxMenu.file.resolvedPath, '已复制文件路径')">
               <LineIcon name="clipboard" :size="14" />
               <span>复制文件路径</span>
@@ -422,6 +431,17 @@ import type {
 } from "../common/facetFilterTypes.js";
 import LineIcon from "../icons/LineIcon.vue";
 import VaultFolderTreeNode from "./VaultFolderTreeNode.vue";
+import {
+  buildVaultFolderTree,
+  collectSubtreeKeys,
+  comparePinnedEntries,
+  computeVaultScopeItems,
+  extractFolderAndShortName,
+  filterVaultDecorated,
+  findAncestorPathKeys,
+  flattenFolderTree,
+  getPinnedDecoratedItems
+} from "./vaultTreeBuilder.js";
 import type {
   DecoratedEntry,
   FolderIdentity,
@@ -470,6 +490,7 @@ const emit = defineEmits<{
   (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
   (e: "open-item", id: string): void;
   (e: "reveal-item", id: string): void;
+  (e: "relocate-item", id: string): void;
   (e: "delete-item", id: string): void;
   (e: "open-dir", dirPath: string): void;
   (e: "delete-folder", key: string): void;
@@ -519,103 +540,15 @@ const browserDirInputRef = ref<HTMLInputElement | null>(null);
 const isComposing = ref(false);
 let searchDebounce: number | undefined;
 
-function extractFolderAndShortName(item: VaultDisplayItem): DecoratedEntry {
-  if (item.sourceMode === "managed") {
-    const slashIdx = item.title.lastIndexOf("/");
-    if (slashIdx > 0) {
-      const subDir = item.title.slice(0, slashIdx);
-      const shortName = item.title.slice(slashIdx + 1);
-      return {
-        item,
-        shortName,
-        folder: {
-          key: `managed:${subDir.toLowerCase()}`,
-          label: subDir,
-          leafDirName: subDir.split("/").pop() || subDir,
-          fullHint: `本地托管库 / ${subDir}`,
-          isManaged: true,
-          dirPath: subDir
-        }
-      };
-    }
-    return {
-      item,
-      shortName: item.title,
-      folder: {
-        key: "managed:__root",
-        label: "本地托管库",
-        leafDirName: "",
-        fullHint: "拾叶本地托管目录（已保存独立副本）",
-        isManaged: true,
-        dirPath: ""
-      }
-    };
-  }
-
-  const normalized = (item.resolvedPath || "").replace(/\\/g, "/");
-  const lastSlash = normalized.lastIndexOf("/");
-  const parentDir = lastSlash > 0 ? normalized.slice(0, lastSlash) : normalized;
-  const segments = parentDir.split("/").filter(Boolean);
-  const leafDirName = segments[segments.length - 1] || parentDir;
-  const compactLabel =
-    segments.length <= 2
-      ? parentDir.replace(/\//g, "\\")
-      : `${segments[segments.length - 2]} / ${leafDirName}`;
-
-  let shortName = item.title;
-  const slashIdx = shortName.lastIndexOf("/");
-  if (slashIdx > 0) {
-    shortName = shortName.slice(slashIdx + 1);
-  }
-
-  return {
-    item,
-    shortName,
-    folder: {
-      key: `linked:${parentDir.toLowerCase()}`,
-      label: compactLabel || "外部目录",
-      leafDirName,
-      fullHint: `外部目录：${(item.resolvedPath || "").replace(/[^\\/]+$/, "")}`,
-      isManaged: false,
-      dirPath: parentDir
-    }
-  };
-}
-
 const allDecorated = computed<DecoratedEntry[]>(() => props.items.map(extractFolderAndShortName));
 
-const scopeItems = computed<FacetScopeItem[]>(() => {
-  let managed = 0;
-  let linked = 0;
-  let missing = 0;
-  for (const d of allDecorated.value) {
-    if (d.item.sourceMode === "managed") managed += 1;
-    else linked += 1;
-    if (d.item.indexStatus === "missing_source") missing += 1;
-  }
-  const scopes: FacetScopeItem[] = [
-    { value: "all", label: "全部", count: allDecorated.value.length },
-    { value: "managed", label: "本地", count: managed },
-    { value: "linked", label: "外链", count: linked }
-  ];
-  if (missing > 0 || activeScope.value === "missing") {
-    scopes.push({ value: "missing", label: "断链", count: missing, tone: "danger" });
-  }
-  return scopes;
-});
+const scopeItems = computed<FacetScopeItem[]>(() =>
+  computeVaultScopeItems(allDecorated.value, activeScope.value)
+);
 
-const scopeFiltered = computed(() => {
-  if (activeScope.value === "managed") {
-    return allDecorated.value.filter((d) => d.item.sourceMode === "managed");
-  }
-  if (activeScope.value === "linked") {
-    return allDecorated.value.filter((d) => d.item.sourceMode === "linked");
-  }
-  if (activeScope.value === "missing") {
-    return allDecorated.value.filter((d) => d.item.indexStatus === "missing_source");
-  }
-  return allDecorated.value;
-});
+const scopeFiltered = computed(() =>
+  filterVaultDecorated(allDecorated.value, { activeScope: activeScope.value })
+);
 
 const facetDimensions = computed<FacetDimension[]>(() => {
   const formatCounts = new Map<FileCategory, number>();
@@ -676,31 +609,18 @@ const facetDimensions = computed<FacetDimension[]>(() => {
   ];
 });
 
-const filteredDecorated = computed<DecoratedEntry[]>(() => {
-  const fmts = selectedFacets.value.format || [];
-  const dirs = selectedFacets.value.folder || [];
-  return scopeFiltered.value.filter((entry) => {
-    if (fmts.length > 0 && !fmts.includes(entry.item.category || "other")) return false;
-    if (dirs.length > 0 && !dirs.includes(entry.folder.key)) return false;
-    return true;
-  });
-});
+const filteredDecorated = computed<DecoratedEntry[]>(() =>
+  filterVaultDecorated(allDecorated.value, {
+    activeScope: activeScope.value,
+    formats: selectedFacets.value.format,
+    folders: selectedFacets.value.folder
+  })
+);
 
 const filteredItems = computed(() => filteredDecorated.value.map((d) => d.item));
 
-function comparePinnedEntries(a: DecoratedEntry, b: DecoratedEntry): number {
-  const pinDiff = Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned));
-  if (pinDiff !== 0) return pinDiff;
-  if (a.item.pinned && b.item.pinned) {
-    return (b.item.pinnedAt || "").localeCompare(a.item.pinnedAt || "");
-  }
-  return 0;
-}
-
 const pinnedDecoratedItems = computed<DecoratedEntry[]>(() =>
-  filteredDecorated.value
-    .filter((entry) => Boolean(entry.item.pinned))
-    .sort((a, b) => comparePinnedEntries(a, b) || a.shortName.localeCompare(b.shortName))
+  getPinnedDecoratedItems(filteredDecorated.value)
 );
 
 watch(
@@ -714,213 +634,15 @@ watch(
 
 const flatDecoratedItems = computed(() => [...filteredDecorated.value].sort(comparePinnedEntries));
 
-const SYSTEM_CONTAINER_NAMES = new Set(["users", "home", "desktop", "downloads", "documents"]);
-
-function isGenericSystemContainer(normDir: string): boolean {
-  const clean = normDir.replace(/\\/g, "/").replace(/\/+$/, "");
-  const segs = clean.split("/").filter(Boolean);
-  if (segs.length <= 1) return true;
-  if (/^[a-z]:\/users\/[^/]+$/i.test(clean) || /^\/home\/[^/]+$/i.test(clean)) return true;
-  const tail = segs[segs.length - 1].toLowerCase();
-  return SYSTEM_CONTAINER_NAMES.has(tail);
-}
-
-function makeLinkedContainerBucket(dirRaw: string): FolderTreeNode {
-  const normDir = dirRaw.replace(/\\/g, "/").replace(/\/+$/, "");
-  const segs = normDir.split("/").filter(Boolean);
-  const leaf = segs[segs.length - 1] || normDir;
-  const label = segs.length <= 2 ? normDir.replace(/\//g, "\\") : `${segs[segs.length - 2]} / ${leaf}`;
-  return {
-    key: `linked:${normDir.toLowerCase()}`,
-    label,
-    leafDirName: leaf,
-    fullHint: `外部目录：${normDir}`,
-    isManaged: false,
-    dirPath: normDir,
-    items: [],
-    children: [],
-    depth: 0,
-    totalCount: 0
-  };
-}
-
 const folderTree = computed<FolderTreeNode[]>(() => {
-  const buckets = new Map<string, FolderTreeNode>();
-  for (const entry of filteredDecorated.value) {
-    let bucket = buckets.get(entry.folder.key);
-    if (!bucket) {
-      bucket = { ...entry.folder, items: [], children: [], depth: 0, totalCount: 0 };
-      buckets.set(entry.folder.key, bucket);
-    }
-    bucket.items.push(entry);
-  }
-
-  // 合并「已创建的空文件夹」，使其即使没有文件也能显示（搜索/筛选时不掺入空目录）
-  const filtering =
+  const isFiltering =
     Boolean(props.searchQuery.trim()) ||
     (selectedFacets.value.format?.length || 0) > 0 ||
     (selectedFacets.value.folder?.length || 0) > 0;
-  if (!filtering) {
-    for (const f of createdFolders.value) {
-      if (buckets.has(f.key)) continue;
-      buckets.set(f.key, {
-        key: f.key,
-        label: f.name,
-        leafDirName: f.name,
-        fullHint: f.sourceMode === "managed" ? `本地托管库 / ${f.dirPath}` : f.dirPath,
-        isManaged: f.sourceMode === "managed",
-        dirPath: f.dirPath,
-        items: [],
-        children: [],
-        depth: 0,
-        totalCount: 0
-      });
-    }
-  }
-
-  // 若存在本地托管目录或子文件夹，确保托管根节点及中间层级节点完整
-  const managedNodes = [...buckets.values()].filter((n) => n.isManaged);
-  if (managedNodes.length > 0 && !buckets.has("managed:__root")) {
-    buckets.set("managed:__root", {
-      key: "managed:__root",
-      label: "本地托管库",
-      leafDirName: "",
-      fullHint: "拾叶本地托管目录（已保存独立副本）",
-      isManaged: true,
-      dirPath: "",
-      items: [],
-      children: [],
-      depth: 0,
-      totalCount: 0
-    });
-  }
-  for (const mn of [...buckets.values()].filter((n) => n.isManaged && n.dirPath)) {
-    const segs = mn.dirPath.replace(/\\/g, "/").split("/").filter(Boolean);
-    for (let i = 1; i < segs.length; i += 1) {
-      const sub = segs.slice(0, i).join("/");
-      const k = `managed:${sub.toLowerCase()}`;
-      if (!buckets.has(k)) {
-        buckets.set(k, {
-          key: k,
-          label: sub,
-          leafDirName: segs[i - 1],
-          fullHint: `本地托管库 / ${sub}`,
-          isManaged: true,
-          dirPath: sub,
-          items: [],
-          children: [],
-          depth: 0,
-          totalCount: 0
-        });
-      }
-    }
-  }
-
-  // 外链同父目录聚合：当 >= 2 个外链目录共享同一非系统父级目录（如 samples/*）时，自动合成父目录节点以便整组展开/收起
-  for (let pass = 0; pass < 2; pass += 1) {
-    const linkedList = [...buckets.values()].filter((n) => !n.isManaged);
-    const parentGroups = new Map<string, string>();
-    const counts = new Map<string, number>();
-
-    for (const ln of linkedList) {
-      const clean = ln.dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
-      const idx = clean.lastIndexOf("/");
-      if (idx <= 0) continue;
-      const pDir = clean.slice(0, idx);
-      if (isGenericSystemContainer(pDir)) continue;
-      const hasHigherAncestor = linkedList.some((other) => {
-        if (other === ln) return false;
-        const oc = other.dirPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-        return oc !== clean.toLowerCase() && pDir.toLowerCase().startsWith(`${oc}/`);
-      });
-      if (hasHigherAncestor) continue;
-      const pk = `linked:${pDir.toLowerCase()}`;
-      parentGroups.set(pk, pDir);
-      counts.set(pk, (counts.get(pk) || 0) + 1);
-    }
-
-    let created = false;
-    for (const [pk, count] of counts.entries()) {
-      if (count >= 2 && !buckets.has(pk)) {
-        buckets.set(pk, makeLinkedContainerBucket(parentGroups.get(pk)!));
-        created = true;
-      }
-    }
-    if (!created) break;
-  }
-
-  // 将每个节点挂载至其最近的父目录节点（无父节点则作为顶层根节点）
-  const roots: FolderTreeNode[] = [];
-  for (const node of buckets.values()) {
-    let parent: FolderTreeNode | undefined;
-    if (node.isManaged) {
-      if (node.key !== "managed:__root") {
-        const segs = node.dirPath.replace(/\\/g, "/").split("/").filter(Boolean);
-        parent =
-          segs.length > 1
-            ? buckets.get(`managed:${segs.slice(0, -1).join("/").toLowerCase()}`)
-            : buckets.get("managed:__root");
-      }
-    } else {
-      let cur = node.dirPath.replace(/\\/g, "/").replace(/\/+$/, "");
-      while (cur.includes("/")) {
-        const idx = cur.lastIndexOf("/");
-        if (idx <= 0) break;
-        cur = cur.slice(0, idx);
-        const candidate = buckets.get(`linked:${cur.toLowerCase()}`);
-        if (candidate && candidate !== node) {
-          parent = candidate;
-          break;
-        }
-      }
-    }
-
-    if (parent) {
-      parent.children.push(node);
-    } else {
-      roots.push(node);
-    }
-  }
-
-  const finalizeNode = (node: FolderTreeNode, depth: number): number => {
-    node.depth = depth;
-    if (depth > 0 && node.leafDirName) {
-      node.label = node.leafDirName;
-    }
-    node.items.sort(comparePinnedEntries);
-    node.children.sort((a, b) => a.label.localeCompare(b.label));
-    let sum = node.items.length;
-    for (const child of node.children) {
-      sum += finalizeNode(child, depth + 1);
-    }
-    node.totalCount = sum;
-    return sum;
-  };
-
-  roots.sort((a, b) => {
-    if (a.isManaged !== b.isManaged) return a.isManaged ? -1 : 1;
-    if (a.key === "managed:__root") return -1;
-    if (b.key === "managed:__root") return 1;
-    return a.label.localeCompare(b.label);
-  });
-
-  for (const root of roots) {
-    finalizeNode(root, 0);
-  }
-  return roots;
+  return buildVaultFolderTree(filteredDecorated.value, createdFolders.value, { isFiltering });
 });
 
-const allFolderNodesFlat = computed<FolderTreeNode[]>(() => {
-  const flat: FolderTreeNode[] = [];
-  const walk = (nodes: FolderTreeNode[]) => {
-    for (const n of nodes) {
-      flat.push(n);
-      if (n.children.length > 0) walk(n.children);
-    }
-  };
-  walk(folderTree.value);
-  return flat;
-});
+const allFolderNodesFlat = computed<FolderTreeNode[]>(() => flattenFolderTree(folderTree.value));
 
 const currentCreateTarget = computed<CtxCreateTarget>(() => {
   if (selectedFolderKey.value) {
@@ -951,19 +673,6 @@ const hasAnyFilterActive = computed(
     (selectedFacets.value.folder?.length || 0) > 0 ||
     isSearchActive.value
 );
-
-function findAncestorPathKeys(nodes: FolderTreeNode[], targetFileId: string): string[] | null {
-  for (const n of nodes) {
-    if (n.items.some((e) => e.item.id === targetFileId)) {
-      return [n.key];
-    }
-    const childPath = findAncestorPathKeys(n.children, targetFileId);
-    if (childPath) {
-      return [n.key, ...childPath];
-    }
-  }
-  return null;
-}
 
 watch(
   [folderTree, () => props.selectedId, () => props.searchQuery, selectedFacets],
@@ -1007,14 +716,6 @@ const allGroupsExpanded = computed(
     allFolderNodesFlat.value.length > 0 &&
     allFolderNodesFlat.value.every((g) => expandedGroupKeys.value.has(g.key))
 );
-
-function collectSubtreeKeys(node: FolderTreeNode, out: string[] = []): string[] {
-  out.push(node.key);
-  for (const child of node.children) {
-    collectSubtreeKeys(child, out);
-  }
-  return out;
-}
 
 function toggleGroupCollapse(node: FolderTreeNode) {
   const next = new Set(expandedGroupKeys.value);
@@ -1170,6 +871,12 @@ function ctxRevealFile() {
   const m = ctxMenu.value;
   ctxMenu.value = null;
   if (m?.kind === "file") emit("reveal-item", m.file.id);
+}
+
+function ctxRelocateFile() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "file") emit("relocate-item", m.file.id);
 }
 
 function ctxDeleteFile() {

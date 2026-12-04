@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist-test",
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": [
+    "src/shared/ipcContract.ts",
+    "src/shared/agentIcons.ts",
+    "src/renderer/src/utils/agentBrandMarks.ts",
+    "src/renderer/src/components/common/facetFilterTypes.ts",
+    "src/renderer/src/components/vault/vaultTreeTypes.ts",
+    "src/renderer/src/components/vault/vaultTreeBuilder.ts",
+    "test/**/*.ts"
+  ]
+}

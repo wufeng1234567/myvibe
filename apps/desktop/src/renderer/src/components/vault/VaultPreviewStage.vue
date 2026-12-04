@@ -20,6 +20,12 @@
           解析异常
         </span>
         <span
+          v-else-if="detail.asset.indexStatus === 'missing_source'"
+          class="badge danger"
+        >
+          原件失联
+        </span>
+        <span
           v-if="previewKind === 'spreadsheet' && currentSheet"
           class="meta-line"
           style="margin-top: 0"
@@ -305,6 +311,16 @@
     <!-- 2. 统一分段只读文本浏览态（含多模态 Markdown 富渲染、一键复制全文与兜底分段） -->
     <div v-else-if="showChunksStage" ref="highlightHostRef" class="chunk-scroll-box">
       <div
+        v-if="detail.asset.indexStatus === 'missing_source'"
+        class="alert-box warn missing-source-banner"
+      >
+        <span>源文件已移动或被删除，当前仅展示缓存的索引分段。</span>
+        <div class="missing-source-actions">
+          <button type="button" class="btn btn-sm" @click="$emit('relocate')">重新关联</button>
+          <button type="button" class="btn btn-sm btn-danger" @click="$emit('remove')">移除记录</button>
+        </div>
+      </div>
+      <div
         v-for="chunk in detail.chunks"
         :key="chunk.chunkIndex"
         class="item-card"
@@ -527,7 +543,21 @@
       />
     </div>
 
-    <!-- 12. 兜底空预览提示 -->
+    <!-- 12. 源文件失联且无索引分段 -->
+    <div
+      v-else-if="detail.asset.indexStatus === 'missing_source'"
+      class="empty-state missing-source-empty"
+    >
+      <div class="empty-icon-well"><LineIcon name="alert" :size="22" /></div>
+      <div>源文件已移动或被删除</div>
+      <div class="missing-source-path">{{ detail.asset.resolvedPath }}</div>
+      <div class="missing-source-actions">
+        <button type="button" class="btn btn-sm btn-primary" @click="$emit('relocate')">重新关联原件</button>
+        <button type="button" class="btn btn-sm btn-danger" @click="$emit('remove')">移除记录</button>
+      </div>
+    </div>
+
+    <!-- 13. 兜底空预览提示 -->
     <div v-else class="inline-preview-box empty-inline-hint">
       当前格式暂不支持直接渲染正文，可点击右上「打开」调用本地应用查看
     </div>
@@ -608,6 +638,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: "toggle-editing"): void;
   (e: "save-inline"): void;
+  (e: "relocate"): void;
+  (e: "remove"): void;
   (e: "load-chunk", chunkIndex: number): void;
   (e: "analyze-multimodal", modelId?: string): void;
   (e: "notify", msg: string, isError?: boolean): void;

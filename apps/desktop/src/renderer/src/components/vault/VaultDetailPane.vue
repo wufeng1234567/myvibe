@@ -147,6 +147,8 @@
           :gallery-images="galleryImages"
           @toggle-editing="$emit('toggle-editing')"
           @save-inline="$emit('save-inline')"
+          @relocate="$emit('relocate')"
+          @remove="$emit('remove')"
           @load-chunk="$emit('load-chunk', $event)"
           @analyze-multimodal="$emit('analyze-multimodal', $event)"
           @notify="(msg, isErr) => $emit('notify', msg, isErr)"

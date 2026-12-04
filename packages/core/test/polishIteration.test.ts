@@ -8,12 +8,14 @@ import { afterEach, describe, it } from "node:test";
 import {
   CURRENT_SCHEMA_VERSION,
   closeAllDatabases,
+  deleteVaultFile,
   ensureDataRepoGitignore,
   getBrick,
   getBrickOriginStatus,
   getDatabase,
   getPersonaOverview,
   getSchemaVersion,
+  getVaultFileDetail,
   getVaultRelativeImageAsset,
   ingestVaultFile,
   inspectSyncedRuleFiles,
@@ -26,10 +28,13 @@ import {
   pullBrickUpdateFromOrigin,
   readRepoSourceFiles,
   readRuleFileBackup,
+  refreshVaultHealth,
   registerAllowedLocalProjectDir,
+  relocateVaultFileSmart,
   PERSONA_SYNC_BEGIN,
   PERSONA_SYNC_END,
   saveAgentGlobalRuleFile,
+  saveCompanionNote,
   saveLightTextContent,
   savePersonaConfig,
   savePersonaMarkdown,
@@ -547,5 +552,95 @@ describe("polish iteration: vault single-file pinning", () => {
     const v3Asset = listVaultFiles(legacyRoot).items.find((x) => x.id === "doc_v3_1");
     assert.ok(v3Asset);
     assert.equal(v3Asset.pinned, false);
+  });
+});
+
+describe("polish iteration: pinned & deleted source file lifecycle", () => {
+  it("handles deleted, restored, relocated, and managed pinned sources without orphan state", async () => {
+    const parent = makeTempDir("myvibe-deleted-src-");
+    const root = path.join(parent, "data");
+    const srcDirA = path.join(parent, "src-a");
+    const srcDirB = path.join(parent, "src-b");
+    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(srcDirA, { recursive: true });
+    fs.mkdirSync(srcDirB, { recursive: true });
+
+    const linkedMainPath = path.join(srcDirA, "main-doc.md");
+    const linkedSiblingPath = path.join(srcDirA, "sibling.txt");
+    const managedOrigPath = path.join(srcDirA, "copied-original.txt");
+    fs.writeFileSync(linkedMainPath, "# 重要外链文档\n\n第一版缓存正文\n", "utf8");
+    fs.writeFileSync(linkedSiblingPath, "同目录兄弟文件\n", "utf8");
+    fs.writeFileSync(managedOrigPath, "托管原件独立副本内容\n", "utf8");
+
+    const linkedMain = await ingestVaultFile(root, {
+      sourcePath: linkedMainPath,
+      sourceMode: "linked",
+      tags: ["重要"]
+    });
+    const linkedSibling = await ingestVaultFile(root, {
+      sourcePath: linkedSiblingPath,
+      sourceMode: "linked"
+    });
+    const managedCopy = await ingestVaultFile(root, {
+      sourcePath: managedOrigPath,
+      sourceMode: "managed"
+    });
+
+    toggleVaultFilePin(root, linkedMain.id, true);
+    toggleVaultFilePin(root, managedCopy.id, true);
+    saveCompanionNote(root, linkedMain.id, "外链伴生备注必须保留", ["重要", "归档"]);
+
+    // 1. 删除托管模式原外部文件：blobs 独立副本完全不受影响
+    fs.rmSync(managedOrigPath);
+    const reportManaged = await refreshVaultHealth(root);
+    assert.equal(reportManaged.missing, 0);
+    const managedDetail = await getVaultFileDetail(root, managedCopy.id);
+    assert.equal(managedDetail.asset.indexStatus, "ready");
+    assert.equal(managedDetail.asset.pinned, true);
+    assert.ok(managedDetail.inlineContent?.includes("托管原件独立副本内容"));
+
+    // 2. 删除外链源文件：标记为 missing_source，但保留置顶、标签、伴生备注和已索引分段
+    fs.rmSync(linkedMainPath);
+    fs.rmSync(linkedSiblingPath);
+    const reportMissing = await refreshVaultHealth(root);
+    assert.equal(reportMissing.missing, 2);
+
+    const missingDetail = await getVaultFileDetail(root, linkedMain.id);
+    assert.equal(missingDetail.asset.indexStatus, "missing_source");
+    assert.equal(missingDetail.asset.pinned, true);
+    assert.deepEqual(missingDetail.asset.tags, ["归档", "重要"]);
+    assert.ok(missingDetail.companionMarkdown.includes("外链伴生备注必须保留"));
+    assert.ok(missingDetail.chunks.length > 0);
+    assert.equal(missingDetail.inlineContent, undefined);
+
+    // 3. 在原路径恢复文件后：巡检自动自愈回 ready 并保留置顶
+    fs.writeFileSync(linkedMainPath, "# 重要外链文档\n\n原路径恢复后内容\n", "utf8");
+    const reportHealed = await refreshVaultHealth(root);
+    assert.equal(reportHealed.reindexed, 1);
+    const healedDetail = await getVaultFileDetail(root, linkedMain.id);
+    assert.equal(healedDetail.asset.indexStatus, "ready");
+    assert.equal(healedDetail.asset.pinned, true);
+    assert.ok(healedDetail.inlineContent?.includes("原路径恢复后内容"));
+
+    // 4. 移动目录并智能重定位：两个断链文件一并修复且保留置顶
+    const movedMainPath = path.join(srcDirB, "main-doc.md");
+    const movedSiblingPath = path.join(srcDirB, "sibling.txt");
+    fs.writeFileSync(movedMainPath, "# 重要外链文档\n\n新目录内容\n", "utf8");
+    fs.writeFileSync(movedSiblingPath, "新目录兄弟文件\n", "utf8");
+    fs.rmSync(linkedMainPath);
+    await refreshVaultHealth(root);
+
+    const relocated = await relocateVaultFileSmart(root, linkedMain.id, movedMainPath);
+    assert.equal(relocated.asset.indexStatus, "ready");
+    assert.equal(relocated.asset.pinned, true);
+    assert.equal(relocated.batchFixedCount, 1);
+    const siblingAfter = (await getVaultFileDetail(root, linkedSibling.id)).asset;
+    assert.equal(siblingAfter.indexStatus, "ready");
+
+    // 5. 移除断链/置顶记录：彻底删除且不残留
+    deleteVaultFile(root, linkedMain.id);
+    const remaining = listVaultFiles(root).items;
+    assert.equal(remaining.some((x) => x.id === linkedMain.id), false);
+    assert.equal(remaining.filter((x) => x.pinned).length, 1);
   });
 });
