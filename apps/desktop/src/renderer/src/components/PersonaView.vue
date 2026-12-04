@@ -494,6 +494,16 @@
             </div>
             <div v-else class="empty-state" style="min-height: 240px">
               <div class="meta-line">待提炼对话为空（攒满 {{ overview?.config.autoReflectThreshold || 4 }} 条后自动提炼）。</div>
+              <div v-if="activeTrace && activeTrace.status === 'succeeded'" class="persona-inbox-receipt">
+                <div class="meta-line" style="margin-top: 0">
+                  最近已于 {{ formatTraceTime(activeTrace.completedAt || activeTrace.startedAt) }} 自动提炼
+                  {{ activeTrace.inputItemCount }} 条对话（采纳 {{ activeTrace.summary?.promotedCount || 0 }} · 待确认
+                  {{ activeTrace.summary?.observedCount || 0 }} · 滤噪 {{ activeTrace.summary?.ignoredCount || 0 }}）
+                </div>
+                <button type="button" class="btn btn-sm" @click="openLatestTracePrompt">
+                  查看最近提炼
+                </button>
+              </div>
             </div>
           </template>
 
@@ -693,6 +703,59 @@
               <div class="meta-line">暂无长期画像规则，可从左侧待确认习惯采纳或点击右上角新增规则。</div>
             </div>
             <template v-else-if="overview?.profileItems && overview.profileItems.length > 0">
+              <div class="persona-rules-filter-wrap">
+                <div class="persona-rules-filter-bar">
+                  <div class="search-box persona-rule-search-box">
+                    <span class="search-icon"><LineIcon name="search" :size="14" /></span>
+                    <input
+                      v-model="ruleSearchQuery"
+                      class="input persona-rule-search-input"
+                      :class="{ 'has-clear': Boolean(ruleSearchQuery) }"
+                      placeholder="搜索规则、场景、禁忌或作用域..."
+                      @keydown.escape="clearRuleFilters"
+                    />
+                    <button
+                      v-if="ruleSearchQuery"
+                      type="button"
+                      class="search-clear-btn"
+                      title="清空搜索"
+                      @click="ruleSearchQuery = ''"
+                    >
+                      <LineIcon name="x" :size="12" />
+                    </button>
+                  </div>
+                  <select
+                    v-model="ruleScopeFilter"
+                    class="select persona-rule-scope-select"
+                    aria-label="按作用域筛选规则"
+                  >
+                    <option value="">全部作用域</option>
+                    <option v-for="sc in availableRuleScopes" :key="sc.value" :value="sc.value">
+                      {{ sc.label }}
+                    </option>
+                  </select>
+                  <button
+                    type="button"
+                    class="btn btn-sm persona-pinned-toggle"
+                    :class="{ 'btn-primary': ruleOnlyPinned }"
+                    data-tip="仅查看常驻置顶规则"
+                    @click="ruleOnlyPinned = !ruleOnlyPinned"
+                  >
+                    常驻
+                  </button>
+                </div>
+                <div v-if="hasActiveRuleFilter" class="persona-filter-status">
+                  <span>匹配 {{ filteredProfileItems.length }} / {{ overview.profileItems.length }} 条</span>
+                  <button type="button" class="link-action-btn" @click="clearRuleFilters">
+                    清除筛选
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="groupedProfileSections.length === 0" class="empty-state" style="min-height: 200px">
+                <div class="meta-line">未找到匹配的长期画像规则</div>
+                <button type="button" class="btn btn-sm" @click="clearRuleFilters">清除筛选</button>
+              </div>
               <div
                 v-for="section in groupedProfileSections"
                 :key="section.key"
@@ -1141,6 +1204,19 @@ const tracePhaseLabel = computed(() => {
   return map[t.phase] || "提炼中…";
 });
 
+function formatTraceTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function openLatestTracePrompt() {
+  traceOpen.value = true;
+  traceTab.value = "prompt";
+}
+
 const reflectingButtonLabel = computed(() => {
   const sec = `${(reflectElapsedMs.value / 1000).toFixed(1)}s`;
   const ph = activeTrace.value?.phase;
@@ -1167,22 +1243,89 @@ function openAttachmentPreview(names: string[], startIndex = 0) {
   openGlobalLightbox(items, startIndex);
 }
 
-const groupedProfileSections = computed(() => {
+const ruleSearchQuery = ref("");
+const ruleScopeFilter = ref("");
+const ruleOnlyPinned = ref(false);
+
+const PROFILE_SECTION_DEFS: ReadonlyArray<{ key: PersonaDimension; label: string }> = [
+  { key: "anti_patterns", label: "避坑雷区与硬性禁止" },
+  { key: "communication", label: "沟通输出与交互审美" },
+  { key: "workflow", label: "工程工作流与协作" },
+  { key: "stack", label: "技术栈与工具链" }
+];
+
+const DIMENSION_LABEL_BY_KEY: Record<PersonaDimension, string> = {
+  anti_patterns: "避坑雷区与硬性禁止",
+  communication: "沟通输出与交互审美",
+  workflow: "工程工作流与协作",
+  stack: "技术栈与工具链"
+};
+
+const availableRuleScopes = computed(() => {
   const items = overview.value?.profileItems || [];
-  const defs: Array<{ key: PersonaDimension; label: string }> = [
-    { key: "anti_patterns", label: "避坑雷区与硬性禁止" },
-    { key: "communication", label: "沟通输出与交互审美" },
-    { key: "workflow", label: "工程工作流与协作" },
-    { key: "stack", label: "技术栈与工具链" }
-  ];
-  return defs
-    .map((d) => ({
-      ...d,
-      items: items
-        .filter((i) => i.dimension === d.key)
-        .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.hits || 1) - (a.hits || 1))
-    }))
-    .filter((s) => s.items.length > 0);
+  const scopeSet = new Set<string>();
+  for (const item of items) {
+    scopeSet.add((item.scope || "global").trim() || "global");
+  }
+  return [...scopeSet]
+    .sort((a, b) => {
+      if (a === "global") return -1;
+      if (b === "global") return 1;
+      return a.localeCompare(b);
+    })
+    .map((val) => ({ value: val, label: formatScopeLabel(val) }));
+});
+
+const hasActiveRuleFilter = computed(() =>
+  Boolean(ruleSearchQuery.value.trim() || ruleScopeFilter.value || ruleOnlyPinned.value)
+);
+
+function clearRuleFilters() {
+  ruleSearchQuery.value = "";
+  ruleScopeFilter.value = "";
+  ruleOnlyPinned.value = false;
+}
+
+const filteredProfileItems = computed(() => {
+  const items = overview.value?.profileItems || [];
+  const terms = ruleSearchQuery.value
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const targetScope = ruleScopeFilter.value;
+  const onlyPinned = ruleOnlyPinned.value;
+
+  return items.filter((item) => {
+    if (onlyPinned && !item.pinned) return false;
+    const itemScope = (item.scope || "global").trim() || "global";
+    if (targetScope && itemScope !== targetScope) return false;
+    if (terms.length === 0) return true;
+
+    const hay = [
+      item.rule,
+      item.when || "",
+      item.dont || "",
+      itemScope,
+      formatScopeLabel(itemScope),
+      item.noteRef || "",
+      DIMENSION_LABEL_BY_KEY[item.dimension] || "",
+      item.pinned ? "置顶 常驻 pinned" : item.inL0 ? "常驻 l0" : ""
+    ]
+      .join(" ")
+      .toLowerCase();
+    return terms.every((term) => hay.includes(term));
+  });
+});
+
+const groupedProfileSections = computed(() => {
+  const items = filteredProfileItems.value;
+  return PROFILE_SECTION_DEFS.map((d) => ({
+    ...d,
+    items: items
+      .filter((i) => i.dimension === d.key)
+      .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.hits || 1) - (a.hits || 1))
+  })).filter((s) => s.items.length > 0);
 });
 
 function formatScopeLabel(scope: string): string {
@@ -1796,6 +1939,7 @@ watch(
       obsRawEdit.value = false;
     } else {
       rightViewMode.value = "rules";
+      clearRuleFilters();
     }
     highlightedItemId.value = jump.itemId;
     if (highlightTimer) window.clearTimeout(highlightTimer);
@@ -1918,6 +2062,86 @@ onBeforeUnmount(() => {
 
 .persona-rules-view {
   container-type: inline-size;
+}
+
+.persona-rules-filter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.persona-rules-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.persona-rule-search-box {
+  flex: 1;
+  min-width: 0;
+}
+
+.persona-rule-search-box .search-icon {
+  left: 9px;
+}
+
+.persona-rule-search-input {
+  height: 30px !important;
+  padding-left: 30px !important;
+  font-size: 12px !important;
+}
+
+.persona-rule-scope-select {
+  height: 30px;
+  width: auto;
+  max-width: 148px;
+  flex: none;
+  padding: 0 24px 0 8px;
+  font-size: 12px;
+}
+
+.persona-pinned-toggle {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.persona-filter-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding: 0 2px;
+}
+
+.persona-inbox-receipt {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 360px;
+  text-align: center;
+}
+
+@container (max-width: 480px) {
+  .persona-rules-filter-bar {
+    flex-wrap: wrap;
+  }
+  .persona-rule-search-box {
+    flex: 1 0 100%;
+  }
+  .persona-rule-scope-select {
+    flex: 1;
+    max-width: none;
+  }
 }
 
 .persona-rule-group-head {
