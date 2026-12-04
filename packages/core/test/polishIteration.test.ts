@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "node:test";
 import {
   CURRENT_SCHEMA_VERSION,
+  cleanUserQueryForTransport,
   closeAllDatabases,
   deleteVaultFile,
   ensureDataRepoGitignore,
@@ -20,6 +21,7 @@ import {
   inferNoteDomain,
   ingestVaultFile,
   inspectSyncedRuleFiles,
+  isSyntheticSystemQuery,
   listAgentGlobalRuleFiles,
   listAllDiscoveredProjectRuleFiles,
   listNotes,
@@ -833,8 +835,16 @@ describe("polish iteration: note orthogonal taxonomy and project-scoped recall",
     assert.equal(recalled.notes[0].id, "pitfalls/alpha-only-token");
     assert.equal(recalled.notes[1].id, "pitfalls/universal-token");
     assert.equal(recalled.notes[2].id, "pitfalls/beta-only-token");
-    assert.ok(recalled.notes[0].score > recalled.notes[1].score);
-    assert.ok(recalled.notes[1].score > recalled.notes[2].score);
+    assert.equal(recalled.notes[0].score > recalled.notes[1].score, true);
+    assert.equal(recalled.notes[1].score > recalled.notes[2].score, true);
     assert.ok(recalled.compactText.includes("[Pitfall·前端·alpha-app]"));
+  });
+
+  it("filters out host auto-resume synthetic prompts from persona dialogue transport", () => {
+    const resumePrompt =
+      "Please resume from where the task was interrupted — quickly verify the current state and continue the remaining steps.";
+    assert.equal(isSyntheticSystemQuery(resumePrompt), true);
+    const cleaned = cleanUserQueryForTransport(`<USER_REQUEST>\n${resumePrompt}\n</USER_REQUEST>`);
+    assert.equal(cleaned.text, "");
   });
 });
