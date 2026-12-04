@@ -1,6 +1,6 @@
 /**
  * @myvibe/mcp 独立 stdio MCP 服务端入口：
- * 启动时自动对账磁盘资产进 SQLite，按域注册 20 个工具，并将三层渐进式目录注入 Server instructions。
+ * 启动时自动对账磁盘资产进 SQLite，按域注册 25 个工具，并将三层渐进式目录注入 Server instructions。
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";

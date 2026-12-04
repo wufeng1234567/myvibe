@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe("@myvibe/mcp v0.1.0", () => {
-  it("registers all 20 tools, enforces soft local warnings, and exposes progressive vault, generator, AI gateway & outbound security tools", async () => {
+  it("registers all 25 tools, enforces soft local warnings, and exposes progressive vault, generator, AI gateway & outbound security tools", async () => {
     const dataRoot = makeTempDir("myvibe-mcp-data-");
     const extDir = makeTempDir("myvibe-mcp-ext-");
 
@@ -143,7 +143,7 @@ describe("@myvibe/mcp v0.1.0", () => {
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 24);
+      assert.equal(names.length, 25);
       assert.deepEqual(names, [
         "analyze_vault_multimodal",
         "bricks_status",
@@ -167,6 +167,7 @@ describe("@myvibe/mcp v0.1.0", () => {
         "reflect_developer_persona",
         "save_companion_note",
         "save_note",
+        "save_persona_rule",
         "search_vault",
         "sync_dialogue_turn"
       ]);
@@ -318,6 +319,55 @@ describe("@myvibe/mcp v0.1.0", () => {
       );
       assert.equal(syncedTurn.recorded, true);
       assert.equal(syncedTurn.pendingTurnCount, 1);
+
+      // Verify save_persona_rule creates, then updates in place by id, writing white-box PROFILE.md
+      const created = parseJson(
+        await client.callTool({
+          name: "save_persona_rule",
+          arguments: {
+            dimension: "anti_patterns",
+            scope: "ui",
+            rule: "列表折叠面板默认收起，不要预展开全部分组",
+            when: "编写侧边栏或折叠列表时",
+            pinned: true
+          }
+        })
+      );
+      assert.equal(created.saved, true);
+      assert.ok(created.coreBulletCount >= 1);
+      assert.ok(created.estimatedTokens > 0);
+      const createdItem = (created.profileItems as Array<{ id: string; rule: string; scope: string }>).find((i) =>
+        i.rule.includes("列表折叠面板默认收起")
+      );
+      assert.ok(createdItem, JSON.stringify(created.profileItems));
+      assert.equal(createdItem.scope, "ui");
+
+      const updated = parseJson(
+        await client.callTool({
+          name: "save_persona_rule",
+          arguments: {
+            id: createdItem.id,
+            dimension: "anti_patterns",
+            scope: "ui",
+            rule: "折叠列表默认全部收起，仅展开当前激活项"
+          }
+        })
+      );
+      assert.equal(updated.saved, true);
+      const items = updated.profileItems as Array<{ id: string; rule: string }>;
+      assert.equal(items.filter((i) => i.id === createdItem.id).length, 1);
+      assert.ok(items.some((i) => i.id === createdItem.id && i.rule.includes("仅展开当前激活项")));
+      assert.ok(!items.some((i) => i.rule.includes("列表折叠面板默认收起")));
+
+      const afterSave = parseJson(await client.callTool({ name: "get_developer_persona", arguments: {} }));
+      assert.ok(afterSave.profileMarkdown.includes("仅展开当前激活项"));
+      assert.ok(!afterSave.profileMarkdown.includes("列表折叠面板默认收起"));
+
+      const badRule = (await client.callTool({
+        name: "save_persona_rule",
+        arguments: { dimension: "workflow", rule: "" }
+      })) as { isError?: boolean };
+      assert.equal(badRule.isError, true);
     } finally {
       await client.close().catch(() => {});
       mockGateway.close();

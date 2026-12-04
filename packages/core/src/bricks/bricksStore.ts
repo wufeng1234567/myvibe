@@ -4,7 +4,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
-import type { ApplyBrickResult, BrickFileEntry, BrickMeta, SensitiveWarning } from "../schemas/index.js";
+import { assertAllowedLocalProjectDir } from "../persona/localRepoGuard.js";
+import { discoverLocalGitRepos } from "../persona/personaSignals.js";
+import type {
+  ApplyBrickResult,
+  BrickFileEntry,
+  BrickMeta,
+  BrickOriginChangedFile,
+  BrickOriginFileLink,
+  BrickOriginRecord,
+  BrickOriginStatus,
+  SensitiveWarning
+} from "../schemas/index.js";
 import { scanCouplingWarnings, scanSensitivePatterns } from "../security/scanner.js";
 import { rankByQuery } from "./queryUtils.js";
 import {
@@ -270,6 +281,8 @@ export interface PublishBrickPayload {
   version?: string;
   commitMessage?: string;
   allowSensitive?: boolean;
+  /** 从本机源码仓提取时的来源绑定，仅写入本机 brick-origins.json */
+  origin?: { repoPath: string; files: BrickOriginFileLink[] };
 }
 
 export interface PublishBrickResult extends Partial<BrickMeta> {
@@ -296,7 +309,8 @@ export function publishBrick(root: string, payload: PublishBrickPayload): Publis
     files = [],
     version,
     commitMessage,
-    allowSensitive = true
+    allowSensitive = true,
+    origin
   } = payload;
 
   if (typeof summary !== "string" || !summary.trim()) {
@@ -396,6 +410,17 @@ export function publishBrick(root: string, payload: PublishBrickPayload): Publis
   const fullBody = [brickMd, ...normalizedFiles.map((f) => f.content)].join("\n\n");
   syncBrickToDb(root, meta, fullBody);
   regenerateCatalog(root);
+  if (origin && typeof origin.repoPath === "string" && Array.isArray(origin.files)) {
+    // 仅保留确实写入积木的文件绑定；来源登记失败不应回滚已成功的发布
+    const tracked = origin.files.filter((l) => seenPaths.has(String(l?.brickPath)));
+    if (tracked.length > 0) {
+      try {
+        saveBrickOriginRecord(root, id, { repoPath: origin.repoPath, files: tracked });
+      } catch (err) {
+        warnings.push(`来源仓绑定未保存：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
   const gitResult = tryAutoCommit(root, commitMessage?.trim() || `brick: publish ${id}@${finalVersion}`);
 
   return {
@@ -406,6 +431,312 @@ export function publishBrick(root: string, payload: PublishBrickPayload): Publis
     warnings,
     ...gitResult
   };
+}
+
+const BRICK_ORIGINS_FILE = "brick-origins.json";
+const ORIGIN_SCAN_MAX_DEPTH = 8;
+const ORIGIN_SCAN_MAX_DIRS = 4000;
+const ORIGIN_SCAN_SKIP_DIRS = new Set([".git", "node_modules", "dist", "out", "build", ".next", ".turbo"]);
+
+interface BrickOriginStoreFile {
+  records: Record<string, BrickOriginRecord>;
+}
+
+function getBrickOriginsPath(root: string): string {
+  return path.join(root, BRICK_ORIGINS_FILE);
+}
+
+function readBrickOriginStore(root: string): BrickOriginStoreFile {
+  const parsed = readJsonIfExists<Partial<BrickOriginStoreFile>>(getBrickOriginsPath(root));
+  const records =
+    parsed && parsed.records && typeof parsed.records === "object" && !Array.isArray(parsed.records)
+      ? parsed.records
+      : {};
+  return { records };
+}
+
+/** 原子写入：先写临时文件再 rename，避免并发读到半截 JSON */
+function writeBrickOriginStore(root: string, store: BrickOriginStoreFile): void {
+  const dest = getBrickOriginsPath(root);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2) + "\n", "utf8");
+  fs.renameSync(tmp, dest);
+}
+
+function normalizeOriginLinks(files: BrickOriginFileLink[]): BrickOriginFileLink[] {
+  const seen = new Set<string>();
+  const out: BrickOriginFileLink[] = [];
+  for (const link of Array.isArray(files) ? files : []) {
+    if (!link || typeof link.brickPath !== "string" || typeof link.repoRelPath !== "string") continue;
+    const brickPath = validateRelativeFilePath(link.brickPath);
+    const repoRelPath = validateRelativeFilePath(link.repoRelPath);
+    if (seen.has(brickPath)) continue;
+    seen.add(brickPath);
+    out.push({ brickPath, repoRelPath });
+  }
+  return out;
+}
+
+/** 登记积木来源的本机源码仓与文件映射（repoPath 必须通过本机项目目录白名单校验） */
+export function saveBrickOriginRecord(
+  root: string,
+  brickId: string,
+  origin: { repoPath: string; files: BrickOriginFileLink[] }
+): BrickOriginRecord {
+  const absRepo = assertAllowedLocalProjectDir(root, origin.repoPath);
+  const files = normalizeOriginLinks(origin.files);
+  if (files.length === 0) {
+    throw new Error("来源文件映射不能为空。");
+  }
+  const record: BrickOriginRecord = {
+    brickId,
+    repoPath: absRepo,
+    repoName: path.basename(absRepo),
+    files,
+    updatedAt: new Date().toISOString()
+  };
+  const store = readBrickOriginStore(root);
+  store.records[brickId] = record;
+  writeBrickOriginStore(root, store);
+  return record;
+}
+
+function removeBrickOriginRecord(root: string, brickId: string): void {
+  const store = readBrickOriginStore(root);
+  if (!(brickId in store.records)) return;
+  delete store.records[brickId];
+  writeBrickOriginStore(root, store);
+}
+
+/** 在仓库内限深查找 BRICK_ORIGIN.json（跳过依赖与构建产物目录） */
+function findBrickOriginJsonFiles(repoPath: string): string[] {
+  const found: string[] = [];
+  let visited = 0;
+  const walk = (dir: string, depth: number): void => {
+    if (depth > ORIGIN_SCAN_MAX_DEPTH || visited >= ORIGIN_SCAN_MAX_DIRS) return;
+    visited += 1;
+    let items: fs.Dirent[];
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of items) {
+      if (item.isDirectory()) {
+        if (ORIGIN_SCAN_SKIP_DIRS.has(item.name)) continue;
+        walk(path.join(dir, item.name), depth + 1);
+      } else if (item.isFile() && item.name === "BRICK_ORIGIN.json") {
+        found.push(path.join(dir, item.name));
+      }
+    }
+  };
+  walk(repoPath, 0);
+  return found;
+}
+
+function toOriginEntries(data: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(data)) return data.filter((x) => x && typeof x === "object") as Array<Record<string, unknown>>;
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    if (Array.isArray(obj.bricks)) return toOriginEntries(obj.bricks);
+    if (Array.isArray(obj.entries)) return toOriginEntries(obj.entries);
+    return [obj];
+  }
+  return [];
+}
+
+/** 本机登记缺失时，从已发现 Git 仓内的 BRICK_ORIGIN.json 自动回填来源绑定 */
+function backfillBrickOrigin(
+  root: string,
+  brickId: string,
+  brickFiles: BrickFileEntry[]
+): BrickOriginRecord | null {
+  for (const repo of discoverLocalGitRepos(root)) {
+    for (const originJsonPath of findBrickOriginJsonFiles(repo.path)) {
+      let entries: Array<Record<string, unknown>>;
+      try {
+        entries = toOriginEntries(JSON.parse(fs.readFileSync(originJsonPath, "utf8")));
+      } catch {
+        continue;
+      }
+      const entry = entries.find((e) => e.brickId === brickId);
+      if (!entry) continue;
+
+      const dir = path.dirname(originJsonPath);
+      // 条目若显式声明文件映射则优先采用，否则按积木文件路径/文件名在同目录定位
+      const declared = new Map<string, string>();
+      if (Array.isArray(entry.files)) {
+        for (const f of entry.files) {
+          if (f && typeof f === "object") {
+            const rec = f as Record<string, unknown>;
+            const bp = typeof rec.brickPath === "string" ? rec.brickPath : typeof rec.path === "string" ? rec.path : "";
+            const rp = typeof rec.repoRelPath === "string" ? rec.repoRelPath : "";
+            if (bp && rp) declared.set(bp, rp);
+          }
+        }
+      }
+
+      const links: BrickOriginFileLink[] = [];
+      for (const bf of brickFiles) {
+        const candidates = [declared.get(bf.path), path.relative(repo.path, path.join(dir, bf.path)), path.relative(repo.path, path.join(dir, path.posix.basename(bf.path)))];
+        for (const cand of candidates) {
+          if (!cand) continue;
+          const rel = cand.replace(/\\/g, "/");
+          if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+          const abs = path.resolve(repo.path, rel);
+          if (!abs.startsWith(path.resolve(repo.path) + path.sep)) continue;
+          try {
+            if (fs.statSync(abs).isFile()) {
+              links.push({ brickPath: bf.path, repoRelPath: rel });
+              break;
+            }
+          } catch {
+            // 候选不存在，试下一个
+          }
+        }
+      }
+      if (links.length === 0) continue;
+      try {
+        return saveBrickOriginRecord(root, brickId, { repoPath: repo.path, files: links });
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
+const UNLINKED_ORIGIN_STATUS = (): BrickOriginStatus => ({
+  linked: false,
+  hasDrift: false,
+  changedFiles: [],
+  missingRepoFiles: [],
+  totalTrackedFiles: 0
+});
+
+function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
+interface ResolvedOrigin {
+  status: BrickOriginStatus;
+  record: BrickOriginRecord | null;
+  repoContents: Map<string, string>;
+}
+
+function resolveBrickOrigin(root: string, brickId: string): ResolvedOrigin & { id: string } {
+  const brick = getBrick(root, brickId, { includeFiles: true });
+  const id = brick.meta.id;
+  const brickFiles = brick.files || [];
+  const empty = { id, status: UNLINKED_ORIGIN_STATUS(), record: null, repoContents: new Map<string, string>() };
+
+  let record: BrickOriginRecord | null = readBrickOriginStore(root).records[id] ?? null;
+  if (!record) {
+    record = backfillBrickOrigin(root, id, brickFiles);
+  }
+  if (!record) return empty;
+
+  let absRepo: string;
+  try {
+    absRepo = assertAllowedLocalProjectDir(root, record.repoPath);
+  } catch {
+    return empty;
+  }
+
+  const brickByPath = new Map(brickFiles.map((f) => [f.path, f.content]));
+  const changedFiles: BrickOriginChangedFile[] = [];
+  const missingRepoFiles: string[] = [];
+  const repoContents = new Map<string, string>();
+  let total = 0;
+
+  for (const link of record.files) {
+    const brickContent = brickByPath.get(link.brickPath);
+    if (brickContent === undefined) continue;
+    total += 1;
+    const abs = path.resolve(absRepo, link.repoRelPath);
+    if (!abs.startsWith(absRepo + path.sep)) {
+      missingRepoFiles.push(link.repoRelPath);
+      continue;
+    }
+    let repoContent: string;
+    try {
+      if (!fs.statSync(abs).isFile()) throw new Error("not file");
+      repoContent = normalizeNewlines(fs.readFileSync(abs, "utf8"));
+    } catch {
+      missingRepoFiles.push(link.repoRelPath);
+      continue;
+    }
+    repoContents.set(link.brickPath, repoContent);
+    if (repoContent !== normalizeNewlines(brickContent)) {
+      changedFiles.push({
+        brickPath: link.brickPath,
+        repoRelPath: link.repoRelPath,
+        brickContent,
+        repoContent
+      });
+    }
+  }
+
+  return {
+    id,
+    record,
+    repoContents,
+    status: {
+      linked: true,
+      repoPath: absRepo,
+      repoName: record.repoName || path.basename(absRepo),
+      hasDrift: changedFiles.length > 0,
+      changedFiles,
+      missingRepoFiles,
+      totalTrackedFiles: total
+    }
+  };
+}
+
+/** 对比积木内文件与其来源仓当前文件，报告漂移（只读；缺登记时尝试自动回填） */
+export function getBrickOriginStatus(root: string, brickId: string): BrickOriginStatus {
+  try {
+    return resolveBrickOrigin(root, brickId).status;
+  } catch (err) {
+    // 积木本身不存在应如实报错；其余来源读取异常按未关联处理
+    if (err instanceof Error && err.message.startsWith("未找到")) throw err;
+    return UNLINKED_ORIGIN_STATUS();
+  }
+}
+
+/** 从来源仓拉取最新文件更新积木：保留未跟踪文件、BRICK.md 与元数据，版本号自动 +patch */
+export function pullBrickUpdateFromOrigin(
+  root: string,
+  payload: { brickId: string; allowSensitive?: boolean }
+): PublishBrickResult {
+  const resolved = resolveBrickOrigin(root, payload.brickId);
+  if (!resolved.status.linked || !resolved.record) {
+    throw new Error("该积木尚未关联本机源码仓，无法从来源拉取更新。");
+  }
+  const brick = getBrick(root, resolved.id, { includeFiles: true });
+  const { meta } = brick;
+  const files: BrickFileEntry[] = (brick.files || []).map((f) => ({
+    path: f.path,
+    content: resolved.repoContents.get(f.path) ?? f.content
+  }));
+
+  return publishBrick(root, {
+    id: resolved.id,
+    title: meta.title,
+    aliases: meta.aliases,
+    categoryLabel: meta.categoryLabel,
+    summary: meta.summary || meta.title || meta.name,
+    stack: meta.stack,
+    tags: meta.tags,
+    triggers: meta.triggers,
+    brickMd: brick.brickMd.trim() ? brick.brickMd : `# ${meta.title || meta.name}\n`,
+    files,
+    // 不传 version，让 publishBrick 自动 bump patch
+    allowSensitive: payload.allowSensitive,
+    commitMessage: `brick: pull ${resolved.id} from origin`,
+    origin: { repoPath: resolved.record.repoPath, files: resolved.record.files }
+  });
 }
 
 export function deleteBrick(
@@ -427,6 +758,7 @@ export function deleteBrick(
   const db = getDatabase(root);
   db.prepare("DELETE FROM assets WHERE id = ?").run(`brick:${id}`);
   db.prepare("DELETE FROM fts_assets WHERE asset_id = ?").run(`brick:${id}`);
+  removeBrickOriginRecord(root, id);
 
   regenerateCatalog(root);
   const gitResult = tryAutoCommit(root, `brick: delete ${id}`);

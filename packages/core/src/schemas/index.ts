@@ -72,6 +72,40 @@ export interface BrickMeta {
 export interface BrickFileEntry {
   path: string;
   content: string;
+  /** 源码仓内的相对路径（仅提取时回传，不落盘到积木文件） */
+  repoRelPath?: string;
+}
+
+/** 积木文件与源码仓相对路径的绑定 */
+export interface BrickOriginFileLink {
+  brickPath: string;
+  repoRelPath: string;
+}
+
+/** 积木来源（本机源码仓）记录，仅存本机 brick-origins.json */
+export interface BrickOriginRecord {
+  brickId: string;
+  repoPath: string;
+  repoName: string;
+  files: BrickOriginFileLink[];
+  updatedAt: string;
+}
+
+export interface BrickOriginChangedFile {
+  brickPath: string;
+  repoRelPath: string;
+  brickContent: string;
+  repoContent: string;
+}
+
+export interface BrickOriginStatus {
+  linked: boolean;
+  repoPath?: string;
+  repoName?: string;
+  hasDrift: boolean;
+  changedFiles: BrickOriginChangedFile[];
+  missingRepoFiles: string[];
+  totalTrackedFiles: number;
 }
 
 export interface NoteMeta {
@@ -713,6 +747,22 @@ export interface MultiAgentSyncReport {
   scannedFiles: number;
   importedTurns: number;
   byAgent: Record<string, number>;
+}
+
+/** 单份历史快照的完整正文（只读详情） */
+export interface RuleBackupDetail {
+  backupId: string;
+  createdAt: string;
+  sizeBytes: number;
+  reason: "save" | "sync" | "restore";
+  content: string;
+}
+
+/** 开关画像同步前的零写盘预览 */
+export interface RuleSyncPreviewResult {
+  currentContent: string;
+  nextContent: string;
+  changed: boolean;
 }
 
 export interface AgentRuleBackupEntry {

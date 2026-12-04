@@ -196,6 +196,7 @@ export function readRepoSourceFiles(
     }
     out.push({
       path: shortPaths[i],
+      repoRelPath: rel,
       content: buf.toString("utf8").replace(/\r\n/g, "\n")
     });
   }

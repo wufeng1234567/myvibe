@@ -16,6 +16,7 @@ export const LOCAL_MACHINE_IGNORED_FILES = [
   "openwith-resolved-cache.json",
   "vault-folders.json",
   "persona-config.json",
+  "brick-origins.json",
   "persona-inbox.jsonl",
   "persona-runtime.json",
   "persona-last-trace.json",

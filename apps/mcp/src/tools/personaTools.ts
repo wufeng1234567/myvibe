@@ -11,7 +11,8 @@ import {
   ingestDialogueTurn,
   logPersonaObservation,
   runPersonaReflection,
-  slimAssistantReplyForTransport
+  slimAssistantReplyForTransport,
+  upsertPersonaProfileRule
 } from "@myvibe/core";
 import path from "node:path";
 import { z } from "zod";
@@ -236,6 +237,40 @@ export function registerPersonaTools(server: McpServer, root: string): void {
           { cwd: args.cwd, attachmentPaths: candidatePaths }
         );
         return okJson(res);
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "save_persona_rule",
+    {
+      title: "Save Developer Persona Rule",
+      description:
+        "Create or update a structured developer persona rule directly in PROFILE.md and sync L0 rules to active agent rule files.",
+      inputSchema: {
+        id: z.string().optional().describe("Existing rule id to update in place; omit to create a new rule"),
+        dimension: z
+          .enum(["communication", "stack", "workflow", "anti_patterns"])
+          .describe("Persona engineering dimension"),
+        scope: z.string().optional().default("global").describe("Rule scope, e.g. global or a stack/domain tag"),
+        rule: z.string().min(1).max(240).describe("Concise imperative rule text (<= 240 chars)"),
+        when: z.string().max(40).optional().describe("Optional trigger condition (<= 40 chars)"),
+        dont: z.string().max(48).optional().describe("Optional anti-pattern to avoid (<= 48 chars)"),
+        pinned: z.boolean().optional().describe("Pin the rule so it stays in the L0 core charter"),
+        noteRef: z.string().optional().describe("Optional linked note id for the rule's rationale")
+      }
+    },
+    async (args) => {
+      try {
+        const ov = upsertPersonaProfileRule(root, args);
+        return okJson({
+          saved: true,
+          coreBulletCount: ov.coreBulletCount,
+          estimatedTokens: ov.estimatedTokens,
+          profileItems: ov.profileItems
+        });
       } catch (err) {
         return errText(err);
       }

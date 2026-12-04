@@ -14,16 +14,21 @@ import type {
   PersonaOverview,
   ProjectAgentRuleDetail,
   ProjectAgentRuleEntry,
-  ProjectRuleFileKey
+  ProjectRuleFileKey,
+  RuleBackupDetail,
+  RuleSyncPreviewResult
 } from "../schemas/index.js";
 import { getPersonaStreamsDir } from "./dialogueStream.js";
 import { assertAllowedLocalProjectDir } from "./localRepoGuard.js";
 import { getPersonaConfig, savePersonaConfig } from "./personaConfig.js";
 import { getPersonaOverview } from "./personaFiles.js";
+import { discoverLocalGitRepos } from "./personaSignals.js";
 import {
   PERSONA_SYNC_BEGIN,
   PERSONA_SYNC_END,
+  buildPersonaSyncedRuleBlock,
   stripPersonaBlockFromMarkdown,
+  syncPersonaBlockIntoMarkdown,
   syncPersonaToRuleFiles
 } from "./personaSync.js";
 
@@ -839,6 +844,83 @@ export function restoreRuleFileBackup(
     content: restored,
     backups: listRuleFileBackups(root, payload, opts)
   };
+}
+
+/** 只读查看单份历史快照的完整正文（不改动任何磁盘文件） */
+export function readRuleFileBackup(
+  root: string,
+  payload: { backupId: string; agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey },
+  opts: AgentRuleCatalogOptions = {}
+): RuleBackupDetail {
+  const cleanId = String(payload.backupId || "").trim();
+  if (!/^[a-zA-Z0-9._-]+$/.test(cleanId)) {
+    throw new Error("无效的快照标识");
+  }
+  const filePath = resolveRuleFilePathByTarget(root, payload, opts);
+  const bucketDir = getRuleBackupBucketDir(root, filePath);
+  const snapshotPath = path.resolve(bucketDir, `${cleanId}.json`);
+  if (!snapshotPath.startsWith(path.resolve(bucketDir) + path.sep) || !fs.existsSync(snapshotPath)) {
+    throw new Error(`未找到历史快照：${cleanId}`);
+  }
+  const record = JSON.parse(fs.readFileSync(snapshotPath, "utf8")) as StoredRuleBackup;
+  const content = String(record.content ?? "").replace(/\r\n/g, "\n");
+  return {
+    backupId: record.backupId || cleanId,
+    createdAt: record.createdAt,
+    sizeBytes: Number.isFinite(record.sizeBytes) ? record.sizeBytes : Buffer.byteLength(content, "utf8"),
+    reason: record.reason || "save",
+    content
+  };
+}
+
+/** 预演开关画像同步后目标规则文件的文本变化：全程只读，零磁盘写入 */
+export function previewPersonaSyncForRule(
+  root: string,
+  payload: { agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey; enabled: boolean },
+  opts: AgentRuleCatalogOptions = {}
+): RuleSyncPreviewResult {
+  let filePath: string;
+  if (payload.agentId) {
+    const entry = resolveAgentRuleEntry(root, payload.agentId, opts);
+    if (!entry.editable || !entry.syncSupported) {
+      throw new Error(`${entry.name} 不支持外部 Markdown 规则文件热同步，无法预览`);
+    }
+    filePath = entry.filePath;
+  } else if (payload.repoPath && payload.fileKey) {
+    filePath = resolveProjectRuleSpec(root, payload.repoPath, payload.fileKey).filePath;
+  } else {
+    throw new Error("请指定有效的规则目标（agentId 或项目规则文件）");
+  }
+
+  let currentContent = "";
+  if (fs.existsSync(filePath)) {
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size > MAX_RULE_FILE_BYTES) {
+      throw new Error(`规则文件不可读取或超过 512 KB 上限：${path.basename(filePath)}`);
+    }
+    currentContent = fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
+  }
+  const nextContent = payload.enabled
+    ? syncPersonaBlockIntoMarkdown(currentContent, buildPersonaSyncedRuleBlock(root).block)
+    : stripPersonaBlockFromMarkdown(currentContent);
+  return { currentContent, nextContent, changed: currentContent !== nextContent };
+}
+
+/** 汇总所有已发现本地 Git 仓库中实际存在的项目级规则文件（单仓异常不影响整体） */
+export function listAllDiscoveredProjectRuleFiles(root: string): ProjectAgentRuleEntry[] {
+  const out: ProjectAgentRuleEntry[] = [];
+  for (const repo of discoverLocalGitRepos(root)) {
+    try {
+      for (const entry of listProjectAgentRuleFiles(root, repo.path)) {
+        if (entry.fileExists === true) out.push(entry);
+      }
+    } catch {
+      // 单个仓库不可访问时跳过
+    }
+  }
+  return out.sort(
+    (a, b) => a.repoName.localeCompare(b.repoName) || a.fileKey.localeCompare(b.fileKey)
+  );
 }
 
 function resolveProjectRuleSpec(
