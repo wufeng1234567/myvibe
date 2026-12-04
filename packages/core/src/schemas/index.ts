@@ -562,6 +562,8 @@ export interface AgentGlobalRuleEntry {
   hasSyncedBlock: boolean;
   sizeBytes: number;
   scopeNote: string;
+  detectedForms: string[];
+  autoDiscovered?: boolean;
 }
 
 export interface AgentGlobalRuleDetail {

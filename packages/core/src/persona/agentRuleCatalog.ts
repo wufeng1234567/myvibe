@@ -1,7 +1,7 @@
 /**
- * 多编码 Agent 客户端全局规则文件目录（`AGENTS.md` / `CLAUDE.md` / `USER.md` 等）：
- * - 统一收口白名单路径解析、安装/存在探测、按 ID 安全读写与按端独立启停画像同步
- * - 严禁向渲染层暴露任意宿主机路径读写接口，所有操作仅接受已注册的 `agentId`
+ * 多编码 Agent 客户端全局规则文件自动检测与目录管理（`AGENTS.md` / `CLAUDE.md` / `USER.md` 等）：
+ * - 内置 16 家主流海内外客户端（含 DeepSeek Harness CLI/Web/桌面端 多形态探测）+ 本机隐藏目录启发式自动发现
+ * - 统一收口按注册 `agentId` 的安全读取、创建编辑与按端独立启停画像同步，绝不向渲染层暴露任意路径读写能力
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -22,6 +22,49 @@ import {
 
 const MAX_RULE_FILE_BYTES = 512 * 1024;
 
+const IGNORED_DOT_DIRS = new Set([
+  ".ssh",
+  ".gnupg",
+  ".git",
+  ".npm",
+  ".pnpm",
+  ".pnpm-store",
+  ".yarn",
+  ".bun",
+  ".cargo",
+  ".rustup",
+  ".m2",
+  ".gradle",
+  ".cache",
+  ".local",
+  ".config",
+  ".vscode",
+  ".vscode-shared",
+  ".docker",
+  ".android",
+  ".eclipse",
+  ".ipython",
+  ".jupyter",
+  ".keras",
+  ".matplotlib",
+  ".modelscope",
+  ".p2",
+  ".postman",
+  ".tooling",
+  ".agents",
+  ".thumbnails",
+  ".Trash"
+]);
+
+const DISCOVERY_CANDIDATE_FILES = [
+  "AGENTS.md",
+  path.join("rules", "AGENTS.md"),
+  "CLAUDE.md",
+  "USER.md",
+  path.join("memory", "user_profile.md"),
+  "global_rules.md"
+];
+
 export interface AgentRuleCatalogOptions {
   homeDir?: string;
   appDataDir?: string;
@@ -35,6 +78,9 @@ interface RawAgentSpec {
   editable: boolean;
   syncSupported: boolean;
   scopeNote: string;
+  detectedForms: string[];
+  autoDiscovered?: boolean;
+  extraInstalledDirs?: string[];
 }
 
 function normalizePathKey(fp: string): string {
@@ -52,12 +98,44 @@ function resolveCursorGlobalDb(home: string, appData: string): string {
   return path.join(home, ".config", "Cursor", "User", "globalStorage", "state.vscdb");
 }
 
-function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
+function collectExisting(candidates: Array<{ exists: boolean; label: string }>): string[] {
+  const out: string[] = [];
+  for (const c of candidates) {
+    if (c.exists && !out.includes(c.label)) out.push(c.label);
+  }
+  return out;
+}
+
+function buildBuiltinSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
   const home = path.resolve(opts.homeDir || os.homedir());
   const appData = path.resolve(
     opts.appDataDir || process.env.APPDATA || path.join(home, "AppData", "Roaming")
   );
 
+  // 1. DeepSeek Harness (dsh CLI + dsh web + DSH 桌面端)
+  const dshDir = path.join(home, ".dsh");
+  const dshDesktopDataDir = path.join(appData, "@deepseek-ai", "dsh-desktop");
+  const dshForms = collectExisting([
+    { exists: fs.existsSync(dshDir), label: "CLI" },
+    { exists: fs.existsSync(path.join(dshDir, "profiles", "web")), label: "Web" },
+    {
+      exists: fs.existsSync(path.join(dshDir, "profiles", "desktop")) || fs.existsSync(dshDesktopDataDir),
+      label: "桌面端"
+    }
+  ]);
+
+  // 2. Antigravity
+  const agyPluginDir = path.join(home, ".gemini", "config", "plugins", "myvibe");
+  const agyForms = collectExisting([
+    { exists: fs.existsSync(path.join(home, ".gemini", "antigravity")), label: "IDE" },
+    { exists: fs.existsSync(agyPluginDir), label: "插件" }
+  ]);
+  const geminiForms = collectExisting([
+    { exists: fs.existsSync(path.join(home, ".gemini", "antigravity")), label: "IDE" },
+    { exists: fs.existsSync(path.join(home, ".gemini", "antigravity-cli")), label: "CLI" }
+  ]);
+
+  // 3. Trae / Qoder / Cline / Windsurf / CodeArts Doer 多路径兼容
   const traeCnDir = path.join(home, ".trae-cn");
   const traeGlobalDir = path.join(home, ".trae");
   const traeDir = fs.existsSync(traeCnDir) || !fs.existsSync(traeGlobalDir) ? traeCnDir : traeGlobalDir;
@@ -77,15 +155,39 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       ? codeiumWindsurfDir
       : dotWindsurfDir;
 
+  const codeArtsDir = path.join(home, ".codeartsdoer");
+  const codeArtsIdeDir = path.join(home, ".codearts-doer-for-coding");
+  const codeArtsForms = collectExisting([
+    { exists: fs.existsSync(codeArtsDir), label: "CLI" },
+    { exists: fs.existsSync(codeArtsIdeDir), label: "IDE" }
+  ]);
+
+  const opencodeDir = path.join(home, ".config", "opencode");
+  const rooDir = path.join(home, ".roo");
+  const cursorDir = path.join(home, ".cursor");
+  const cursorDb = resolveCursorGlobalDb(home, appData);
+
   return [
     {
       id: "antigravity-plugin",
       name: "Antigravity · 插件全局",
-      clientDir: path.join(home, ".gemini", "config", "plugins", "myvibe"),
-      filePath: path.join(home, ".gemini", "config", "plugins", "myvibe", "rules", "AGENTS.md"),
+      clientDir: agyPluginDir,
+      filePath: path.join(agyPluginDir, "rules", "AGENTS.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: agyForms,
       scopeNote: "MyVibe 插件启用时对所有 Antigravity 会话全局生效（默认同步）"
+    },
+    {
+      id: "deepseek-harness",
+      name: "DeepSeek Harness (DSH)",
+      clientDir: dshDir,
+      filePath: path.join(dshDir, "AGENTS.md"),
+      editable: true,
+      syncSupported: true,
+      detectedForms: dshForms,
+      extraInstalledDirs: [dshDesktopDataDir],
+      scopeNote: "DSH CLI、dsh web 与 DSH 桌面端共享 ~/.dsh/AGENTS.md 全局规则"
     },
     {
       id: "gemini-global",
@@ -94,6 +196,7 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".gemini", "AGENTS.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: geminiForms,
       scopeNote: "~/.gemini 用户级全局 AGENTS.md（与 GEMINI.md 同级）"
     },
     {
@@ -103,6 +206,7 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".claude", "CLAUDE.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(path.join(home, ".claude")) ? ["CLI"] : [],
       scopeNote: "Claude Code CLI 与 IDE 插件用户级全局记忆文件"
     },
     {
@@ -112,6 +216,7 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".codebuddy", "CODEBUDDY.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(path.join(home, ".codebuddy")) ? ["CLI"] : [],
       scopeNote: "CodeBuddy 用户级全局指令文件"
     },
     {
@@ -121,6 +226,7 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".workbuddy", "USER.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(path.join(home, ".workbuddy")) ? ["桌面端"] : [],
       scopeNote: "WorkBuddy 全局用户档案文件（同目录含 MEMORY.md）"
     },
     {
@@ -130,6 +236,7 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(traeDir, "memory", "user_profile.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(traeDir) ? ["桌面端"] : [],
       scopeNote: "Trae 全局用户偏好画像文件"
     },
     {
@@ -139,7 +246,19 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(qoderDir, "AGENTS.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(qoderDir) ? ["桌面端"] : [],
       scopeNote: "Qoder 用户级全局 AGENTS.md 规则文件"
+    },
+    {
+      id: "codearts",
+      name: "CodeArts Doer",
+      clientDir: fs.existsSync(codeArtsDir) || !fs.existsSync(codeArtsIdeDir) ? codeArtsDir : codeArtsIdeDir,
+      filePath: path.join(codeArtsDir, "rule", "AGENTS.md"),
+      editable: true,
+      syncSupported: true,
+      detectedForms: codeArtsForms,
+      extraInstalledDirs: [codeArtsIdeDir],
+      scopeNote: "CodeArts Doer 全局规则目录 ~/.codeartsdoer/rule/AGENTS.md"
     },
     {
       id: "cline",
@@ -148,6 +267,8 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(docsClineDir, "Rules", "AGENTS.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(docsClineDir) || fs.existsSync(dotClineDir) ? ["插件"] : [],
+      extraInstalledDirs: [dotClineDir],
       scopeNote: "Cline 自动加载 ~/Documents/Cline/Rules/ 下全部 Markdown 规则"
     },
     {
@@ -157,6 +278,7 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".copilot", "copilot-instructions.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(path.join(home, ".copilot")) ? ["CLI"] : [],
       scopeNote: "GitHub Copilot CLI 用户级全局指令文件"
     },
     {
@@ -166,6 +288,7 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".codex", "AGENTS.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(path.join(home, ".codex")) ? ["CLI"] : [],
       scopeNote: "Codex CLI 用户级全局 AGENTS.md 指令文件"
     },
     {
@@ -175,18 +298,114 @@ function buildCatalogSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(codeiumWindsurfDir, "memories", "global_rules.md"),
       editable: true,
       syncSupported: true,
+      detectedForms: fs.existsSync(windsurfDir) ? ["桌面端"] : [],
       scopeNote: "Windsurf Cascade 全局规则文件"
+    },
+    {
+      id: "opencode",
+      name: "OpenCode",
+      clientDir: opencodeDir,
+      filePath: path.join(opencodeDir, "AGENTS.md"),
+      editable: true,
+      syncSupported: true,
+      detectedForms: fs.existsSync(opencodeDir) ? ["CLI"] : [],
+      scopeNote: "OpenCode CLI 全局 AGENTS.md 指令文件"
+    },
+    {
+      id: "roo-code",
+      name: "Roo Code",
+      clientDir: rooDir,
+      filePath: path.join(rooDir, "rules", "AGENTS.md"),
+      editable: true,
+      syncSupported: true,
+      detectedForms: fs.existsSync(rooDir) ? ["插件"] : [],
+      scopeNote: "Roo Code 全局规则目录 ~/.roo/rules/AGENTS.md"
     },
     {
       id: "cursor",
       name: "Cursor",
-      clientDir: path.join(home, ".cursor"),
-      filePath: resolveCursorGlobalDb(home, appData),
+      clientDir: cursorDir,
+      filePath: cursorDb,
       editable: false,
       syncSupported: false,
+      detectedForms: fs.existsSync(cursorDir) || fs.existsSync(cursorDb) ? ["桌面端"] : [],
       scopeNote: "Cursor 全局 User Rules 存于客户端内部 state.vscdb 数据库，项目级规则位于 <项目>/.cursor/rules/*.mdc"
     }
   ];
+}
+
+/**
+ * 启发式扫描用户主目录下未在内置名单中的 `.agent/` 隐藏目录，自动发现实际存在的全局规则文件。
+ */
+function discoverUnlistedAgentRuleSpecs(home: string, builtinSpecs: RawAgentSpec[]): RawAgentSpec[] {
+  if (!fs.existsSync(home)) return [];
+
+  const knownFileKeys = new Set(builtinSpecs.map((s) => normalizePathKey(s.filePath)));
+  const knownDirKeys = new Set<string>();
+  for (const s of builtinSpecs) {
+    knownDirKeys.add(normalizePathKey(s.clientDir));
+    if (s.extraInstalledDirs) {
+      for (const extra of s.extraInstalledDirs) knownDirKeys.add(normalizePathKey(extra));
+    }
+  }
+
+  const discovered: RawAgentSpec[] = [];
+  let dirEntries: fs.Dirent[] = [];
+  try {
+    dirEntries = fs.readdirSync(home, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  for (const dirent of dirEntries) {
+    if (!dirent.isDirectory()) continue;
+    const dirName = dirent.name;
+    if (!dirName.startsWith(".") || IGNORED_DOT_DIRS.has(dirName)) continue;
+
+    const fullDir = path.join(home, dirName);
+    const dirKey = normalizePathKey(fullDir);
+    if (knownDirKeys.has(dirKey)) continue;
+
+    for (const relCandidate of DISCOVERY_CANDIDATE_FILES) {
+      const candidatePath = path.join(fullDir, relCandidate);
+      const fileKey = normalizePathKey(candidatePath);
+      if (knownFileKeys.has(fileKey)) continue;
+
+      try {
+        if (!fs.existsSync(candidatePath)) continue;
+        const st = fs.statSync(candidatePath);
+        if (!st.isFile() || st.size > MAX_RULE_FILE_BYTES) continue;
+
+        knownFileKeys.add(fileKey);
+        const slugDir = dirName.replace(/^\.+/, "").toLowerCase() || "agent";
+        const slugFile = relCandidate.replace(/[/\\]/g, "-").toLowerCase();
+        const displayFile = relCandidate.replace(/\\/g, "/");
+        discovered.push({
+          id: `discovered:${slugDir}:${slugFile}`,
+          name: `${dirName.replace(/^\.+/, "")}（自动发现）`,
+          clientDir: fullDir,
+          filePath: candidatePath,
+          editable: true,
+          syncSupported: true,
+          detectedForms: ["自动发现"],
+          autoDiscovered: true,
+          scopeNote: `自动扫描发现的本机全局规则文件 (${dirName}/${displayFile})`
+        });
+        break;
+      } catch {
+        // 忽略权限受限文件
+      }
+    }
+  }
+
+  return discovered;
+}
+
+function buildAllSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
+  const home = path.resolve(opts.homeDir || os.homedir());
+  const builtin = buildBuiltinSpecs(opts);
+  const discovered = discoverUnlistedAgentRuleSpecs(home, builtin);
+  return [...builtin, ...discovered];
 }
 
 function writeAtomicUtf8(filePath: string, content: string): void {
@@ -197,7 +416,7 @@ function writeAtomicUtf8(filePath: string, content: string): void {
 }
 
 /**
- * 列出所有主流 AI 客户端的全局规则文件路径、存在状态与画像热同步开关状态。
+ * 列出所有本机检测到的（及内置可查的）AI 客户端全局规则文件路径、形态、存在状态与同步开关状态。
  */
 export function listAgentGlobalRuleFiles(
   root: string,
@@ -219,10 +438,11 @@ export function listAgentGlobalRuleFiles(
     : [defaultPluginPath];
   const activeSyncSet = new Set(activeTargets.map((p) => normalizePathKey(p)));
 
-  const specs = buildCatalogSpecs(opts);
+  const specs = buildAllSpecs(opts);
   const entries = specs.map((spec, order): { entry: AgentGlobalRuleEntry; order: number } => {
     const fileExists = fs.existsSync(spec.filePath);
-    const clientInstalled = fs.existsSync(spec.clientDir) || fileExists;
+    const hasExtraDir = Boolean(spec.extraInstalledDirs?.some((d) => fs.existsSync(d)));
+    const clientInstalled = fs.existsSync(spec.clientDir) || fileExists || hasExtraDir;
     let sizeBytes = 0;
     let hasSyncedBlock = false;
 
@@ -259,7 +479,9 @@ export function listAgentGlobalRuleFiles(
         syncEnabled,
         hasSyncedBlock,
         sizeBytes,
-        scopeNote: spec.scopeNote
+        scopeNote: spec.scopeNote,
+        detectedForms: spec.detectedForms,
+        ...(spec.autoDiscovered ? { autoDiscovered: true } : {})
       }
     };
   });
@@ -276,7 +498,7 @@ export function listAgentGlobalRuleFiles(
 }
 
 /**
- * 按注册 ID 安全解析目标客户端条目，拒绝任意未登记路径。
+ * 按注册或自动发现的 `agentId` 安全解析目标客户端条目，拒绝任意未登记路径。
  */
 export function resolveAgentRuleEntry(
   root: string,

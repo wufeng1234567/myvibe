@@ -1991,10 +1991,19 @@ describe("@myvibe/core v0.1.0", () => {
     const homeDir = makeTempDir("myvibe-fake-home-");
     const appDataDir = path.join(homeDir, "AppData", "Roaming");
 
-    // 模拟本机仅安装了 Antigravity 插件、WorkBuddy(含 USER.md) 与空目录 .claude
+    // 模拟本机安装了 Antigravity 插件、WorkBuddy(含 USER.md)、空目录 .claude、DeepSeek Harness 全形态与未登记扩展 .super-coder
     const pluginAgents = path.join(homeDir, ".gemini", "config", "plugins", "myvibe", "rules", "AGENTS.md");
     fs.mkdirSync(path.dirname(pluginAgents), { recursive: true });
     fs.writeFileSync(pluginAgents, "<!-- BEGIN myvibe-rule -->\n<!-- END myvibe-rule -->\n", "utf8");
+
+    const dshAgents = path.join(homeDir, ".dsh", "AGENTS.md");
+    fs.mkdirSync(path.join(homeDir, ".dsh", "profiles", "web"), { recursive: true });
+    fs.mkdirSync(path.join(appDataDir, "@deepseek-ai", "dsh-desktop"), { recursive: true });
+    fs.writeFileSync(dshAgents, "# DSH Rules\n- Prefer flash for subagents\n", "utf8");
+
+    const superCoderAgents = path.join(homeDir, ".super-coder", "AGENTS.md");
+    fs.mkdirSync(path.dirname(superCoderAgents), { recursive: true });
+    fs.writeFileSync(superCoderAgents, "# Super Coder Rules\n", "utf8");
 
     const workbuddyUser = path.join(homeDir, ".workbuddy", "USER.md");
     fs.mkdirSync(path.dirname(workbuddyUser), { recursive: true });
@@ -2016,14 +2025,30 @@ describe("@myvibe/core v0.1.0", () => {
     );
 
     const catalog = listAgentGlobalRuleFiles(root, { homeDir, appDataDir });
-    assert.equal(catalog.length, 12);
+    assert.equal(catalog.length, 17);
 
     const pluginEntry = catalog.find((e) => e.id === "antigravity-plugin");
+    const dshEntry = catalog.find((e) => e.id === "deepseek-harness");
+    const discoveredEntry = catalog.find((e) => e.id === "discovered:super-coder:agents.md");
     const wbEntry = catalog.find((e) => e.id === "workbuddy");
     const claudeEntry = catalog.find((e) => e.id === "claude-code");
     const codexEntry = catalog.find((e) => e.id === "codex");
 
     assert.ok(pluginEntry && pluginEntry.syncEnabled && pluginEntry.fileExists);
+    assert.ok(dshEntry && dshEntry.clientInstalled && dshEntry.fileExists);
+    assert.deepEqual(dshEntry.detectedForms, ["CLI", "Web", "桌面端"]);
+    const dshRead = readAgentGlobalRuleFile(root, "deepseek-harness", { homeDir, appDataDir });
+    assert.ok(dshRead.content.includes("Prefer flash for subagents"));
+
+    assert.ok(discoveredEntry && discoveredEntry.autoDiscovered === true && discoveredEntry.fileExists);
+    const discSaved = saveAgentGlobalRuleFile(
+      root,
+      discoveredEntry.id,
+      "# Super Coder Updated\n",
+      { homeDir, appDataDir }
+    );
+    assert.equal(discSaved.content, "# Super Coder Updated\n");
+
     assert.ok(wbEntry && wbEntry.clientInstalled && wbEntry.fileExists && !wbEntry.syncEnabled);
     assert.ok(claudeEntry && claudeEntry.clientInstalled && !claudeEntry.fileExists);
     assert.ok(codexEntry && !codexEntry.clientInstalled && !codexEntry.fileExists);

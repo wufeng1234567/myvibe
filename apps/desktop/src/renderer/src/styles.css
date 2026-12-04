@@ -4183,3 +4183,36 @@ mark.hl-mark.is-current {
   background: var(--bg-canvas);
   border: 1px solid var(--border);
 }
+
+.persona-agent-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.persona-agent-viewer {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.persona-agent-viewer:hover {
+  scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
+}
+
+.persona-agent-viewer::-webkit-scrollbar {
+  width: 4px;
+}
+
+.persona-agent-viewer::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.persona-agent-viewer:hover::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+}
