@@ -12,6 +12,9 @@ import type {
   BrickMeta,
   BrickOriginStatus,
   CompiledPersonaContext,
+  CopyBuffersToFolderPayload,
+  CopyPathsToFolderPayload,
+  CopyVaultFilePayload,
   CustomOpenerApp,
   DataRepoGitStatus,
   DataRepoGitSyncResult,
@@ -22,6 +25,8 @@ import type {
   GatewayCatalogResult,
   GatewayChatRequest,
   GatewayChatResponse,
+  MoveVaultFilePayload,
+  MoveVaultFileResult,
   MultiAgentSyncReport,
   NoteMeta,
   NoteTopic,
@@ -79,6 +84,10 @@ export const IPC_CHANNELS = {
   VAULT_DELETE: "vault:delete",
   VAULT_CREATE_TEXT: "vault:createText",
   VAULT_TOGGLE_PIN: "vault:togglePin",
+  VAULT_COPY_FILE: "vault:copyFile",
+  VAULT_MOVE_FILE: "vault:moveFile",
+  VAULT_COPY_PATHS_TO_FOLDER: "vault:copyPathsToFolder",
+  VAULT_COPY_BUFFERS_TO_FOLDER: "vault:copyBuffersToFolder",
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
   FOLDERS_DELETE: "folders:delete",
@@ -124,6 +133,7 @@ export const IPC_CHANNELS = {
   PERSONA_PREVIEW_RULE_SYNC: "persona:previewRuleSync",
   PERSONA_LIST_ALL_PROJECT_RULES: "persona:listAllProjectRules",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
+  CLIPBOARD_WRITE_PATHS: "clipboard:writePaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
   OPENERS_SET_DEFAULT: "openers:setDefault",
@@ -319,6 +329,22 @@ export interface IpcContract {
     args: [id: string, pinned?: boolean];
     result: VaultAsset;
   };
+  [IPC_CHANNELS.VAULT_COPY_FILE]: {
+    args: [payload: CopyVaultFilePayload];
+    result: VaultAsset;
+  };
+  [IPC_CHANNELS.VAULT_MOVE_FILE]: {
+    args: [payload: MoveVaultFilePayload];
+    result: MoveVaultFileResult;
+  };
+  [IPC_CHANNELS.VAULT_COPY_PATHS_TO_FOLDER]: {
+    args: [payload: CopyPathsToFolderPayload];
+    result: { imported: VaultAsset[]; skipped: string[]; folderCount: number };
+  };
+  [IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER]: {
+    args: [payload: CopyBuffersToFolderPayload];
+    result: VaultAsset[];
+  };
   [IPC_CHANNELS.FOLDERS_LIST]: {
     args: [];
     result: CreatedFolder[];
@@ -506,6 +532,10 @@ export interface IpcContract {
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];
     result: string[];
+  };
+  [IPC_CHANNELS.CLIPBOARD_WRITE_PATHS]: {
+    args: [paths: string[]];
+    result: { ok: boolean };
   };
   [IPC_CHANNELS.OPENERS_LIST]: {
     args: [];

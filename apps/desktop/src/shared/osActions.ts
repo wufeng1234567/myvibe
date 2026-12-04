@@ -85,6 +85,55 @@ export async function readSystemClipboardPaths(): Promise<string[]> {
   return [];
 }
 
+/** 将本地文件/文件夹路径列表写入操作系统原生剪贴板（Windows CF_HDROP，可直接在资源管理器粘贴） */
+export async function writeSystemClipboardPaths(rawPaths: string[]): Promise<boolean> {
+  const seen = new Set<string>();
+  const validPaths: string[] = [];
+  for (const raw of rawPaths || []) {
+    const clean = normalizeCandidatePath(raw);
+    if (!clean) continue;
+    const abs = path.resolve(clean);
+    const key = process.platform === "win32" ? abs.toLowerCase() : abs;
+    if (!seen.has(key) && fs.existsSync(abs)) {
+      seen.add(key);
+      validPaths.push(abs);
+    }
+  }
+  if (validPaths.length === 0) return false;
+
+  if (process.platform === "win32") {
+    try {
+      // 通过环境变量传入 JSON 路径数组，彻底规避 PowerShell 单行脚本引号与特殊字符转义问题
+      const script = [
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "$arr = ConvertFrom-Json -InputObject $env:MYVIBE_CLIP_PATHS",
+        "$col = New-Object System.Collections.Specialized.StringCollection",
+        "foreach ($p in $arr) { if ($p -and (Test-Path -LiteralPath $p)) { [void]$col.Add($p) } }",
+        "if ($col.Count -gt 0) { [System.Windows.Forms.Clipboard]::SetFileDropList($col); Write-Output 'OK' }"
+      ].join("; ");
+
+      const { stdout } = await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-Sta", "-Command", script],
+        {
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 5000,
+          env: {
+            ...process.env,
+            MYVIBE_CLIP_PATHS: JSON.stringify(validPaths)
+          }
+        }
+      );
+      return String(stdout || "").trim() === "OK";
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 /** 使用指定的外部应用程序直接启动目标文件 */
 export function launchFileWithApplication(targetFilePath: string, appPath: string): void {
   const absTarget = path.resolve(targetFilePath);

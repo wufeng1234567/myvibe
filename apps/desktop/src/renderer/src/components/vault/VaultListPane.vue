@@ -2,9 +2,9 @@
   <aside
     class="list-pane"
     :class="{ 'is-dragging-pane': dragging }"
-    @dragover.prevent="dragging = true"
-    @dragleave.self="dragging = false"
-    @drop.prevent="onDropFiles"
+    @dragover="onPaneDragOver"
+    @dragleave.self="onPaneDragLeave"
+    @drop="onPaneDrop"
   >
     <input
       ref="browserFileInputRef"
@@ -169,10 +169,14 @@
             class="compact-file-row pinned-quick-row"
             :class="{
               selected: selectedId === entry.item.id,
+              'is-drag-source': draggingFile?.id === entry.item.id,
               'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
             }"
             :title="entry.item.resolvedPath"
-            @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
+            draggable="true"
+            @dragstart="onFileDragStart($event, entry)"
+            @dragend="onFileDragEnd"
+            @click="handleSelectFile(entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
             @contextmenu.prevent.stop="openCtxForFile($event, entry)"
           >
             <span class="file-type-icon">
@@ -186,6 +190,7 @@
                   class="row-pin-btn is-pinned"
                   data-tip="取消置顶"
                   aria-label="取消置顶"
+                  @dragstart.stop.prevent
                   @click.stop="$emit('toggle-pin', entry.item.id)"
                 >
                   <LineIcon name="pin" :size="12" />
@@ -232,11 +237,19 @@
           :selected-id="selectedId"
           :is-search-active="isSearchActive"
           :search-query="searchQuery"
+          :dragging-file-id="draggingFile?.id || null"
+          :drop-target-folder-key="dropTargetFolderKey"
+          :drop-mode="dropMode"
           @toggle-folder="onFolderHeaderToggle"
           @contextmenu-folder="openCtxForFolder"
-          @select-item="(id, loc) => $emit('select-item', id, loc)"
+          @select-item="handleSelectFile"
           @toggle-pin="$emit('toggle-pin', $event)"
           @contextmenu-file="openCtxForFile"
+          @drag-start-file="onFileDragStart"
+          @drag-end-file="onFileDragEnd"
+          @folder-dragover="onFolderDragOver"
+          @folder-dragleave="onFolderDragLeave"
+          @folder-drop="onFolderDrop"
         />
       </template>
 
@@ -248,10 +261,14 @@
           class="compact-file-row flat-row"
           :class="{
             selected: selectedId === entry.item.id,
+            'is-drag-source': draggingFile?.id === entry.item.id,
             'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
           }"
           :title="entry.item.resolvedPath"
-          @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
+          draggable="true"
+          @dragstart="onFileDragStart($event, entry)"
+          @dragend="onFileDragEnd"
+          @click="handleSelectFile(entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
           @contextmenu.prevent="openCtxForFile($event, entry)"
         >
           <span class="file-type-icon">
@@ -266,6 +283,7 @@
                 :class="{ 'is-pinned': Boolean(entry.item.pinned) }"
                 :data-tip="entry.item.pinned ? '取消置顶' : '置顶文件'"
                 :aria-label="entry.item.pinned ? '取消置顶' : '置顶文件'"
+                @dragstart.stop.prevent
                 @click.stop="$emit('toggle-pin', entry.item.id)"
               >
                 <LineIcon name="pin" :size="12" />
@@ -319,6 +337,10 @@
       <div v-if="ctxMenu" class="ctx-overlay" @mousedown.self="ctxMenu = null" @contextmenu.prevent>
         <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
           <template v-if="ctxMenu.kind === 'file'">
+            <button type="button" class="action-menu-item" @click="ctxCopyFile">
+              <LineIcon name="clipboard" :size="14" />
+              <span>复制文件</span>
+            </button>
             <button type="button" class="action-menu-item" @click="ctxTogglePin">
               <LineIcon name="pin" :size="14" />
               <span>{{ ctxMenu.file.pinned ? '取消置顶' : '置顶文件' }}</span>
@@ -364,6 +386,11 @@
           </template>
 
           <template v-else-if="ctxMenu.kind === 'folder'">
+            <button type="button" class="action-menu-item" @click="ctxPasteToTarget">
+              <LineIcon name="clipboard" :size="14" />
+              <span>粘贴到此目录</span>
+            </button>
+            <div class="action-menu-sep" />
             <button type="button" class="action-menu-item" @click="ctxNewText">
               <LineIcon name="file-text" :size="14" />
               <span>新建文本文件</span>
@@ -392,6 +419,11 @@
           </template>
 
           <template v-else>
+            <button type="button" class="action-menu-item" @click="ctxPasteToTarget">
+              <LineIcon name="clipboard" :size="14" />
+              <span>粘贴到此目录</span>
+            </button>
+            <div class="action-menu-sep" />
             <button type="button" class="action-menu-item" @click="ctxNewText">
               <LineIcon name="file-text" :size="14" />
               <span>新建文本文件</span>
@@ -451,6 +483,12 @@ import type {
   FolderTreeNode,
   VaultDisplayItem
 } from "./vaultTreeTypes.js";
+import {
+  VAULT_INTERNAL_DRAG_MIME,
+  canDropVaultFileOnFolder,
+  type VaultDragPayload,
+  type VaultFolderTarget
+} from "./vaultTransferRules.js";
 
 export type { VaultDisplayItem };
 
@@ -489,6 +527,12 @@ const emit = defineEmits<{
   (e: "submit-paths", paths: string[]): void;
   (e: "upload-browser-files", files: File[]): void;
   (e: "select-item", id: string, matchedLocator?: string): void;
+  (e: "update:selectedFolder", target: VaultFolderTarget | null): void;
+  (e: "copy-file", id: string): void;
+  (e: "paste-to-folder", target: VaultFolderTarget): void;
+  (e: "move-file", payload: { id: string; target: VaultFolderTarget }): void;
+  (e: "copy-file-to-folder", payload: { id: string; target: VaultFolderTarget }): void;
+  (e: "drop-external-to-folder", payload: { paths: string[]; files: File[]; target: VaultFolderTarget }): void;
   (e: "toggle-pin", id: string): void;
   (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
   (e: "open-item", id: string): void;
@@ -519,6 +563,7 @@ type CtxMenuState =
       y: number;
       kind: "folder";
       target: CtxCreateTarget;
+      pasteTarget: VaultFolderTarget;
       folderKey: string;
       canDeleteEmpty: boolean;
     }
@@ -527,6 +572,7 @@ type CtxMenuState =
       y: number;
       kind: "root";
       target: CtxCreateTarget;
+      pasteTarget: VaultFolderTarget;
     };
 const ctxMenu = ref<CtxMenuState | null>(null);
 const newMenuOpen = ref(false);
@@ -684,6 +730,27 @@ const folderTree = computed<FolderTreeNode[]>(() => {
 
 const allFolderNodesFlat = computed<FolderTreeNode[]>(() => flattenFolderTree(folderTree.value));
 
+const selectedFolderTarget = computed<VaultFolderTarget | null>(() => {
+  if (!selectedFolderKey.value) return null;
+  const grp = allFolderNodesFlat.value.find((g) => g.key === selectedFolderKey.value);
+  if (!grp) return null;
+  return {
+    key: grp.key,
+    isManaged: grp.isManaged,
+    dirPath: grp.dirPath,
+    label: grp.label
+  };
+});
+
+watch(
+  selectedFolderTarget,
+  (tgt, prev) => {
+    if (tgt?.key === prev?.key && tgt?.dirPath === prev?.dirPath) return;
+    emit("update:selectedFolder", tgt);
+  },
+  { immediate: true }
+);
+
 const currentCreateTarget = computed<CtxCreateTarget>(() => {
   if (selectedFolderKey.value) {
     const grp = allFolderNodesFlat.value.find((g) => g.key === selectedFolderKey.value);
@@ -824,9 +891,43 @@ function onCreateFolderInFolder(grp: FolderTreeNode) {
   emit("new-folder", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
 }
 
+function handleSelectFile(id: string, matchedLocator?: string) {
+  selectedFolderKey.value = null;
+  emit("select-item", id, matchedLocator);
+}
+
 function onFolderHeaderToggle(grp: FolderTreeNode) {
   selectedFolderKey.value = grp.key;
   toggleGroupCollapse(grp);
+}
+
+function expandFolderKey(key: string) {
+  if (!key) return;
+  const findChain = (nodes: FolderTreeNode[], targetKey: string): string[] | null => {
+    for (const n of nodes) {
+      if (n.key === targetKey) return [n.key];
+      const sub = findChain(n.children, targetKey);
+      if (sub) return [n.key, ...sub];
+    }
+    return null;
+  };
+  const chain = findChain(folderTree.value, key) || [key];
+  const next = new Set(expandedGroupKeys.value);
+  let changed = false;
+  for (const k of chain) {
+    if (!next.has(k)) {
+      next.add(k);
+      changed = true;
+    }
+  }
+  if (changed) {
+    expandedGroupKeys.value = next;
+  }
+}
+
+function selectFolderKey(key: string | null) {
+  selectedFolderKey.value = key;
+  if (key) expandFolderKey(key);
 }
 
 function clampCtxPos(clientX: number, clientY: number, menuHeight = 140): { x: number; y: number } {
@@ -840,14 +941,16 @@ function clampCtxPos(clientX: number, clientY: number, menuHeight = 140): { x: n
 
 function openCtxForFolder(e: MouseEvent, grp: FolderTreeNode) {
   e.preventDefault();
+  selectedFolderKey.value = grp.key;
   const canDeleteEmpty = grp.totalCount === 0 && createdFolderKeySet.value.has(grp.key.toLowerCase());
-  const estHeight = 96 + (!grp.isManaged && grp.dirPath ? 68 : 0) + (canDeleteEmpty ? 42 : 0);
+  const estHeight = 132 + (!grp.isManaged && grp.dirPath ? 68 : 0) + (canDeleteEmpty ? 42 : 0);
   const pos = clampCtxPos(e.clientX, e.clientY, estHeight);
   ctxMenu.value = {
     x: pos.x,
     y: pos.y,
     kind: "folder",
     target: { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label },
+    pasteTarget: { key: grp.key, isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label },
     folderKey: grp.key,
     canDeleteEmpty
   };
@@ -855,7 +958,7 @@ function openCtxForFolder(e: MouseEvent, grp: FolderTreeNode) {
 
 function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY, 286);
+  const pos = clampCtxPos(e.clientX, e.clientY, 326);
   ctxMenu.value = {
     x: pos.x,
     y: pos.y,
@@ -872,13 +975,28 @@ function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
 
 function openCtxRoot(e: MouseEvent) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY, 96);
+  const pos = clampCtxPos(e.clientX, e.clientY, 132);
   ctxMenu.value = {
     x: pos.x,
     y: pos.y,
     kind: "root",
-    target: { isManaged: true, dirPath: "", label: "本地托管库" }
+    target: { isManaged: true, dirPath: "", label: "本地托管库" },
+    pasteTarget: { key: "managed:__root", isManaged: true, dirPath: "", label: "本地托管库" }
   };
+}
+
+function ctxCopyFile() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "file") emit("copy-file", m.file.id);
+}
+
+function ctxPasteToTarget() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m && (m.kind === "folder" || m.kind === "root")) {
+    emit("paste-to-folder", m.pasteTarget);
+  }
 }
 
 function ctxNewText() {
@@ -1011,8 +1129,203 @@ function onEnterReload() {
   emit("reload");
 }
 
-function onDropFiles(e: DragEvent) {
+const draggingFile = ref<VaultDragPayload | null>(null);
+const dropTargetFolderKey = ref<string | null>(null);
+const dropMode = ref<"move" | "copy">("move");
+let autoExpandTimer: number | undefined;
+let autoExpandTargetKey = "";
+let clearDropTimer: number | undefined;
+
+function cancelAutoExpand() {
+  if (autoExpandTimer) {
+    window.clearTimeout(autoExpandTimer);
+    autoExpandTimer = undefined;
+  }
+  autoExpandTargetKey = "";
+}
+
+function cancelClearDropTarget() {
+  if (clearDropTimer) {
+    window.clearTimeout(clearDropTimer);
+    clearDropTimer = undefined;
+  }
+}
+
+function scheduleClearDropTarget(leavingKey: string) {
+  cancelClearDropTarget();
+  clearDropTimer = window.setTimeout(() => {
+    clearDropTimer = undefined;
+    if (dropTargetFolderKey.value === leavingKey) {
+      dropTargetFolderKey.value = null;
+      cancelAutoExpand();
+    }
+  }, 45);
+}
+
+function clearDragState() {
   dragging.value = false;
+  draggingFile.value = null;
+  dropTargetFolderKey.value = null;
+  dropMode.value = "move";
+  cancelAutoExpand();
+  cancelClearDropTarget();
+}
+
+function isExternalFileDrag(e: DragEvent): boolean {
+  if (draggingFile.value) return false;
+  const types = e.dataTransfer?.types;
+  if (!types) return false;
+  const arr = Array.from(types);
+  return arr.includes("Files") && !arr.includes(VAULT_INTERNAL_DRAG_MIME);
+}
+
+function readInternalDragPayload(e: DragEvent): VaultDragPayload | null {
+  if (draggingFile.value) return draggingFile.value;
+  try {
+    const raw = e.dataTransfer?.getData(VAULT_INTERNAL_DRAG_MIME);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<VaultDragPayload>;
+    if (parsed.id && parsed.folderKey) {
+      return {
+        id: String(parsed.id),
+        folderKey: String(parsed.folderKey),
+        shortName: String(parsed.shortName || "")
+      };
+    }
+  } catch {
+    // Ignore malformed payload
+  }
+  return null;
+}
+
+function onFileDragStart(e: DragEvent, entry: DecoratedEntry) {
+  const payload: VaultDragPayload = {
+    id: entry.item.id,
+    folderKey: entry.folder.key,
+    shortName: entry.shortName
+  };
+  draggingFile.value = payload;
+  dragging.value = false;
+  dropTargetFolderKey.value = null;
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = "copyMove";
+    e.dataTransfer.setData(VAULT_INTERNAL_DRAG_MIME, JSON.stringify(payload));
+    e.dataTransfer.setData("text/plain", entry.shortName);
+  }
+}
+
+function onFileDragEnd() {
+  clearDragState();
+}
+
+function scheduleFolderAutoExpand(node: FolderTreeNode) {
+  if (expandedGroupKeys.value.has(node.key)) {
+    cancelAutoExpand();
+    return;
+  }
+  if (autoExpandTargetKey === node.key && autoExpandTimer) return;
+  cancelAutoExpand();
+  autoExpandTargetKey = node.key;
+  autoExpandTimer = window.setTimeout(() => {
+    autoExpandTimer = undefined;
+    autoExpandTargetKey = "";
+    expandFolderKey(node.key);
+  }, 550);
+}
+
+function onFolderDragOver(e: DragEvent, node: FolderTreeNode, zone: "header" | "body") {
+  cancelClearDropTarget();
+  if (draggingFile.value) {
+    const mode: "move" | "copy" = e.ctrlKey || e.metaKey ? "copy" : "move";
+    if (!canDropVaultFileOnFolder(draggingFile.value, node.key, mode)) {
+      e.stopPropagation();
+      dropTargetFolderKey.value = null;
+      cancelAutoExpand();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    dragging.value = false;
+    dropTargetFolderKey.value = node.key;
+    dropMode.value = mode;
+    if (e.dataTransfer) e.dataTransfer.dropEffect = mode;
+    if (zone === "header") scheduleFolderAutoExpand(node);
+    else cancelAutoExpand();
+    return;
+  }
+
+  if (isExternalFileDrag(e)) {
+    e.preventDefault();
+    e.stopPropagation();
+    dragging.value = false;
+    dropTargetFolderKey.value = node.key;
+    dropMode.value = "copy";
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (zone === "header") scheduleFolderAutoExpand(node);
+    else cancelAutoExpand();
+  }
+}
+
+function onFolderDragLeave(e: DragEvent, node: FolderTreeNode) {
+  const current = e.currentTarget as HTMLElement | null;
+  const related = e.relatedTarget as Node | null;
+  const sectionEl = current?.closest(".vault-tree-section");
+  if (sectionEl && related && sectionEl.contains(related)) {
+    return;
+  }
+  scheduleClearDropTarget(node.key);
+}
+
+function onFolderDrop(e: DragEvent, node: FolderTreeNode) {
+  const target: VaultFolderTarget = {
+    key: node.key,
+    isManaged: node.isManaged,
+    dirPath: node.dirPath,
+    label: node.label
+  };
+
+  const internal = readInternalDragPayload(e);
+  if (internal) {
+    e.preventDefault();
+    e.stopPropagation();
+    const mode: "move" | "copy" = e.ctrlKey || e.metaKey ? "copy" : "move";
+    const allowed = canDropVaultFileOnFolder(internal, node.key, mode);
+    clearDragState();
+    if (!allowed) return;
+    if (mode === "copy") {
+      emit("copy-file-to-folder", { id: internal.id, target });
+    } else {
+      emit("move-file", { id: internal.id, target });
+    }
+    return;
+  }
+
+  const files = Array.from(e.dataTransfer?.files || []);
+  clearDragState();
+  if (files.length === 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const paths = files.map((f) => window.myvibe.getPathForFile(f)).filter(Boolean);
+  emit("drop-external-to-folder", { paths, files, target });
+}
+
+function onPaneDragOver(e: DragEvent) {
+  if (!isExternalFileDrag(e)) return;
+  e.preventDefault();
+  dragging.value = true;
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+}
+
+function onPaneDragLeave() {
+  dragging.value = false;
+}
+
+function onPaneDrop(e: DragEvent) {
+  const wasInternal = Boolean(readInternalDragPayload(e));
+  clearDragState();
+  if (wasInternal) return;
+  e.preventDefault();
   const files = Array.from(e.dataTransfer?.files || []);
   if (files.length === 0) return;
 
@@ -1023,6 +1336,8 @@ function onDropFiles(e: DragEvent) {
     emit("upload-browser-files", files);
   }
 }
+
+defineExpose({ expandFolderKey, selectFolderKey });
 
 onMounted(() => {
   document.addEventListener("mousedown", onDocMouseDownNew);
@@ -1052,6 +1367,7 @@ watch(
 
 onBeforeUnmount(() => {
   if (searchDebounce) window.clearTimeout(searchDebounce);
+  clearDragState();
   document.removeEventListener("mousedown", onDocMouseDownNew);
 });
 </script>

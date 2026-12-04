@@ -1,5 +1,12 @@
 <template>
-  <section class="cfs-section" :class="{ 'is-expanded': expanded }">
+  <section
+    class="cfs-section"
+    :class="{
+      'is-expanded': expanded,
+      'is-drop-target': dropTarget,
+      'is-drop-copy': dropTarget && dropMode === 'copy'
+    }"
+  >
     <!-- 悬浮吸顶公共折叠头（向下滚动时始终吸附于视口顶部，一眼可见「收起 / 展开」控件） -->
     <div
       class="cfs-header"
@@ -14,6 +21,9 @@
       }"
       @click="$emit('toggle')"
       @contextmenu.prevent="$emit('contextmenu', $event)"
+      @dragover="$emit('header-dragover', $event)"
+      @dragleave="$emit('header-dragleave', $event)"
+      @drop="$emit('header-drop', $event)"
       @keydown.enter.prevent="$emit('toggle')"
       @keydown.space.prevent="$emit('toggle')"
     >
@@ -98,6 +108,8 @@ withDefaults(
     creatable?: boolean;
     depth?: number;
     selected?: boolean;
+    dropTarget?: boolean;
+    dropMode?: "move" | "copy";
   }>(),
   {
     hint: "",
@@ -108,7 +120,9 @@ withDefaults(
     maxBodyHeight: 288,
     creatable: false,
     depth: 0,
-    selected: false
+    selected: false,
+    dropTarget: false,
+    dropMode: "move"
   }
 );
 
@@ -117,6 +131,9 @@ defineEmits<{
   (e: "create"): void;
   (e: "create-folder"): void;
   (e: "contextmenu", ev: MouseEvent): void;
+  (e: "header-dragover", ev: DragEvent): void;
+  (e: "header-dragleave", ev: DragEvent): void;
+  (e: "header-drop", ev: DragEvent): void;
 }>();
 </script>
 

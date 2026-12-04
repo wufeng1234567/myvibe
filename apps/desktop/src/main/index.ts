@@ -30,6 +30,9 @@ import {
   clearPersonaInbox,
   closeAllDatabases,
   compilePersonaPrompt,
+  copyBuffersToVaultFolder,
+  copyPathsToVaultFolder,
+  copyVaultFileToFolder,
   createVaultCustomFolder,
   createVaultTextFile,
   deleteBrick,
@@ -79,6 +82,7 @@ import {
   listVaultFiles,
   listWatchedFolders,
   logPersonaEditDiff,
+  moveVaultFileToFolder,
   promoteCandidateToProfile,
   publishBrick,
   previewPersonaSyncForRule,
@@ -149,7 +153,8 @@ import {
 import {
   launchFileWithApplication,
   launchSystemOpenWithDialog,
-  readSystemClipboardPaths
+  readSystemClipboardPaths,
+  writeSystemClipboardPaths
 } from "../shared/osActions.js";
 import {
   RESOLVED_OPENWITH_TTL_MS,
@@ -672,6 +677,16 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createVaultTextFile(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.VAULT_TOGGLE_PIN, (id, pinned) => toggleVaultFilePin(MYVIBE_HOME, id, pinned));
+  handleIpc(IPC_CHANNELS.VAULT_COPY_FILE, (payload) => copyVaultFileToFolder(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_MOVE_FILE, (payload) => moveVaultFileToFolder(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_COPY_PATHS_TO_FOLDER, async (payload) => {
+    const res = await copyPathsToVaultFolder(MYVIBE_HOME, payload);
+    vaultWatcher?.refreshWatchers();
+    return res;
+  });
+  handleIpc(IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER, (payload) =>
+    copyBuffersToVaultFolder(MYVIBE_HOME, payload)
+  );
   handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload) => createVaultCustomFolder(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.FOLDERS_DELETE, (key) => deleteVaultCustomFolder(MYVIBE_HOME, key));
@@ -858,6 +873,9 @@ function registerIpcHandlers(): void {
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());
+  handleIpc(IPC_CHANNELS.CLIPBOARD_WRITE_PATHS, async (paths) => ({
+    ok: await writeSystemClipboardPaths(paths)
+  }));
   handleIpc(IPC_CHANNELS.OPENERS_LIST, () => listCustomOpeners(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.OPENERS_PICK_APP, async (ext, setDefault = false) => {
     const filters =

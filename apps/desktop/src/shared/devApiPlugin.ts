@@ -19,7 +19,8 @@ import {
 import {
   launchFileWithApplication,
   launchSystemOpenWithDialog,
-  readSystemClipboardPaths
+  readSystemClipboardPaths,
+  writeSystemClipboardPaths
 } from "./osActions.js";
 
 function resolveDevDataRoot(): string {
@@ -283,6 +284,12 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.VAULT_DELETE]: (id) => core.deleteVaultFile(root, id),
             [IPC_CHANNELS.VAULT_CREATE_TEXT]: (payload) => core.createVaultTextFile(root, payload),
             [IPC_CHANNELS.VAULT_TOGGLE_PIN]: (id, pinned) => core.toggleVaultFilePin(root, id, pinned),
+            [IPC_CHANNELS.VAULT_COPY_FILE]: (payload) => core.copyVaultFileToFolder(root, payload),
+            [IPC_CHANNELS.VAULT_MOVE_FILE]: (payload) => core.moveVaultFileToFolder(root, payload),
+            [IPC_CHANNELS.VAULT_COPY_PATHS_TO_FOLDER]: (payload) =>
+              core.copyPathsToVaultFolder(root, payload),
+            [IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER]: (payload) =>
+              core.copyBuffersToVaultFolder(root, payload),
             [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),
             [IPC_CHANNELS.FOLDERS_CREATE]: (payload) => core.createVaultCustomFolder(root, payload),
             [IPC_CHANNELS.FOLDERS_DELETE]: (key) => core.deleteVaultCustomFolder(root, key),
@@ -384,6 +391,9 @@ export function myvibeDevApiPlugin(): Plugin {
               core.toggleProjectRuleSync(root, payload.repoPath, payload.fileKey, payload.enabled),
             [IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE]: () => false,
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
+            [IPC_CHANNELS.CLIPBOARD_WRITE_PATHS]: async (paths: string[]) => ({
+              ok: await writeSystemClipboardPaths(paths)
+            }),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,
             [IPC_CHANNELS.OPENERS_SET_DEFAULT]: (appPath: string | null, ext: string) => {

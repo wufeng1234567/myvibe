@@ -83,6 +83,16 @@ const api = {
     invokeIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
   toggleVaultFilePin: (id: string, pinned?: boolean) =>
     invokeIpc(IPC_CHANNELS.VAULT_TOGGLE_PIN, id, pinned),
+  copyVaultFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_COPY_FILE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_COPY_FILE, ...args),
+  moveVaultFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_MOVE_FILE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_MOVE_FILE, ...args),
+  copyPathsToFolder: (
+    ...args: IpcContract[typeof IPC_CHANNELS.VAULT_COPY_PATHS_TO_FOLDER]["args"]
+  ) => invokeIpc(IPC_CHANNELS.VAULT_COPY_PATHS_TO_FOLDER, ...args),
+  copyBuffersToFolder: (
+    ...args: IpcContract[typeof IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER]["args"]
+  ) => invokeIpc(IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER, ...args),
   listFolders: () => invokeIpc(IPC_CHANNELS.FOLDERS_LIST),
   createFolder: (...args: IpcContract[typeof IPC_CHANNELS.FOLDERS_CREATE]["args"]) =>
     invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),
@@ -202,6 +212,7 @@ const api = {
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
+  writeClipboardPaths: (paths: string[]) => invokeIpc(IPC_CHANNELS.CLIPBOARD_WRITE_PATHS, paths),
   listOpeners: () => invokeIpc(IPC_CHANNELS.OPENERS_LIST),
   pickOpenerApp: (ext?: string, setDefault = false) =>
     invokeIpc(IPC_CHANNELS.OPENERS_PICK_APP, ext, setDefault),

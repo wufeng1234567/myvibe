@@ -64,6 +64,10 @@ export function ensureBrowserBridge(): void {
     onVaultAutoSynced: () => () => {},
     createVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
     toggleVaultFilePin: (id, pinned) => postBridge(IPC_CHANNELS.VAULT_TOGGLE_PIN, id, pinned),
+    copyVaultFile: (...args) => postBridge(IPC_CHANNELS.VAULT_COPY_FILE, ...args),
+    moveVaultFile: (...args) => postBridge(IPC_CHANNELS.VAULT_MOVE_FILE, ...args),
+    copyPathsToFolder: (...args) => postBridge(IPC_CHANNELS.VAULT_COPY_PATHS_TO_FOLDER, ...args),
+    copyBuffersToFolder: (...args) => postBridge(IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER, ...args),
     listFolders: () => postBridge(IPC_CHANNELS.FOLDERS_LIST),
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),
     deleteFolder: (key) => postBridge(IPC_CHANNELS.FOLDERS_DELETE, key),
@@ -121,6 +125,7 @@ export function ensureBrowserBridge(): void {
       postBridge(IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE, repoPath, fileKey),
 
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
+    writeClipboardPaths: (paths) => postBridge(IPC_CHANNELS.CLIPBOARD_WRITE_PATHS, paths),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),
     pickOpenerApp: (ext, setDefault = false) =>
       postBridge(IPC_CHANNELS.OPENERS_PICK_APP, ext, setDefault),

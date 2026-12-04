@@ -15,6 +15,11 @@ import {
   flattenFolderTree,
   getPinnedDecoratedItems
 } from "../src/renderer/src/components/vault/vaultTreeBuilder.js";
+import {
+  canDropVaultFileOnFolder,
+  normalizeClientPathForMatch,
+  resolveInternalPasteTarget
+} from "../src/renderer/src/components/vault/vaultTransferRules.js";
 import { purgePoisonedGenericIconEntries } from "../src/shared/agentIcons.js";
 
 function makeAsset(overrides: Partial<VaultAsset> & { id: string }): VaultAsset {
@@ -390,5 +395,38 @@ describe("vault file tree builder & deleted source handling", () => {
     assert.equal(cache.has("gemini-global"), true);
     // 再次清理无残留变化
     assert.equal(purgePoisonedGenericIconEntries(cache), false);
+  });
+
+  it("enforces drag-drop move/copy rules, paste target precedence, and Windows path normalization", () => {
+    const drag = { id: "doc_1", folderKey: "managed:11", shortName: "demo.txt" };
+
+    // 移动模式禁止落回自身原文件夹（大小写不敏感），允许落到其他目录
+    assert.equal(canDropVaultFileOnFolder(drag, "managed:11", "move"), false);
+    assert.equal(canDropVaultFileOnFolder(drag, "MANAGED:11", "move"), false);
+    assert.equal(canDropVaultFileOnFolder(drag, "managed:__root", "move"), true);
+    assert.equal(canDropVaultFileOnFolder(drag, "linked:d:/docs", "move"), true);
+
+    // 复制模式（Ctrl+拖拽）允许落到同一文件夹或任意其他文件夹，null 载荷始终禁止
+    assert.equal(canDropVaultFileOnFolder(drag, "managed:11", "copy"), true);
+    assert.equal(canDropVaultFileOnFolder(drag, "linked:d:/docs", "copy"), true);
+    assert.equal(canDropVaultFileOnFolder(null, "managed:__root", "copy"), false);
+
+    // 内部粘贴目标优先级：鼠标选中目录 > 当前选中文件所属目录 > 本地托管库兜底
+    const folderA = { key: "managed:a", isManaged: true, dirPath: "a", label: "a" };
+    const fileFolder = { key: "linked:d:/work", isManaged: false, dirPath: "D:/work", label: "work" };
+    assert.deepEqual(resolveInternalPasteTarget(folderA, fileFolder), folderA);
+    assert.deepEqual(resolveInternalPasteTarget(null, fileFolder), fileFolder);
+    assert.deepEqual(resolveInternalPasteTarget(null, null), {
+      key: "managed:__root",
+      isManaged: true,
+      dirPath: "",
+      label: "本地托管库"
+    });
+
+    // 路径比较归一化（反斜杠/尾斜杠/盘符大小写一致）
+    assert.equal(
+      normalizeClientPathForMatch("D:\\MyVibe\\Docs\\Sub\\"),
+      normalizeClientPathForMatch("d:/myvibe/docs/sub")
+    );
   });
 });

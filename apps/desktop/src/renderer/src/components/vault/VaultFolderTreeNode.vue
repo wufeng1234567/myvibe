@@ -15,8 +15,13 @@
     :constrain-height="false"
     :depth="node.depth"
     :selected="selectedFolderKey === node.key"
+    :drop-target="dropTargetFolderKey === node.key"
+    :drop-mode="dropMode"
     @toggle="$emit('toggle-folder', node)"
     @contextmenu="$emit('contextmenu-folder', $event, node)"
+    @header-dragover="$emit('folder-dragover', $event, node, 'header')"
+    @header-dragleave="$emit('folder-dragleave', $event, node)"
+    @header-drop="$emit('folder-drop', $event, node)"
   >
     <template #icon>
       <LineIcon :name="node.isManaged && node.dirPath === '' ? 'blocks' : 'folder'" :size="14" />
@@ -33,11 +38,19 @@
         :selected-id="selectedId"
         :is-search-active="isSearchActive"
         :search-query="searchQuery"
+        :dragging-file-id="draggingFileId"
+        :drop-target-folder-key="dropTargetFolderKey"
+        :drop-mode="dropMode"
         @toggle-folder="$emit('toggle-folder', $event)"
         @contextmenu-folder="(ev, n) => $emit('contextmenu-folder', ev, n)"
         @select-item="(id, loc) => $emit('select-item', id, loc)"
         @toggle-pin="$emit('toggle-pin', $event)"
         @contextmenu-file="(ev, entry) => $emit('contextmenu-file', ev, entry)"
+        @drag-start-file="(ev, entry) => $emit('drag-start-file', ev, entry)"
+        @drag-end-file="$emit('drag-end-file')"
+        @folder-dragover="(ev, n, zone) => $emit('folder-dragover', ev, n, zone)"
+        @folder-dragleave="(ev, n) => $emit('folder-dragleave', ev, n)"
+        @folder-drop="(ev, n) => $emit('folder-drop', ev, n)"
       />
     </div>
 
@@ -50,6 +63,9 @@
         'has-sibling-folders': node.children.length > 0
       }"
       :style="node.items.length > 8 ? { maxHeight: isSearchActive ? '360px' : '288px' } : undefined"
+      @dragover="$emit('folder-dragover', $event, node, 'body')"
+      @dragleave="$emit('folder-dragleave', $event, node)"
+      @drop="$emit('folder-drop', $event, node)"
     >
       <div
         v-for="entry in node.items"
@@ -57,10 +73,14 @@
         class="compact-file-row"
         :class="{
           selected: selectedId === entry.item.id,
+          'is-drag-source': draggingFileId === entry.item.id,
           'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
         }"
         :style="{ paddingLeft: `${26 + (node.depth + 1) * 16}px` }"
         :title="entry.item.resolvedPath"
+        draggable="true"
+        @dragstart="$emit('drag-start-file', $event, entry)"
+        @dragend="$emit('drag-end-file')"
         @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
         @contextmenu.prevent.stop="$emit('contextmenu-file', $event, entry)"
       >
@@ -76,6 +96,7 @@
               :class="{ 'is-pinned': Boolean(entry.item.pinned) }"
               :data-tip="entry.item.pinned ? '取消置顶' : '置顶文件'"
               :aria-label="entry.item.pinned ? '取消置顶' : '置顶文件'"
+              @dragstart.stop.prevent
               @click.stop="$emit('toggle-pin', entry.item.id)"
             >
               <LineIcon name="pin" :size="12" />
@@ -134,9 +155,15 @@ withDefaults(
     selectedId: string | null;
     isSearchActive: boolean;
     searchQuery?: string;
+    draggingFileId?: string | null;
+    dropTargetFolderKey?: string | null;
+    dropMode?: "move" | "copy";
   }>(),
   {
-    searchQuery: ""
+    searchQuery: "",
+    draggingFileId: null,
+    dropTargetFolderKey: null,
+    dropMode: "move"
   }
 );
 
@@ -146,5 +173,10 @@ defineEmits<{
   (e: "select-item", id: string, matchedLocator?: string): void;
   (e: "toggle-pin", id: string): void;
   (e: "contextmenu-file", ev: MouseEvent, entry: DecoratedEntry): void;
+  (e: "drag-start-file", ev: DragEvent, entry: DecoratedEntry): void;
+  (e: "drag-end-file"): void;
+  (e: "folder-dragover", ev: DragEvent, node: FolderTreeNode, zone: "header" | "body"): void;
+  (e: "folder-dragleave", ev: DragEvent, node: FolderTreeNode): void;
+  (e: "folder-drop", ev: DragEvent, node: FolderTreeNode): void;
 }>();
 </script>

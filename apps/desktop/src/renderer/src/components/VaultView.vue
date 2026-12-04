@@ -4,12 +4,14 @@
     :class="{ 'has-detail': Boolean(detail), 'is-stage-fullscreen': stageFullscreen && Boolean(detail) }"
   >
     <VaultListPane
+      ref="vaultListPaneRef"
       :search-query="searchQuery"
       :items="items"
       :selected-id="selectedId"
       :folders-version="foldersVersion"
       :loading="listLoading"
       @update:search-query="searchQuery = $event"
+      @update:selected-folder="selectedFolderTarget = $event"
       @reload="reloadList"
       @refresh-health="runHealthCheck"
       @pick-files="pickFilesDialog"
@@ -17,6 +19,11 @@
       @submit-paths="inspectAndQueuePaths"
       @upload-browser-files="ingestBrowserFiles"
       @select-item="selectItem"
+      @copy-file="copyVaultAssetToClipboard"
+      @paste-to-folder="pasteIntoExplicitFolder"
+      @move-file="handleMoveVaultFile"
+      @copy-file-to-folder="handleCopyVaultFileToFolder"
+      @drop-external-to-folder="handleDropExternalToFolder"
       @toggle-pin="togglePinItem"
       @create-text="openNewTextFile"
       @new-folder="openNewFolder"
@@ -148,7 +155,8 @@ import type {
   GatewayModelInfo,
   SourceMode,
   VaultAsset,
-  VaultFileDetail
+  VaultFileDetail,
+  VaultTargetFolder
 } from "@myvibe/core";
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
@@ -166,6 +174,12 @@ import PaneResizer from "./common/PaneResizer.vue";
 import VaultDetailPane from "./vault/VaultDetailPane.vue";
 import VaultIngestModal from "./vault/VaultIngestModal.vue";
 import VaultListPane, { type VaultDisplayItem } from "./vault/VaultListPane.vue";
+import { extractFolderAndShortName } from "./vault/vaultTreeBuilder.js";
+import {
+  normalizeClientPathForMatch,
+  resolveInternalPasteTarget,
+  type VaultFolderTarget
+} from "./vault/vaultTransferRules.js";
 import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
 import NewTextFileModal from "./vault/NewTextFileModal.vue";
 import NewFolderModal from "./vault/NewFolderModal.vue";
@@ -275,10 +289,37 @@ const newFolderTarget = ref<{ isManaged: boolean; dirPath: string; label: string
 const relocateModalOpen = ref(false);
 const relocatePathDraft = ref("");
 const relocateTargetId = ref<string | null>(null);
+const vaultListPaneRef = ref<InstanceType<typeof VaultListPane> | null>(null);
+const selectedFolderTarget = ref<VaultFolderTarget | null>(null);
+const internalCopiedAsset = ref<{ id: string; shortName: string; normalizedPath: string } | null>(null);
+let clipboardWritePromise: Promise<unknown> | null = null;
 const foldersVersion = ref(0);
 let reloadSeq = 0;
 let stopAutoSyncListener: (() => void) | undefined;
 let aiSummaryBaseline = "";
+
+function toCoreTarget(target: VaultFolderTarget): VaultTargetFolder {
+  return {
+    sourceMode: target.isManaged ? "managed" : "linked",
+    dirPath: target.dirPath
+  };
+}
+
+function findAssetById(id: string | null): VaultDisplayItem | undefined {
+  if (!id) return undefined;
+  return allItems.value.find((a) => a.id === id) || items.value.find((a) => a.id === id);
+}
+
+function getAssetFolderTarget(asset: VaultDisplayItem | undefined): VaultFolderTarget | null {
+  if (!asset) return null;
+  const dec = extractFolderAndShortName(asset);
+  return {
+    key: dec.folder.key,
+    isManaged: dec.folder.isManaged,
+    dirPath: dec.folder.dirPath,
+    label: dec.folder.label
+  };
+}
 
 function flushPendingInlineSave() {
   if (inlineAutoSaveTimer) {
@@ -550,8 +591,9 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(binary);
 }
 
-async function ingestBrowserFiles(files: File[]) {
-  if (files.length === 0) return;
+async function encodeBrowserFilesForUpload(
+  files: File[]
+): Promise<Array<{ fileName: string; base64: string }>> {
   const encoded: Array<{ fileName: string; base64: string }> = [];
   for (const f of files) {
     const buf = await f.arrayBuffer();
@@ -560,6 +602,12 @@ async function ingestBrowserFiles(files: File[]) {
       relName || `粘贴文件_${Date.now()}.${(f.type.split("/")[1] || "bin").replace(/[^a-z0-9]/gi, "")}`;
     encoded.push({ fileName: fallbackName, base64: arrayBufferToBase64(buf) });
   }
+  return encoded;
+}
+
+async function ingestBrowserFiles(files: File[]) {
+  if (files.length === 0) return;
+  const encoded = await encodeBrowserFilesForUpload(files);
   const imported = await runWithErrorToast(notify, () => window.myvibe.ingestVaultBuffers({ files: encoded }));
   if (!imported || imported.length === 0) return;
   await reloadList();
@@ -568,13 +616,190 @@ async function ingestBrowserFiles(files: File[]) {
   notify(`已入库 ${imported.length} 个文件`);
 }
 
-async function pasteFromSystemClipboard() {
-  const paths = await runWithErrorToast(notify, () => window.myvibe.readClipboardPaths());
-  if (!paths || paths.length === 0) {
-    notify("剪贴板中未检测到本地文件或文件夹", true);
+function copyVaultAssetToClipboard(id: string) {
+  const asset = findAssetById(id);
+  if (!asset) return;
+  const dec = extractFolderAndShortName(asset);
+  internalCopiedAsset.value = {
+    id: asset.id,
+    shortName: dec.shortName,
+    normalizedPath: normalizeClientPathForMatch(asset.resolvedPath)
+  };
+  clipboardWritePromise = window.myvibe
+    .writeClipboardPaths(asset.resolvedPath ? [asset.resolvedPath] : [])
+    .catch(() => ({ ok: false }))
+    .finally(() => {
+      clipboardWritePromise = null;
+    });
+  notify(`已复制「${dec.shortName}」`);
+}
+
+async function handleCopyVaultFileToFolder(payload: { id: string; target: VaultFolderTarget }) {
+  const copied = await runWithErrorToast(notify, () =>
+    window.myvibe.copyVaultFile({ id: payload.id, target: toCoreTarget(payload.target) })
+  );
+  if (!copied) return;
+  vaultListPaneRef.value?.expandFolderKey(payload.target.key);
+  await reloadList();
+  emit("refresh-status");
+  await selectItem(copied.id);
+  notify(`已复制到「${payload.target.label}」`);
+}
+
+async function handleMoveVaultFile(payload: { id: string; target: VaultFolderTarget }) {
+  if (detail.value?.asset.id === payload.id && inlineDraft.value !== savedInlineBaseline.value) {
+    flushPendingInlineSave();
+  }
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.moveVaultFile({ id: payload.id, target: toCoreTarget(payload.target) })
+  );
+  if (!res || res.unchanged) return;
+  vaultListPaneRef.value?.expandFolderKey(payload.target.key);
+  await reloadList();
+  emit("refresh-status");
+  if (selectedId.value === res.asset.id) {
+    await selectItem(res.asset.id, activeMatchedLocator.value);
+  }
+  const movedShortName = extractFolderAndShortName(res.asset).shortName;
+  const renameHint = res.renamedFrom ? `（重命名为 ${movedShortName}）` : "";
+  notify(`已移动到「${payload.target.label}」${renameHint}`);
+}
+
+async function copyPathsIntoFolder(paths: string[], target: VaultFolderTarget) {
+  const cleaned = paths.map((s) => s.trim()).filter(Boolean);
+  if (cleaned.length === 0) return;
+  const res = await runWithErrorToast(notify, () =>
+    window.myvibe.copyPathsToFolder({
+      paths: cleaned,
+      target: toCoreTarget(target),
+      recursive: true
+    })
+  );
+  if (!res) return;
+  vaultListPaneRef.value?.expandFolderKey(target.key);
+  await reloadList();
+  emit("refresh-status");
+  if (res.imported.length > 0) {
+    await selectItem(res.imported[0].id);
+    const skipHint = res.skipped.length > 0 ? `，跳过 ${res.skipped.length} 项` : "";
+    notify(`已复制到「${target.label}」（${res.imported.length} 项${skipHint}）`);
+  } else if (res.skipped.length > 0) {
+    notify(`未找到可复制的有效文件：${res.skipped[0]}`, true);
+  } else {
+    notify(`已复制到「${target.label}」`);
+  }
+}
+
+async function copyBuffersIntoFolder(files: File[], target: VaultFolderTarget) {
+  if (files.length === 0) return;
+  const encoded = await encodeBrowserFilesForUpload(files);
+  const imported = await runWithErrorToast(notify, () =>
+    window.myvibe.copyBuffersToFolder({ files: encoded, target: toCoreTarget(target) })
+  );
+  if (!imported || imported.length === 0) return;
+  vaultListPaneRef.value?.expandFolderKey(target.key);
+  await reloadList();
+  emit("refresh-status");
+  await selectItem(imported[0].id);
+  notify(`已复制到「${target.label}」（${imported.length} 项）`);
+}
+
+async function handleDropExternalToFolder(payload: {
+  paths: string[];
+  files: File[];
+  target: VaultFolderTarget;
+}) {
+  if (payload.paths.length > 0) {
+    await copyPathsIntoFolder(payload.paths, payload.target);
+  } else if (payload.files.length > 0) {
+    await copyBuffersIntoFolder(payload.files, payload.target);
+  }
+}
+
+async function pasteResolvedPaths(
+  paths: string[],
+  folderTarget: VaultFolderTarget | null
+): Promise<boolean> {
+  if (paths.length === 0) return false;
+  const copied = internalCopiedAsset.value;
+  const isSingleInternalCopy =
+    paths.length === 1 &&
+    Boolean(copied) &&
+    normalizeClientPathForMatch(paths[0]) === copied!.normalizedPath &&
+    Boolean(findAssetById(copied!.id));
+
+  if (isSingleInternalCopy && copied) {
+    const selectedFileFolder = getAssetFolderTarget(findAssetById(selectedId.value));
+    const target = resolveInternalPasteTarget(folderTarget, selectedFileFolder);
+    await handleCopyVaultFileToFolder({ id: copied.id, target });
+    return true;
+  }
+
+  internalCopiedAsset.value = null;
+  if (folderTarget) {
+    await copyPathsIntoFolder(paths, folderTarget);
+  } else {
+    await inspectAndQueuePaths(paths);
+  }
+  return true;
+}
+
+async function executePaste(e: ClipboardEvent | null, explicitTarget?: VaultFolderTarget | null) {
+  const folderTarget = explicitTarget ?? selectedFolderTarget.value;
+  const dtFiles = Array.from(e?.clipboardData?.files || []);
+  if (dtFiles.length > 0) {
+    e?.preventDefault();
+    const localPaths = dtFiles.map((f) => window.myvibe.getPathForFile(f)).filter(Boolean);
+    if (localPaths.length > 0) {
+      await pasteResolvedPaths(localPaths, folderTarget);
+      return;
+    }
+    if (folderTarget) {
+      await copyBuffersIntoFolder(dtFiles, folderTarget);
+    } else {
+      await ingestBrowserFiles(dtFiles);
+    }
     return;
   }
-  await inspectAndQueuePaths(paths);
+
+  const plainText = e?.clipboardData?.getData("text/plain")?.trim() || "";
+  if (plainText) {
+    const candidateLines = plainText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const looksLikePath = candidateLines.some(
+      (l) => /^[a-zA-Z]:[\\/]/.test(l.replace(/^["']|["']$/g, "")) || l.startsWith("/") || l.startsWith("file://")
+    );
+    if (looksLikePath) {
+      e?.preventDefault();
+      await pasteResolvedPaths(candidateLines, folderTarget);
+      return;
+    }
+  }
+
+  e?.preventDefault();
+  if (clipboardWritePromise) {
+    await clipboardWritePromise;
+  }
+  const paths = await runWithErrorToast(notify, () => window.myvibe.readClipboardPaths());
+  if (paths && paths.length > 0) {
+    await pasteResolvedPaths(paths, folderTarget);
+    return;
+  }
+
+  // Web 调试环境或无原生 DropList 支持时，兜底粘贴内部最近一次 Ctrl+C 的文件
+  const copied = internalCopiedAsset.value;
+  if (copied && findAssetById(copied.id)) {
+    const selectedFileFolder = getAssetFolderTarget(findAssetById(selectedId.value));
+    const target = resolveInternalPasteTarget(folderTarget, selectedFileFolder);
+    await handleCopyVaultFileToFolder({ id: copied.id, target });
+    return;
+  }
+
+  notify("剪贴板中未检测到本地文件或文件夹", true);
+}
+
+async function pasteIntoExplicitFolder(target: VaultFolderTarget) {
+  vaultListPaneRef.value?.selectFolderKey(target.key);
+  await executePaste(null, target);
 }
 
 async function onWindowPaste(e: ClipboardEvent) {
@@ -585,34 +810,8 @@ async function onWindowPaste(e: ClipboardEvent) {
   ) {
     return;
   }
-
-  const dtFiles = Array.from(e.clipboardData?.files || []);
-  if (dtFiles.length > 0) {
-    e.preventDefault();
-    const localPaths = dtFiles.map((f) => window.myvibe.getPathForFile(f)).filter(Boolean);
-    if (localPaths.length > 0) {
-      await inspectAndQueuePaths(localPaths);
-      return;
-    }
-    await ingestBrowserFiles(dtFiles);
-    return;
-  }
-
-  const plainText = e.clipboardData?.getData("text/plain")?.trim() || "";
-  if (plainText) {
-    const candidateLines = plainText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    const looksLikePath = candidateLines.some(
-      (l) => /^[a-zA-Z]:[\\/]/.test(l.replace(/^["']|["']$/g, "")) || l.startsWith("/") || l.startsWith("file://")
-    );
-    if (looksLikePath) {
-      e.preventDefault();
-      await inspectAndQueuePaths(candidateLines);
-      return;
-    }
-  }
-
-  e.preventDefault();
-  await pasteFromSystemClipboard();
+  if (document.querySelector(".modal-mask, .mv-lightbox-backdrop")) return;
+  await executePaste(e);
 }
 
 async function confirmIngest(sourceMode: SourceMode, tagsText: string) {
@@ -994,10 +1193,27 @@ async function removeEmptyFolder(key: string) {
 }
 
 function onWindowKeyDown(e: KeyboardEvent) {
-  if (e.key !== "Escape") return;
-  if (document.querySelector(".modal-mask, .mv-lightbox-backdrop")) return;
-  if (stageFullscreen.value) {
-    stageFullscreen.value = false;
+  if (e.key === "Escape") {
+    if (document.querySelector(".modal-mask, .mv-lightbox-backdrop")) return;
+    if (stageFullscreen.value) {
+      stageFullscreen.value = false;
+    }
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+    ) {
+      return;
+    }
+    if (document.querySelector(".modal-mask, .mv-lightbox-backdrop")) return;
+    if (window.getSelection()?.toString().trim()) return;
+    if (!selectedId.value) return;
+    e.preventDefault();
+    copyVaultAssetToClipboard(selectedId.value);
   }
 }
 
