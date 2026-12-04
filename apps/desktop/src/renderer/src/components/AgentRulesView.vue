@@ -186,8 +186,8 @@
             tabindex="0"
             class="item-card agent-list-card"
             :class="{ selected: selectedId === entry.id }"
-            @click="selectAgent(entry.id, false, true)"
-            @keydown.enter.prevent="selectAgent(entry.id, false, true)"
+            @click="selectAgent(entry.id, { record: true })"
+            @keydown.enter.prevent="selectAgent(entry.id, { record: true })"
           >
             <div class="agent-card-row">
               <div class="agent-icon-frame">
@@ -1106,12 +1106,23 @@ async function loadBackups() {
   }
 }
 
-async function loadEntries(preserveSelected = true, forceRefresh = false) {
-  if (entries.value.length === 0) {
+async function loadEntries(
+  preserveSelected = true,
+  opts: { refreshIcons?: boolean; silent?: boolean } = {}
+) {
+  const silent = Boolean(opts.silent);
+  const refreshIcons = Boolean(opts.refreshIcons);
+  if (!silent && entries.value.length === 0) {
     listLoading.value = true;
   }
   try {
-    const list = await runWithErrorToast(notify, () => warmAgentRulesStore({ forceRefresh }));
+    const list = await runWithErrorToast(notify, () =>
+      warmAgentRulesStore({
+        forceRefresh: refreshIcons || silent,
+        refreshIcons,
+        skipPrefetch: true
+      })
+    );
     if (!list) return;
     entries.value = list;
     emit("catalog-updated", installedCount.value);
@@ -1123,7 +1134,7 @@ async function loadEntries(preserveSelected = true, forceRefresh = false) {
         ? selectedId.value
         : visible[0]?.id || "";
     if (nextId && scopeMode.value === "global") {
-      await selectAgent(nextId, forceRefresh);
+      await selectAgent(nextId, { silent, forceRead: refreshIcons || silent });
     }
   } finally {
     listLoading.value = false;
@@ -1143,14 +1154,14 @@ async function loadLocalRepos(autoSelect = true) {
   }
 }
 
-async function loadProjectEntries(repoPath: string, preserveSelected = true) {
+async function loadProjectEntries(repoPath: string, preserveSelected = true, silent = false) {
   if (!repoPath) {
     projectEntries.value = [];
     selectedProjectFileKey.value = "";
     backups.value = [];
     return;
   }
-  if (projectEntries.value.length === 0) {
+  if (!silent && projectEntries.value.length === 0) {
     projectListLoading.value = true;
   }
   try {
@@ -1168,7 +1179,7 @@ async function loadProjectEntries(repoPath: string, preserveSelected = true) {
         ? selectedProjectFileKey.value
         : (visible.find((e) => e.fileExists) || visible[0])?.fileKey || "";
     if (nextKey && scopeMode.value === "project") {
-      await selectProjectFile(nextKey);
+      await selectProjectFile(nextKey, false, silent);
     }
   } finally {
     projectListLoading.value = false;
@@ -1232,7 +1243,7 @@ async function refreshCurrentScope() {
   scanning.value = true;
   try {
     if (scopeMode.value === "global") {
-      await loadEntries(true, true);
+      await loadEntries(true, { refreshIcons: true });
       notify(`已扫描本机，共检测到 ${installedCount.value} 款 Agent`);
     } else {
       await loadLocalRepos(true);
@@ -1295,24 +1306,37 @@ async function submitWebRepoPath() {
   await selectRepo(dir);
 }
 
-async function selectAgent(agentId: string, forceRead = false, record = false) {
-  editing.value = false;
-  historyPopoverOpen.value = false;
+async function selectAgent(
+  agentId: string,
+  opts: { forceRead?: boolean; silent?: boolean; record?: boolean } = {}
+) {
+  const { forceRead = false, silent = false, record = false } = opts;
+  const switching = selectedId.value !== agentId;
+  const cachedText = getCachedAgentContent(agentId);
+  const hasVisibleContent = !switching && (content.value !== "" || cachedText !== undefined);
+
+  if (!silent) {
+    editing.value = false;
+    historyPopoverOpen.value = false;
+  }
   selectedId.value = agentId;
 
-  const cachedText = getCachedAgentContent(agentId);
-  const hasWarmContent = cachedText !== undefined && !forceRead;
-  if (hasWarmContent) {
-    content.value = cachedText;
-    editBuffer.value = cachedText;
+  if (cachedText !== undefined && !forceRead) {
+    if (content.value !== cachedText) {
+      content.value = cachedText;
+      editBuffer.value = cachedText;
+    }
     detailLoading.value = false;
-  } else {
+  } else if (!silent && !hasVisibleContent) {
     if (cachedText === undefined) content.value = "";
     detailLoading.value = true;
   }
 
-  void loadBackups();
+  if (switching || !silent) {
+    void loadBackups();
+  }
 
+  const prevContent = content.value;
   try {
     const detail = await runWithErrorToast(notify, () => window.myvibe.readAgentRuleFile(agentId));
     if (!detail) return;
@@ -1320,8 +1344,13 @@ async function selectAgent(agentId: string, forceRead = false, record = false) {
     setCachedAgentContent(detail.entry.id, detail.content);
     entries.value = entries.value.map((e) => (e.id === detail.entry.id ? detail.entry : e));
     if (scopeMode.value === "global" && selectedId.value === agentId && !editing.value) {
-      content.value = detail.content;
-      editBuffer.value = detail.content;
+      if (content.value !== detail.content) {
+        content.value = detail.content;
+        editBuffer.value = detail.content;
+      }
+      if (silent && !switching && detail.content !== prevContent) {
+        void loadBackups();
+      }
     }
     if (record && selectedId.value === agentId) {
       recordRecentVisit({
@@ -1340,17 +1369,25 @@ async function selectAgent(agentId: string, forceRead = false, record = false) {
   }
 }
 
-async function selectProjectFile(fileKey: ProjectRuleFileKey, record = false) {
+async function selectProjectFile(fileKey: ProjectRuleFileKey, record = false, silent = false) {
   const repoPath = selectedRepoPath.value;
   if (!repoPath) return;
-  editing.value = false;
-  historyPopoverOpen.value = false;
+  const switching = selectedProjectFileKey.value !== fileKey;
+  if (!silent) {
+    editing.value = false;
+    historyPopoverOpen.value = false;
+    backups.value = [];
+  }
   selectedProjectFileKey.value = fileKey;
-  detailLoading.value = true;
-  backups.value = [];
+  if (!silent && (switching || content.value === "")) {
+    detailLoading.value = true;
+  }
 
-  void loadBackups();
+  if (switching || !silent) {
+    void loadBackups();
+  }
 
+  const prevContent = content.value;
   try {
     const detail = await runWithErrorToast(notify, () =>
       window.myvibe.readProjectRuleFile(repoPath, fileKey)
@@ -1365,8 +1402,13 @@ async function selectProjectFile(fileKey: ProjectRuleFileKey, record = false) {
       selectedProjectFileKey.value === fileKey &&
       !editing.value
     ) {
-      content.value = detail.content;
-      editBuffer.value = detail.content;
+      if (content.value !== detail.content) {
+        content.value = detail.content;
+        editBuffer.value = detail.content;
+      }
+      if (silent && !switching && detail.content !== prevContent) {
+        void loadBackups();
+      }
     }
     if (record && selectedRepoPath.value === repoPath && selectedProjectFileKey.value === fileKey) {
       recordProjectRuleVisit(detail.entry);
@@ -1810,7 +1852,7 @@ watch(
       ) {
         filterMode.value = "installed";
       }
-      await selectAgent(targetId, false, true);
+      await selectAgent(targetId, { record: true });
       await nextTick();
       document
         .getElementById(`agent-card-${targetId}`)
@@ -1874,15 +1916,25 @@ useActiveDomListeners(() => {
 });
 
 let skipFirstActivation = true;
+let silentRefreshInflight = false;
+
+async function triggerSilentRefresh() {
+  if (editing.value || silentRefreshInflight) return;
+  silentRefreshInflight = true;
+  try {
+    if (scopeMode.value === "global") {
+      await loadEntries(true, { silent: true });
+    } else if (selectedRepoPath.value) {
+      await loadProjectEntries(selectedRepoPath.value, true, true);
+    }
+  } finally {
+    silentRefreshInflight = false;
+  }
+}
 
 onMounted(() => {
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
-    if (editing.value) return;
-    if (scopeMode.value === "global") {
-      void loadEntries(true, true);
-    } else if (selectedRepoPath.value) {
-      void loadProjectEntries(selectedRepoPath.value, true);
-    }
+    void triggerSilentRefresh();
   });
   if (scopeMode.value === "project") {
     void initProjectScope();
@@ -1890,18 +1942,13 @@ onMounted(() => {
   void loadEntries(true);
 });
 
-// KeepAlive 切回本页时强制绕过 SWR 读盘，确保展示最新热同步内容
+// KeepAlive 切回本页时静默同步最新磁盘与画像内容（不闪骨架、不重写图标缓存）
 onActivated(() => {
   if (skipFirstActivation) {
     skipFirstActivation = false;
     return;
   }
-  if (editing.value) return;
-  if (scopeMode.value === "global") {
-    void loadEntries(true, true);
-  } else if (selectedRepoPath.value) {
-    void loadProjectEntries(selectedRepoPath.value, true);
-  }
+  void triggerSilentRefresh();
 });
 
 onBeforeUnmount(() => {
@@ -2174,8 +2221,25 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
+.detail-header {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
 .detail-header-left {
-  min-width: 160px;
+  flex: 1 1 220px;
+  min-width: 200px;
+}
+
+.detail-title {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.detail-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .detail-header-actions {

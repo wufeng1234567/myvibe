@@ -97,37 +97,39 @@ export function updateCachedAgentEntry(entry: AgentGlobalRuleEntry): void {
 }
 
 export async function warmAgentRulesStore(
-  opts: { forceRefresh?: boolean } = {}
+  opts: { forceRefresh?: boolean; refreshIcons?: boolean; skipPrefetch?: boolean } = {}
 ): Promise<AgentGlobalRuleEntry[]> {
-  if (!opts.forceRefresh && inflightListPromise) {
+  if (!opts.forceRefresh && !opts.refreshIcons && inflightListPromise) {
     return inflightListPromise;
   }
 
   const run = (async () => {
     const list = await window.myvibe.listAgentRuleFiles(
-      opts.forceRefresh ? toIpcPlain({ forceRefresh: true }) : undefined
+      opts.refreshIcons ? toIpcPlain({ forceRefresh: true }) : undefined
     );
     cachedEntries = list;
     persistToStorage();
 
     // 静默预取排名第一客户端的正文，切页时左右两栏同时零延迟就绪
-    const sorted = sortAgentRuleEntries(list);
-    const first = sorted.find((e) => e.clientInstalled || e.fileExists) || sorted[0];
-    if (first && (opts.forceRefresh || !cachedContents.has(first.id))) {
-      void window.myvibe
-        .readAgentRuleFile(first.id)
-        .then((detail) => {
-          if (!detail) return;
-          updateCachedAgentEntry(detail.entry);
-          setCachedAgentContent(detail.entry.id, detail.content);
-        })
-        .catch(() => {});
+    if (!opts.skipPrefetch) {
+      const sorted = sortAgentRuleEntries(list);
+      const first = sorted.find((e) => e.clientInstalled || e.fileExists) || sorted[0];
+      if (first && (opts.refreshIcons || !cachedContents.has(first.id))) {
+        void window.myvibe
+          .readAgentRuleFile(first.id)
+          .then((detail) => {
+            if (!detail) return;
+            updateCachedAgentEntry(detail.entry);
+            setCachedAgentContent(detail.entry.id, detail.content);
+          })
+          .catch(() => {});
+      }
     }
 
     return list;
   })();
 
-  if (!opts.forceRefresh) {
+  if (!opts.forceRefresh && !opts.refreshIcons) {
     inflightListPromise = run;
     void run.finally(() => {
       if (inflightListPromise === run) inflightListPromise = null;

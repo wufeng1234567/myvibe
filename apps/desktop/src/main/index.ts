@@ -192,6 +192,13 @@ let vaultWatcher: VaultFolderWatcherHandle | null = null;
 let personaWatchers: fs.FSWatcher[] = [];
 let personaNotifyTimer: NodeJS.Timeout | undefined;
 
+const ROOT_PERSONA_WATCH_FILES = new Set([
+  "persona-config.json",
+  "persona-inbox.jsonl",
+  "persona-runtime.json",
+  "persona-last-trace.json"
+]);
+
 function startPersonaWatchers(): void {
   try {
     ensurePersonaInitialized(MYVIBE_HOME);
@@ -199,10 +206,17 @@ function startPersonaWatchers(): void {
     return;
   }
 
-  const notifyRenderer = () => {
+  let pendingRuleSync = false;
+
+  const notifyRenderer = (shouldSyncRules: boolean) => {
+    if (shouldSyncRules) pendingRuleSync = true;
     if (personaNotifyTimer) clearTimeout(personaNotifyTimer);
     personaNotifyTimer = setTimeout(() => {
-      syncPersonaToRuleFiles(MYVIBE_HOME);
+      const runSync = pendingRuleSync;
+      pendingRuleSync = false;
+      if (runSync) {
+        syncPersonaToRuleFiles(MYVIBE_HOME);
+      }
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) {
           win.webContents.send(PERSONA_UPDATED_EVENT);
@@ -211,21 +225,39 @@ function startPersonaWatchers(): void {
     }, 250);
   };
 
-  const targets: Array<{ dir: string; filter?: (name: string) => boolean }> = [
+  // 严格白名单过滤：Windows 父目录 watch 会收到子目录名（如 persona-streams），且图标缓存文件不得触发画像热重载闭环
+  const targets: Array<{
+    dir: string;
+    filter: (name: string) => boolean;
+    shouldSyncRules: (name: string) => boolean;
+  }> = [
     {
       dir: MYVIBE_HOME,
-      filter: (name) => name.startsWith("persona-")
+      filter: (name) => ROOT_PERSONA_WATCH_FILES.has(name.toLowerCase()),
+      shouldSyncRules: (name) => name.toLowerCase() === "persona-config.json"
     },
-    { dir: path.join(MYVIBE_HOME, "persona") },
-    { dir: path.join(MYVIBE_HOME, "persona-streams") }
+    {
+      dir: path.join(MYVIBE_HOME, "persona"),
+      filter: (name) => Boolean(name) && !name.toLowerCase().includes(".tmp"),
+      shouldSyncRules: () => true
+    },
+    {
+      dir: path.join(MYVIBE_HOME, "persona-streams"),
+      filter: (name) => {
+        const lower = name.toLowerCase();
+        return lower.endsWith(".json") && lower !== "agent-icons-cache.json" && !lower.includes(".tmp");
+      },
+      shouldSyncRules: () => false
+    }
   ];
 
   for (const t of targets) {
     if (!fs.existsSync(t.dir)) continue;
     try {
       const watcher = fs.watch(t.dir, (_evt, filename) => {
-        if (t.filter && filename && !t.filter(String(filename))) return;
-        notifyRenderer();
+        const name = filename ? path.basename(String(filename)) : "";
+        if (!name || !t.filter(name)) return;
+        notifyRenderer(t.shouldSyncRules(name));
       });
       personaWatchers.push(watcher);
     } catch {

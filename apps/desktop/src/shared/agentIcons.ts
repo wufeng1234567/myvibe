@@ -132,6 +132,46 @@ function getCacheFilePath(root: string): string {
   return path.join(root, "persona-streams", "agent-icons-cache.json");
 }
 
+/**
+ * 清理被 Windows Shell 通用空白窗口图标污染的 `.exe` 缓存项：
+ * 同一 PNG dataUrl 在 >=2 个不同 `.exe` 路径上重复出现时，说明提取到了系统通用占位图标，应剔除以触发重写提取。
+ */
+export function purgePoisonedGenericIconEntries(cache: Map<string, CachedIconRecord>): boolean {
+  const exeUrlSources = new Map<string, Set<string>>();
+  for (const rec of cache.values()) {
+    if (
+      rec.status === "hit" &&
+      rec.dataUrl &&
+      rec.sourcePath &&
+      rec.sourcePath.toLowerCase().endsWith(".exe")
+    ) {
+      let set = exeUrlSources.get(rec.dataUrl);
+      if (!set) {
+        set = new Set<string>();
+        exeUrlSources.set(rec.dataUrl, set);
+      }
+      set.add(rec.sourcePath.toLowerCase());
+    }
+  }
+  const poisonedUrls = new Set<string>();
+  for (const [url, sources] of exeUrlSources.entries()) {
+    if (sources.size >= 2) poisonedUrls.add(url);
+  }
+  if (poisonedUrls.size === 0) return false;
+  let removed = false;
+  for (const [id, rec] of cache.entries()) {
+    if (
+      rec.status === "hit" &&
+      rec.sourcePath?.toLowerCase().endsWith(".exe") &&
+      poisonedUrls.has(rec.dataUrl)
+    ) {
+      cache.delete(id);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
 function loadDiskCache(root: string): void {
   if (diskCacheLoadedRoot === root && memIconCache.size > 0) return;
   diskCacheLoadedRoot = root;
@@ -158,6 +198,9 @@ function loadDiskCache(root: string): void {
         memIconCache.set(id, { ...rec, status: "hit" });
       }
     }
+    if (purgePoisonedGenericIconEntries(memIconCache)) {
+      persistDiskCache(root);
+    }
   } catch {
     // 缓存文件损坏时静默回退实时探测
   }
@@ -170,8 +213,12 @@ function persistDiskCache(root: string): void {
       out[id] = rec;
     }
     const fp = getCacheFilePath(root);
+    const nextJson = JSON.stringify(out);
+    if (fs.existsSync(fp) && fs.readFileSync(fp, "utf8") === nextJson) {
+      return;
+    }
     fs.mkdirSync(path.dirname(fp), { recursive: true });
-    fs.writeFileSync(fp, JSON.stringify(out), "utf8");
+    fs.writeFileSync(fp, nextJson, "utf8");
   } catch {
     // 写缓存失败不影响图标返回
   }
@@ -464,35 +511,33 @@ export async function enrichAgentEntriesWithIcons(
       }
     }
 
-    const needPsFallback: Array<{ agentId: string; exePath: string }> = [];
-    if (opts.getNativeExeIcon) {
-      await Promise.all(
-        Array.from(resolvedExes.entries()).map(async ([agentId, exePath]) => {
-          const dataUrl = await opts.getNativeExeIcon!(exePath).catch(() => undefined);
-          if (dataUrl) {
-            memIconCache.set(agentId, { status: "hit", dataUrl, sourcePath: exePath, ts: now });
-            cacheDirty = true;
-          } else {
-            needPsFallback.push({ agentId, exePath });
-          }
-        })
-      );
-    } else {
-      for (const [agentId, exePath] of resolvedExes.entries()) {
-        needPsFallback.push({ agentId, exePath });
+    // 优先通过 PowerShell ExtractAssociatedIcon 批量直取 PE 资源图标，避免 app.getFileIcon 并发时回退系统空白窗口图标
+    const uniqueExes = Array.from(new Set(resolvedExes.values()));
+    const extracted = await batchExtractExeIconsFallback(uniqueExes);
+    const unresolved: Array<{ agentId: string; exePath: string }> = [];
+
+    for (const [agentId, exePath] of resolvedExes.entries()) {
+      const dataUrl = extracted.get(exePath.toLowerCase());
+      if (dataUrl) {
+        memIconCache.set(agentId, { status: "hit", dataUrl, sourcePath: exePath, ts: now });
+        cacheDirty = true;
+      } else {
+        unresolved.push({ agentId, exePath });
       }
     }
 
-    if (needPsFallback.length > 0) {
-      const uniqueExes = Array.from(new Set(needPsFallback.map((x) => x.exePath)));
-      const extracted = await batchExtractExeIconsFallback(uniqueExes);
-      for (const { agentId, exePath } of needPsFallback) {
-        const dataUrl = extracted.get(exePath.toLowerCase());
+    if (unresolved.length > 0 && opts.getNativeExeIcon) {
+      for (const { agentId, exePath } of unresolved) {
+        const dataUrl = await opts.getNativeExeIcon(exePath).catch(() => undefined);
         if (dataUrl) {
           memIconCache.set(agentId, { status: "hit", dataUrl, sourcePath: exePath, ts: now });
           cacheDirty = true;
         }
       }
+    }
+
+    if (purgePoisonedGenericIconEntries(memIconCache)) {
+      cacheDirty = true;
     }
 
     // 为未安装或未提取到原生图标的桌面规则写入负向缓存，杜绝每次进入重复唤起 powershell 扫注册表
