@@ -412,6 +412,10 @@ body,
   overflow: hidden;
 }
 
+.split-pane.is-immersive > .list-pane {
+  display: none;
+}
+
 .list-pane {
   width: 332px;
   flex: none;
@@ -4040,67 +4044,72 @@ mark.hl-mark.is-current {
   gap: 8px;
 }
 
-.persona-agents-view {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  height: 100%;
-  min-height: 0;
-}
-
-.persona-agent-list {
-  flex: none;
-  max-height: 196px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-right: 2px;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.persona-agent-list:hover {
-  scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
-}
-
-.persona-agent-list::-webkit-scrollbar {
-  width: 4px;
-}
-
-.persona-agent-list::-webkit-scrollbar-thumb {
-  background: transparent;
+.persona-sync-jump-pill {
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--text-2);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-.persona-agent-list:hover::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.28);
+.persona-sync-jump-pill:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-1);
 }
 
-.persona-agent-row {
+/* 本机 AI 客户端全局规则一级分栏工作台 */
+.agent-list-card {
+  padding: 9px 12px;
+  margin-bottom: 6px;
+}
+
+.list-scroll > .agent-list-card:first-child {
+  margin-top: 8px;
+}
+
+.agent-card-title-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: 7px;
-  cursor: pointer;
-  transition: background 0.12s ease;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
 }
 
-.persona-agent-row:hover {
-  background: var(--bg-hover);
+.agent-card-title-wrap .card-title {
+  flex: 0 1 auto;
 }
 
-.persona-agent-row.is-selected {
-  background: var(--bg-subtle);
-}
-
-.persona-agent-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-1);
+.agent-surface-pill {
+  font-size: 10.5px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  white-space: nowrap;
   flex: none;
-  min-width: 118px;
+}
+
+.agent-card-path {
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .persona-agent-status {
@@ -4120,99 +4129,157 @@ mark.hl-mark.is-current {
   color: #1d4ed8;
 }
 
+.persona-agent-status.is-installed {
+  background: var(--bg-canvas);
+  border-color: var(--border-strong);
+  color: var(--text-2);
+}
+
 .persona-agent-status.is-absent {
   opacity: 0.6;
 }
 
-.persona-agent-path {
-  flex: 1;
+.btn.is-sync-active {
+  background: var(--bg-subtle);
+  border-color: var(--btn-ink);
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.agent-path-bar {
+  min-height: 36px;
+  padding: 6px 24px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.agent-path-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  font-size: 11.5px;
-  font-family: Consolas, "Cascadia Code", monospace;
+  flex: 1;
+}
+
+.agent-path-icon {
   color: var(--text-3);
+  flex: none;
+}
+
+.agent-path-text {
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--text-2);
+  user-select: all;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
-.persona-agent-row-actions {
+.agent-path-meta {
+  font-size: 11.5px;
+  color: var(--text-3);
+  flex: none;
+  white-space: nowrap;
+}
+
+.agent-path-actions {
   display: flex;
   align-items: center;
   gap: 4px;
   flex: none;
 }
 
-.persona-agent-editor {
+.agent-path-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.agent-path-btn:hover {
+  background: var(--bg-canvas);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+
+.agent-stage {
   flex: 1;
-  min-height: 240px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  overflow: hidden;
 }
 
-.persona-agent-editor-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+.agent-prose-wrap {
+  max-width: 860px;
 }
 
-.persona-agent-editor-actions {
+.agent-prose-wrap.is-wide {
+  max-width: none;
+}
+
+.agent-raw-viewer {
+  margin: 0;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agent-editor-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 24px;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  flex: none;
+  flex-direction: column;
+}
+
+.agent-editor-textarea {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  resize: none;
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 14px 16px;
 }
 
 .persona-agent-readonly {
-  padding: 14px;
+  padding: 16px 18px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--bg-sidebar);
 }
 
 .persona-inline-code {
-  font-family: Consolas, "Cascadia Code", monospace;
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
   font-size: 11.5px;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg-canvas);
   border: 1px solid var(--border);
-}
-
-.persona-agent-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.persona-agent-viewer {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.persona-agent-viewer:hover {
-  scrollbar-color: rgba(100, 116, 139, 0.28) transparent;
-}
-
-.persona-agent-viewer::-webkit-scrollbar {
-  width: 4px;
-}
-
-.persona-agent-viewer::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 999px;
-}
-
-.persona-agent-viewer:hover::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.28);
 }

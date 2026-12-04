@@ -72,7 +72,7 @@ import LineIcon from "../icons/LineIcon.vue";
 
 interface SearchEntryItem {
   uid: string;
-  kind: "vault" | "note" | "brick" | "persona" | "ai";
+  kind: "vault" | "note" | "brick" | "persona" | "agent" | "ai";
   id: string;
   title: string;
   sub: string;
@@ -92,6 +92,7 @@ const emit = defineEmits<{
   (e: "jump-note", id: string): void;
   (e: "jump-brick", id: string): void;
   (e: "jump-persona", payload: { itemId: string; tab: "rules" | "candidates" }): void;
+  (e: "jump-agent", agentId: string): void;
   (e: "jump-ai", modelId: string): void;
 }>();
 
@@ -103,6 +104,7 @@ const vaultItems = ref<SearchEntryItem[]>([]);
 const noteItems = ref<SearchEntryItem[]>([]);
 const brickItems = ref<SearchEntryItem[]>([]);
 const personaItems = ref<SearchEntryItem[]>([]);
+const agentItems = ref<SearchEntryItem[]>([]);
 const aiItems = ref<SearchEntryItem[]>([]);
 const activeUid = ref("");
 let debounceTimer: number | undefined;
@@ -122,6 +124,9 @@ const groupedSections = computed(() => {
   if (personaItems.value.length > 0) {
     sections.push({ key: "persona", label: "开发画像", items: personaItems.value });
   }
+  if (agentItems.value.length > 0) {
+    sections.push({ key: "agents", label: "Agent 规则", items: agentItems.value });
+  }
   if (aiItems.value.length > 0) {
     sections.push({ key: "ai", label: "模型网关", items: aiItems.value });
   }
@@ -134,7 +139,42 @@ async function runSearch() {
   const seq = ++searchSeq;
   const q = query.value.trim();
   loading.value = true;
-  if (!q) aiItems.value = [];
+  if (!q) {
+    aiItems.value = [];
+    agentItems.value = [];
+  }
+
+  // 独立非阻塞查询本机 Agent 规则清单
+  if (q) {
+    void window.myvibe
+      .listAgentRuleFiles()
+      .then((list) => {
+        if (seq !== searchSeq || query.value.trim() !== q) return;
+        const lowerQ = q.toLowerCase();
+        agentItems.value = list
+          .filter((a) =>
+            `${a.name} ${a.fileName} ${a.filePath} ${(a.detectedForms || []).join(" ")} agent agents.md`
+              .toLowerCase()
+              .includes(lowerQ)
+          )
+          .slice(0, 4)
+          .map((a) => ({
+            uid: `agent:${a.id}`,
+            kind: "agent" as const,
+            id: a.id,
+            title: a.name,
+            sub: a.filePath,
+            badge: a.syncEnabled ? "已同步" : a.fileExists ? a.fileName : a.clientInstalled ? "待创建" : "未安装",
+            icon: "terminal" as const
+          }));
+        if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
+          activeUid.value = flatResults.value[0].uid;
+        }
+      })
+      .catch(() => {
+        if (seq === searchSeq) agentItems.value = [];
+      });
+  }
 
   // 独立非阻塞查询网关模型目录：网关离线时绝不卡死文件/笔记/轮子首屏呈现
   if (q) {
@@ -321,6 +361,8 @@ function selectEntry(item: SearchEntryItem) {
     emit("jump-note", item.id);
   } else if (item.kind === "persona") {
     emit("jump-persona", { itemId: item.id, tab: item.personaTab || "rules" });
+  } else if (item.kind === "agent") {
+    emit("jump-agent", item.id);
   } else if (item.kind === "ai") {
     emit("jump-ai", item.id);
   } else {

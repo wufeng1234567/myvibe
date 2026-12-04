@@ -226,6 +226,12 @@
       <path d="M5 16l.7 1.5L7.2 18l-1.5.7L5 20.2l-.7-1.5L2.8 18l1.5-.7L5 16z" />
     </template>
 
+    <!-- 各端 Agent 终端与规则 -->
+    <template v-else-if="name === 'terminal'">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7.5 10l3 2.5-3 2.5M12.5 15h4" />
+    </template>
+
     <!-- 开发者画像 -->
     <template v-else-if="name === 'user'">
       <circle cx="12" cy="8" r="4" />

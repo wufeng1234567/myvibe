@@ -489,6 +489,8 @@ export function listAgentGlobalRuleFiles(
   entries.sort(
     (a, b) =>
       Number(b.entry.syncEnabled) - Number(a.entry.syncEnabled) ||
+      Number(b.entry.fileExists && b.entry.sizeBytes > 0) -
+        Number(a.entry.fileExists && a.entry.sizeBytes > 0) ||
       Number(b.entry.fileExists) - Number(a.entry.fileExists) ||
       Number(b.entry.clientInstalled) - Number(a.entry.clientInstalled) ||
       a.order - b.order

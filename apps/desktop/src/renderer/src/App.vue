@@ -146,6 +146,15 @@
             @notify="showToast"
             @jump-ai="activeTab = 'ai'"
             @jump-note="onJumpNote"
+            @jump-agents="activeTab = 'agents'"
+          />
+          <AgentRulesView
+            v-else-if="activeTab === 'agents'"
+            :focus-agent-id="agentTargetId"
+            :focus-seq="agentJumpSeq"
+            @notify="showToast"
+            @refresh-status="refreshStatus"
+            @catalog-updated="agentInstalledCount = $event"
           />
           <AiGatewayView
             v-else-if="activeTab === 'ai'"
@@ -175,6 +184,7 @@
       @jump-note="onJumpNote"
       @jump-brick="onJumpBrick"
       @jump-persona="onJumpPersona"
+      @jump-agent="onJumpAgent"
       @jump-ai="onJumpAi"
     />
 
@@ -192,6 +202,7 @@ import type { WorkbenchStatus } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { AppMenuKey } from "../../shared/ipcContract.js";
 import AiGatewayView from "./components/AiGatewayView.vue";
+import AgentRulesView from "./components/AgentRulesView.vue";
 import BricksView from "./components/BricksView.vue";
 import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ExportView from "./components/ExportView.vue";
@@ -204,7 +215,7 @@ import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
 import { mountGlobalMicroTip } from "./utils/microTip.js";
 
-type TabId = "vault" | "bricks" | "notes" | "persona" | "ai" | "export";
+type TabId = "vault" | "bricks" | "notes" | "persona" | "agents" | "ai" | "export";
 
 const isElectron = window.myvibe.isElectron !== false;
 const activeTab = ref<TabId>("vault");
@@ -228,10 +239,13 @@ const noteDraftSeed = ref<(NoteDraftSeed & { seq: number }) | null>(null);
 const brickTargetId = ref<string | null>(null);
 const brickJumpSeq = ref(0);
 const personaJump = ref<{ itemId: string; tab: "rules" | "candidates"; seq: number } | null>(null);
+const agentTargetId = ref<string | null>(null);
+const agentJumpSeq = ref(0);
 const aiTargetModelId = ref<string | null>(null);
 const aiJumpSeq = ref(0);
 const gatewayModelCount = ref<number | null>(null);
 const personaBadgeCount = ref<number | null>(null);
+const agentInstalledCount = ref<number | null>(null);
 const personaErrorActive = ref(false);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
@@ -243,6 +257,7 @@ const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; c
   { id: "bricks", icon: "blocks", label: "代码轮子", count: status.value?.totalBricks ?? 0 },
   { id: "notes", icon: "book", label: "经验笔记", count: status.value?.totalNotes ?? 0 },
   { id: "persona", icon: "user", label: "开发画像", count: personaBadgeCount.value },
+  { id: "agents", icon: "terminal", label: "Agent 规则", count: agentInstalledCount.value },
   { id: "ai", icon: "sparkles", label: "模型网关", count: gatewayModelCount.value },
   { id: "export", icon: "shield", label: "备份与安检", count: null }
 ]);
@@ -293,6 +308,12 @@ async function refreshStatus() {
         pending > 0 ? pending : ov.coreBulletCount > 0 ? ov.coreBulletCount : null;
     })
     .catch(() => {});
+  void window.myvibe
+    .listAgentRuleFiles()
+    .then((list) => {
+      agentInstalledCount.value = list.filter((e) => e.clientInstalled || e.fileExists).length;
+    })
+    .catch(() => {});
 }
 
 function onJumpVault(payload: { id: string; query?: string; locator?: string }) {
@@ -316,6 +337,12 @@ function onJumpBrick(id: string) {
 function onJumpPersona(payload: { itemId: string; tab: "rules" | "candidates" }) {
   personaJump.value = { itemId: payload.itemId, tab: payload.tab, seq: ++jumpSeq };
   activeTab.value = "persona";
+}
+
+function onJumpAgent(agentId: string) {
+  agentTargetId.value = agentId;
+  agentJumpSeq.value = ++jumpSeq;
+  activeTab.value = "agents";
 }
 
 function onJumpAi(modelId: string) {

@@ -44,6 +44,7 @@ export type LineIconName =
   | "minimize"
   | "tag"
   | "sparkles"
+  | "terminal"
   | "user";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
