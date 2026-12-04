@@ -8,6 +8,7 @@ import {
   LAYOUT_RESET_DOM_EVENT,
   useResizablePane
 } from "../components/common/useResizablePane.js";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 
 const DEFAULT_WIDTH = 214;
 const MIN_WIDTH = 168;
@@ -16,8 +17,18 @@ const MAX_WIDTH = 340;
 const STORAGE_WIDTH_KEY = "myvibe:sidebar-width";
 const STORAGE_COLLAPSED_KEY = "myvibe:sidebar-collapsed";
 
+function readInitialSidebarCollapsed(): boolean {
+  const fromStore = getUiSessionState().sidebarCollapsed;
+  if (typeof fromStore === "boolean") return fromStore;
+  try {
+    return localStorage.getItem(STORAGE_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function useResizableSidebar() {
-  const collapsed = ref<boolean>(localStorage.getItem(STORAGE_COLLAPSED_KEY) === "1");
+  const collapsed = ref<boolean>(readInitialSidebarCollapsed());
 
   const {
     hostRef: shellRef,
@@ -38,7 +49,12 @@ export function useResizableSidebar() {
 
   function toggleCollapse() {
     collapsed.value = !collapsed.value;
-    localStorage.setItem(STORAGE_COLLAPSED_KEY, collapsed.value ? "1" : "0");
+    try {
+      localStorage.setItem(STORAGE_COLLAPSED_KEY, collapsed.value ? "1" : "0");
+    } catch {
+      // 忽略本地存储写入异常
+    }
+    patchUiSessionState({ sidebarCollapsed: collapsed.value }, { immediate: true });
   }
 
   function resetSidebarWidth() {
@@ -52,6 +68,7 @@ export function useResizableSidebar() {
     } catch {
       // 忽略本地存储写入异常
     }
+    patchUiSessionState({ sidebarCollapsed: false }, { immediate: true });
     resetWidth(undefined, true);
   };
 

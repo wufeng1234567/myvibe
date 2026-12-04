@@ -597,6 +597,7 @@ import { formatFileSize, formatSecurityRule } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
 import { getCachedBricks, recordRecentVisit, setCachedBricks } from "../utils/workbenchSwrStore.js";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import InlineDiffViewer from "./common/InlineDiffViewer.vue";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
@@ -614,9 +615,12 @@ const emit = defineEmits<{
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
+const savedBricksState = getUiSessionState().bricks;
+let bricksSessionSettled = Boolean(props.focusTargetId || !savedBricksState?.selectedId);
+
 const query = ref("");
 const isComposing = ref(false);
-const category = ref("");
+const category = ref(savedBricksState?.category || "");
 const knownCategories = ref<Array<{ key: string; label: string }>>([]);
 const bricks = ref<BrickMeta[]>(getCachedBricks() ?? []);
 const listLoading = ref(bricks.value.length === 0);
@@ -632,7 +636,7 @@ const originStatus = ref<BrickOriginStatus | null>(null);
 const originCompareOpen = ref(false);
 const originPulling = ref(false);
 const activeFileIdx = ref(0);
-const viewFileTab = ref("__all__");
+const viewFileTab = ref(savedBricksState?.viewFileTab || "__all__");
 const brickMdMode = ref<"edit" | "split">("edit");
 const extractPanelOpen = ref(false);
 const extractRepoPath = ref("");
@@ -1230,11 +1234,19 @@ watch(
   [() => props.focusTargetId, () => props.focusSeq],
   ([id]) => {
     if (id) {
+      bricksSessionSettled = true;
       void selectBrick(id);
     }
   },
   { immediate: true }
 );
+
+watch([selectedId, category, viewFileTab], ([sid, cat, tab]) => {
+  if (!bricksSessionSettled) return;
+  patchUiSessionState({
+    bricks: { selectedId: sid, category: cat, viewFileTab: tab }
+  });
+});
 
 /** 仅在本页处于激活态时监听全局事件（KeepAlive 缓存页不抢键盘/点击） */
 useActiveDomListeners(() => {
@@ -1259,8 +1271,27 @@ onActivated(() => {
   if (selectedId.value) void loadOriginStatus(selectedId.value);
 });
 
-onMounted(() => {
-  void reload();
+onMounted(async () => {
+  await reload();
+  if (!bricksSessionSettled) {
+    bricksSessionSettled = true;
+    const savedId = savedBricksState?.selectedId;
+    if (!props.focusTargetId && selectedId.value === null && savedId) {
+      if (bricks.value.some((b) => b.id === savedId)) {
+        const wantTab = savedBricksState?.viewFileTab;
+        await selectBrick(savedId);
+        if (
+          wantTab &&
+          detail.value &&
+          (wantTab === "__all__" || detail.value.files.some((f) => f.path === wantTab))
+        ) {
+          viewFileTab.value = wantTab;
+        }
+      } else {
+        patchUiSessionState({ bricks: { selectedId: null, viewFileTab: "__all__" } });
+      }
+    }
+  }
   void reloadNotesIndex();
   void window.myvibe
     .listLocalGitRepos()

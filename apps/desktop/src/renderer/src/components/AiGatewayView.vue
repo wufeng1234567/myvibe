@@ -501,6 +501,7 @@ import {
   invalidateGatewayCatalog,
   warmGatewayCatalog
 } from "../utils/workbenchSwrStore.js";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
@@ -552,14 +553,26 @@ const showApiKey = ref(false);
 const savingConfig = ref(false);
 
 // SWR 首帧：切到「模型网关」直接用缓存目录绘制列表，后台再静默同步
+const savedAiState = getUiSessionState().ai;
+const aiRestoredInitialSelection = ref(Boolean(props.focusModelId));
+
 const catalog = ref<GatewayCatalogResult | null>(getCachedGatewayCatalog());
 const loading = ref(catalog.value === null);
 const query = ref("");
 const activeQuery = ref("");
 const isComposing = ref(false);
-const modalityFilter = ref<"all" | "multimodal" | "text_only">("all");
-const providerFilter = ref("all");
-const selectedModelId = ref<string | null>(null);
+const modalityFilter = ref<"all" | "multimodal" | "text_only">(savedAiState?.modalityFilter || "all");
+const providerFilter = ref(savedAiState?.providerFilter || "all");
+const selectedModelId = ref<string | null>(
+  props.focusModelId || savedAiState?.selectedModelId || null
+);
+
+watch([modalityFilter, providerFilter, selectedModelId], ([mod, prov, mid]) => {
+  if (!aiRestoredInitialSelection.value) return;
+  patchUiSessionState({
+    ai: { modalityFilter: mod, providerFilter: prov, selectedModelId: mid }
+  });
+});
 const copiedId = ref("");
 let copyTimer: number | undefined;
 const copiedTurnIdx = ref<number | null>(null);
@@ -738,11 +751,15 @@ async function loadCatalog(forceRefresh = false, silent = false) {
         res.models.find((m) => m.id === config.value.defaultVisionModel) || res.models[0];
       selectedModelId.value = preferred.id;
       syncReasoningEffortForModel(preferred.id);
+    } else if (selectedModelId.value) {
+      syncReasoningEffortForModel(selectedModelId.value);
     }
+    aiRestoredInitialSelection.value = true;
     if (forceRefresh && !silent && res.ok) {
       notify(`已同步 ${res.totalCount} 个模型（多模态 ${res.multimodalCount} · 纯文本 ${res.textOnlyCount}）`);
     }
   } finally {
+    aiRestoredInitialSelection.value = true;
     loading.value = false;
   }
 }

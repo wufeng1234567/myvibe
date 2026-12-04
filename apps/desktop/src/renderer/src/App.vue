@@ -253,6 +253,7 @@ import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
 import { bindMarkdownImageLightbox, closeGlobalLightbox } from "./utils/lightboxBus.js";
 import { mountGlobalMicroTip } from "./utils/microTip.js";
+import { getUiSessionState, patchUiSessionState } from "./utils/uiSessionStore.js";
 import {
   getCachedGatewayCatalog,
   getCachedPersonaOverview,
@@ -283,7 +284,12 @@ const isElectron = window.myvibe.isElectron !== false;
 if (typeof document !== "undefined") {
   document.documentElement.classList.toggle("is-electron", isElectron);
 }
-const activeTab = ref<TabId>("vault");
+const VALID_TAB_IDS = new Set<TabId>(["vault", "bricks", "notes", "persona", "agents", "ai", "export"]);
+const storedTab = getUiSessionState().activeTab;
+const activeTab = ref<TabId>(storedTab && VALID_TAB_IDS.has(storedTab) ? storedTab : "vault");
+watch(activeTab, (nextTab) => {
+  patchUiSessionState({ activeTab: nextTab });
+});
 const {
   shellRef,
   collapsed,

@@ -698,6 +698,7 @@ import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatFileSize } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import { recordRecentVisit, warmAllProjectRules } from "../utils/workbenchSwrStore.js";
 import InlineDiffViewer from "./common/InlineDiffViewer.vue";
 import PaneResizer from "./common/PaneResizer.vue";
@@ -711,7 +712,23 @@ const REPO_STORAGE_KEY = "myvibe:agent-rules:repo";
 type ScopeMode = "global" | "project";
 type AgentFilterMode = "installed" | "configured" | "synced" | "all";
 
+const VALID_PROJECT_KEYS = new Set<ProjectRuleFileKey>([
+  "AGENTS.md",
+  "CLAUDE.md",
+  ".cursorrules",
+  "CODEBUDDY.md"
+]);
+
+function isProjectFileKey(val: unknown): val is ProjectRuleFileKey {
+  return typeof val === "string" && VALID_PROJECT_KEYS.has(val as ProjectRuleFileKey);
+}
+
+const savedAgentsState = getUiSessionState().agents;
+
 function readStoredScope(): ScopeMode {
+  if (savedAgentsState?.scopeMode === "global" || savedAgentsState?.scopeMode === "project") {
+    return savedAgentsState.scopeMode;
+  }
   try {
     return window.localStorage.getItem(SCOPE_STORAGE_KEY) === "project" ? "project" : "global";
   } catch {
@@ -720,6 +737,9 @@ function readStoredScope(): ScopeMode {
 }
 
 function readStoredRepoPath(): string {
+  if (typeof savedAgentsState?.selectedRepoPath === "string" && savedAgentsState.selectedRepoPath) {
+    return savedAgentsState.selectedRepoPath;
+  }
   try {
     return window.localStorage.getItem(REPO_STORAGE_KEY) || "";
   } catch {
@@ -768,25 +788,27 @@ const sortedInitEntries = sortAgentRuleEntries(cachedInitEntries);
 const installedInitPool = sortedInitEntries.filter((e) => e.clientInstalled || e.fileExists);
 const defaultInitEntry =
   (props.focusAgentId && cachedInitEntries.find((e) => e.id === props.focusAgentId)) ||
+  (savedAgentsState?.selectedId && cachedInitEntries.find((e) => e.id === savedAgentsState.selectedId)) ||
   installedInitPool[0] ||
   sortedInitEntries[0] ||
   null;
-const initialCachedText = defaultInitEntry ? getCachedAgentContent(defaultInitEntry.id) : undefined;
+const initialSelectedAgentId = props.focusAgentId || defaultInitEntry?.id || savedAgentsState?.selectedId || "";
+const initialCachedText = initialSelectedAgentId ? getCachedAgentContent(initialSelectedAgentId) : undefined;
 
 const entries = ref<AgentGlobalRuleEntry[]>(cachedInitEntries);
-const selectedId = ref(defaultInitEntry?.id || "");
+const selectedId = ref(initialSelectedAgentId);
 const content = ref(initialCachedText ?? "");
 const editBuffer = ref(initialCachedText ?? "");
 const listLoading = ref(cachedInitEntries.length === 0);
 const detailLoading = ref(
-  Boolean(scopeMode.value === "global" && defaultInitEntry && initialCachedText === undefined)
+  Boolean(scopeMode.value === "global" && initialSelectedAgentId && initialCachedText === undefined)
 );
 const editing = ref(false);
-const viewMode = ref<"rendered" | "raw">("rendered");
-const filterMode = ref<AgentFilterMode>("installed");
+const viewMode = ref<"rendered" | "raw">(savedAgentsState?.viewMode === "raw" ? "raw" : "rendered");
+const filterMode = ref<AgentFilterMode>(savedAgentsState?.filterMode || "installed");
 const query = ref("");
 const isComposing = ref(false);
-const immersive = ref(false);
+const immersive = ref(Boolean(savedAgentsState?.immersive));
 const scanning = ref(false);
 const saving = ref(false);
 const togglingSync = ref(false);
@@ -798,7 +820,26 @@ const editorRef = ref<HTMLTextAreaElement | null>(null);
 const localGitRepos = ref<DiscoveredGitRepo[]>([]);
 const selectedRepoPath = ref(readStoredRepoPath());
 const projectEntries = ref<ProjectAgentRuleEntry[]>([]);
-const selectedProjectFileKey = ref<ProjectRuleFileKey | "">("");
+const selectedProjectFileKey = ref<ProjectRuleFileKey | "">(
+  isProjectFileKey(savedAgentsState?.selectedProjectFileKey) ? savedAgentsState.selectedProjectFileKey : ""
+);
+
+watch(
+  [scopeMode, selectedRepoPath, selectedId, selectedProjectFileKey, filterMode, viewMode, immersive],
+  ([scope, repo, agentId, fileKey, filter, vMode, imm]) => {
+    patchUiSessionState({
+      agents: {
+        scopeMode: scope,
+        selectedRepoPath: repo,
+        selectedId: agentId,
+        selectedProjectFileKey: fileKey,
+        filterMode: filter,
+        viewMode: vMode,
+        immersive: imm
+      }
+    });
+  }
+);
 const projectListLoading = ref(false);
 const repoPopoverOpen = ref(false);
 const repoFilterQuery = ref("");

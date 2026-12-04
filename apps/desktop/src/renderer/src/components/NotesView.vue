@@ -328,6 +328,7 @@ import {
   type MarkdownEditorImageItem
 } from "../utils/markdownImageCodec.js";
 import { getCachedNotes, recordRecentVisit, setCachedNotes } from "../utils/workbenchSwrStore.js";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import MarkdownImageBar from "./common/MarkdownImageBar.vue";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
@@ -347,9 +348,12 @@ const emit = defineEmits<{
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
+const savedNotesState = getUiSessionState().notes;
+let notesSessionSettled = Boolean(props.focusTargetId || props.draftSeed || !savedNotesState?.selectedId);
+
 const query = ref("");
 const isComposing = ref(false);
-const topic = ref("");
+const topic = ref(savedNotesState?.topic || "");
 const notes = ref<NoteMeta[]>(getCachedNotes() ?? []);
 const listLoading = ref(notes.value.length === 0);
 const selectedId = ref<string | null>(null);
@@ -365,6 +369,10 @@ type NoteEditorMode = "edit" | "split" | "preview";
 const EDITOR_MODE_STORAGE_KEY = "myvibe:notes:editor-mode";
 
 function loadEditorMode(): NoteEditorMode {
+  const fromSession = savedNotesState?.editorMode;
+  if (fromSession === "edit" || fromSession === "split" || fromSession === "preview") {
+    return fromSession;
+  }
   try {
     const raw = localStorage.getItem(EDITOR_MODE_STORAGE_KEY);
     if (raw === "edit" || raw === "split" || raw === "preview") return raw;
@@ -383,6 +391,7 @@ function setEditorMode(mode: NoteEditorMode) {
   } catch {
     // 忽略本地存储写入异常
   }
+  patchUiSessionState({ notes: { editorMode: mode } });
 }
 
 const form = reactive({
@@ -672,6 +681,7 @@ watch(
   [() => props.focusTargetId, () => props.focusSeq],
   ([id]) => {
     if (id) {
+      notesSessionSettled = true;
       void selectNote(id);
     }
   },
@@ -685,6 +695,7 @@ watch(
   () => {
     const seed = props.draftSeed;
     if (!seed) return;
+    notesSessionSettled = true;
     selectedId.value = null;
     editing.value = true;
     aiSeedBaseline = seed.content;
@@ -719,8 +730,24 @@ useActiveDomListeners(() => {
 
 let firstActivation = true;
 
-onMounted(() => {
-  void reload();
+onMounted(async () => {
+  await reload();
+  if (!notesSessionSettled) {
+    notesSessionSettled = true;
+    const savedId = savedNotesState?.selectedId;
+    if (!props.focusTargetId && !props.draftSeed && selectedId.value === null && savedId) {
+      if (notes.value.some((n) => n.id === savedId)) {
+        await selectNote(savedId);
+      } else {
+        patchUiSessionState({ notes: { selectedId: null } });
+      }
+    }
+  }
+});
+
+watch([selectedId, topic], ([sid, top]) => {
+  if (!notesSessionSettled) return;
+  patchUiSessionState({ notes: { selectedId: sid, topic: top } });
 });
 
 /** 回到本页：编辑中保持未保存内容不动，否则静默刷新列表 */

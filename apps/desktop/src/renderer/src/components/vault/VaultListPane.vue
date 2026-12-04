@@ -422,6 +422,7 @@ import {
   formatFileSize,
   getFileCategoryIcon
 } from "../../utils/i18nLabels.js";
+import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import CollapsibleFolderSection from "../common/CollapsibleFolderSection.vue";
 import FacetFilterBar from "../common/FacetFilterBar.vue";
 import type {
@@ -528,12 +529,40 @@ type CtxMenuState =
 const ctxMenu = ref<CtxMenuState | null>(null);
 const newMenuOpen = ref(false);
 const newEntryRef = ref<HTMLElement | null>(null);
-const groupedView = ref(true);
-const activeScope = ref("all");
+const savedVaultPane = getUiSessionState().vault;
+const hasStoredExpandedKeys = Array.isArray(savedVaultPane?.expandedGroupKeys);
+const groupedView = ref(savedVaultPane?.groupedView ?? true);
+const activeScope = ref(savedVaultPane?.activeScope || "all");
 const selectedFacets = ref<ActiveFacetValues>({ format: [], folder: [] });
-const expandedGroupKeys = ref<Set<string>>(new Set());
-const hasInitializedCollapse = ref(false);
-const pinnedGroupExpanded = ref(true);
+const expandedGroupKeys = ref<Set<string>>(
+  new Set(hasStoredExpandedKeys ? savedVaultPane!.expandedGroupKeys : [])
+);
+const hasInitializedCollapse = ref(hasStoredExpandedKeys);
+const pinnedGroupExpanded = ref(savedVaultPane?.pinnedGroupExpanded ?? true);
+
+watch([groupedView, activeScope, pinnedGroupExpanded], ([grouped, scope, pinnedOpen]) => {
+  patchUiSessionState({
+    vault: {
+      groupedView: grouped,
+      activeScope: scope,
+      pinnedGroupExpanded: pinnedOpen
+    }
+  });
+});
+
+watch(
+  expandedGroupKeys,
+  (keys) => {
+    const isFiltering =
+      Boolean(props.searchQuery.trim()) ||
+      (selectedFacets.value.format?.length || 0) > 0 ||
+      (selectedFacets.value.folder?.length || 0) > 0;
+    if (isFiltering || !hasInitializedCollapse.value) return;
+    patchUiSessionState({
+      vault: { expandedGroupKeys: [...keys].slice(0, 200) }
+    });
+  }
+);
 
 const browserFileInputRef = ref<HTMLInputElement | null>(null);
 const browserDirInputRef = ref<HTMLInputElement | null>(null);

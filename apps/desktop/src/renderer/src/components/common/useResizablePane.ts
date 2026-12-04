@@ -5,6 +5,11 @@
  * - 仅在松手（pointerup / pointercancel）或复位时写入一次 localStorage 并派发一次 window resize 事件
  */
 import { isRef, onBeforeUnmount, onMounted, ref, type Ref } from "vue";
+import {
+  getUiSessionState,
+  patchUiSessionState,
+  resetUiLayoutSessionState
+} from "../../utils/uiSessionStore.js";
 
 export const LAYOUT_RESET_DOM_EVENT = "myvibe:reset-layout-proportions";
 const activePaneResetters = new Set<() => void>();
@@ -31,6 +36,7 @@ export function resetAllLayoutProportions(): void {
   } catch {
     // 忽略本地存储清理异常
   }
+  resetUiLayoutSessionState();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(LAYOUT_RESET_DOM_EVENT));
   }
@@ -75,6 +81,18 @@ function clampWidth(value: number, min: number, max: number, fallback: number): 
 
 function readStoredWidth(storageKey: string): number | null {
   try {
+    const state = getUiSessionState();
+    const sessionVal =
+      storageKey === "myvibe:sidebar-width"
+        ? state.sidebarWidth
+        : state.paneWidths?.[storageKey];
+    if (typeof sessionVal === "number" && Number.isFinite(sessionVal) && sessionVal > 0) {
+      return sessionVal;
+    }
+  } catch {
+    // 回退 localStorage 读取
+  }
+  try {
     if (typeof window === "undefined" || !window.localStorage) return null;
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) return null;
@@ -87,19 +105,31 @@ function readStoredWidth(storageKey: string): number | null {
 
 function writeStoredWidth(storageKey: string, width: number): void {
   try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    window.localStorage.setItem(storageKey, String(width));
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(storageKey, String(width));
+    }
   } catch {
     // 存储受限时保留内存状态
+  }
+  if (storageKey === "myvibe:sidebar-width") {
+    patchUiSessionState({ sidebarWidth: width });
+  } else {
+    patchUiSessionState({ paneWidths: { [storageKey]: width } });
   }
 }
 
 function removeStoredWidth(storageKey: string): void {
   try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    window.localStorage.removeItem(storageKey);
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(storageKey);
+    }
   } catch {
     // 忽略存储删除异常
+  }
+  if (storageKey === "myvibe:sidebar-width") {
+    patchUiSessionState({ sidebarWidth: null });
+  } else {
+    patchUiSessionState({ paneWidths: { [storageKey]: null } });
   }
 }
 

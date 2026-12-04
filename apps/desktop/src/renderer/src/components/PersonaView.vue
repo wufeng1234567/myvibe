@@ -943,6 +943,7 @@ import {
   warmGatewayCatalog,
   warmPersonaOverview
 } from "../utils/workbenchSwrStore.js";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
@@ -988,8 +989,13 @@ watch(
   },
   { immediate: true, deep: true }
 );
-const leftTab = ref<"candidates" | "inbox" | "excluded">("candidates");
-const rightViewMode = ref<"rules" | "ai" | "markdown">("rules");
+const savedPersonaState = getUiSessionState().persona;
+const leftTab = ref<"candidates" | "inbox" | "excluded">(savedPersonaState?.leftTab || "candidates");
+const rightViewMode = ref<"rules" | "ai" | "markdown">(savedPersonaState?.rightViewMode || "rules");
+
+watch([leftTab, rightViewMode], ([lt, rvm]) => {
+  patchUiSessionState({ persona: { leftTab: lt, rightViewMode: rvm } });
+});
 const obsRawEdit = ref(false);
 const profileMarkdownDraft = ref(initialOverview?.profileMarkdown ?? "");
 const obsMarkdownDraft = ref(initialOverview?.observationsMarkdown ?? "");

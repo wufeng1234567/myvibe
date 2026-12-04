@@ -154,6 +154,7 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, 
 import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import type { LightboxImageItem } from "../utils/lightboxBus.js";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import {
   getCachedGatewayCatalog,
   getCachedVaultItems,
@@ -192,6 +193,8 @@ const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 const cachedVault = getCachedVaultItems();
 const cachedCatalog = getCachedGatewayCatalog();
+const savedVaultState = getUiSessionState().vault;
+let sessionSelectionSettled = Boolean(props.externalJump?.id || !savedVaultState?.selectedId);
 
 const searchQuery = ref("");
 const activeMatchedLocator = ref("");
@@ -325,6 +328,22 @@ async function reloadList() {
       items.value = res.items;
       allItems.value = res.items;
       setCachedVaultItems({ allTotal: res.allTotal, items: res.items });
+      if (!sessionSelectionSettled) {
+        sessionSelectionSettled = true;
+        const targetId = savedVaultState?.selectedId;
+        if (!props.externalJump?.id && selectedId.value === null && targetId) {
+          if (res.items.some((a) => a.id === targetId)) {
+            const wantFullscreen = Boolean(savedVaultState?.stageFullscreen);
+            void selectItem(targetId).then(() => {
+              if (wantFullscreen && detail.value?.asset.id === targetId) {
+                stageFullscreen.value = true;
+              }
+            });
+          } else {
+            patchUiSessionState({ vault: { selectedId: null, stageFullscreen: false } });
+          }
+        }
+      }
     }
   } finally {
     if (seq === reloadSeq) {
@@ -983,10 +1002,19 @@ function onWindowKeyDown(e: KeyboardEvent) {
 }
 
 watch(
+  [selectedId, stageFullscreen],
+  ([sid, fs]) => {
+    if (!sessionSelectionSettled) return;
+    patchUiSessionState({ vault: { selectedId: sid, stageFullscreen: fs } });
+  }
+);
+
+watch(
   () => props.externalJump?.seq,
   () => {
     const jump = props.externalJump;
     if (!jump?.id) return;
+    sessionSelectionSettled = true;
     if (typeof jump.query === "string") {
       searchQuery.value = jump.query;
       void reloadList();
