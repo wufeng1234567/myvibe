@@ -71,14 +71,13 @@ export function bindMarkdownImageLightbox(e: MouseEvent): boolean {
   const imgs = Array.from(container.querySelectorAll("img")).filter((el) => el.currentSrc || el.src);
   if (imgs.length === 0) return false;
 
-  const total = imgs.length;
-  const items: LightboxImageItem[] = imgs.map((el, i) => {
+  const items: LightboxImageItem[] = imgs.map((el) => {
     const src = el.currentSrc || el.src;
     const sizeLabel = el.naturalWidth > 0 && el.naturalHeight > 0 ? `${el.naturalWidth} × ${el.naturalHeight}` : "";
     return {
       src,
       title: el.alt || el.title || fileNameFromSrc(src),
-      sub: [total > 1 ? `${i + 1} / ${total}` : "", sizeLabel].filter(Boolean).join(" · ") || undefined
+      sub: sizeLabel || undefined
     };
   });
 

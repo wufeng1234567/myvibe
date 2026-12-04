@@ -3,6 +3,7 @@
     <div
       v-if="state.visible && currentItem"
       class="mv-lightbox-backdrop"
+      :class="{ 'is-electron': isElectron }"
       role="dialog"
       aria-modal="true"
       aria-label="图片原图预览灯箱"
@@ -23,7 +24,8 @@
           <button
             type="button"
             class="mv-lightbox-tool-btn"
-            title="缩小 (-)"
+            data-tip="缩小 (-)"
+            aria-label="缩小 (-)"
             :disabled="scale <= MIN_SCALE"
             @click="adjustScale(-0.25)"
           >
@@ -32,7 +34,8 @@
           <button
             type="button"
             class="mv-lightbox-tool-btn is-reset"
-            title="重置为 1:1 适应窗口 (0)"
+            data-tip="重置 1:1 (0)"
+            aria-label="重置 1:1 (0)"
             @click="resetTransform"
           >
             {{ scale === 1 ? "1:1" : `${Math.round(scale * 100)}%` }}
@@ -40,7 +43,8 @@
           <button
             type="button"
             class="mv-lightbox-tool-btn"
-            title="放大 (+)"
+            data-tip="放大 (+)"
+            aria-label="放大 (+)"
             :disabled="scale >= MAX_SCALE"
             @click="adjustScale(0.25)"
           >
@@ -49,7 +53,8 @@
           <button
             type="button"
             class="mv-lightbox-tool-btn is-close"
-            title="关闭 (Esc)"
+            data-tip="关闭 (Esc)"
+            aria-label="关闭 (Esc)"
             @click="closeGlobalLightbox"
           >
             <LineIcon name="x" :size="15" />
@@ -68,7 +73,8 @@
           v-if="hasMultiple"
           type="button"
           class="mv-lightbox-nav is-prev"
-          title="上一张 (←)"
+          data-tip="上一张 (←)"
+          aria-label="上一张 (←)"
           @click.stop="stepIndex(-1)"
         >
           <LineIcon name="chevron-left" :size="22" />
@@ -92,7 +98,8 @@
           v-if="hasMultiple"
           type="button"
           class="mv-lightbox-nav is-next"
-          title="下一张 (→)"
+          data-tip="下一张 (→)"
+          aria-label="下一张 (→)"
           @click.stop="stepIndex(1)"
         >
           <LineIcon name="chevron-right" :size="22" />
@@ -137,6 +144,7 @@ import LineIcon from "../icons/LineIcon.vue";
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 4;
 
+const isElectron = window.myvibe?.isElectron !== false;
 const state = useGlobalLightboxState();
 const currentItem = computed(() => state.items[state.activeIndex] || null);
 const hasMultiple = computed(() => state.items.length > 1);

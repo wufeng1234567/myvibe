@@ -873,73 +873,6 @@
       </section>
     </div>
 
-    <!-- 截图附件大图预览灯箱 -->
-    <Teleport to="body">
-      <div
-        v-if="previewModal"
-        class="persona-lightbox-backdrop"
-        role="dialog"
-        aria-modal="true"
-        @click.self="closeAttachmentPreview"
-      >
-        <button
-          type="button"
-          class="persona-lightbox-close"
-          title="关闭预览 (Esc)"
-          @click="closeAttachmentPreview"
-        >
-          <LineIcon name="x" :size="17" />
-        </button>
-
-        <button
-          type="button"
-          class="persona-lightbox-nav is-prev"
-          :disabled="previewModal.urls.length <= 1"
-          :title="previewModal.urls.length > 1 ? '上一张 (←)' : '共 1 张截图'"
-          @click.stop="stepPreview(-1)"
-        >
-          <LineIcon name="chevron-left" :size="22" />
-        </button>
-
-        <div class="persona-lightbox-stage" @click.self="closeAttachmentPreview">
-          <img
-            :src="previewModal.urls[previewModal.index]"
-            alt="截图附件大图预览"
-            class="persona-lightbox-img"
-            @click.stop
-          />
-        </div>
-
-        <button
-          type="button"
-          class="persona-lightbox-nav is-next"
-          :disabled="previewModal.urls.length <= 1"
-          :title="previewModal.urls.length > 1 ? '下一张 (→)' : '共 1 张截图'"
-          @click.stop="stepPreview(1)"
-        >
-          <LineIcon name="chevron-right" :size="22" />
-        </button>
-
-        <div class="persona-lightbox-footer" @click.stop>
-          <div class="persona-lightbox-counter">
-            {{ previewModal.index + 1 }} / {{ previewModal.urls.length }}
-          </div>
-          <div v-if="previewModal.urls.length > 1" class="persona-lightbox-strip">
-            <button
-              v-for="(url, idx) in previewModal.urls"
-              :key="url + idx"
-              type="button"
-              class="persona-lightbox-strip-item"
-              :class="{ 'is-active': idx === previewModal.index }"
-              :title="`切换到第 ${idx + 1} 张`"
-              @click="selectPreviewIndex(idx)"
-            >
-              <img :src="url" :alt="`截图 ${idx + 1}`" />
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -966,6 +899,7 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, 
 import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
+import { openGlobalLightbox } from "../utils/lightboxBus.js";
 import {
   findModelShortName,
   formatModelShortLabel,
@@ -1098,7 +1032,6 @@ const editDraft = reactive<RuleFormDraft>(createRuleDraft());
 const excludePathDraft = ref("");
 const webGitInputOpen = ref(false);
 const webGitPathDraft = ref("");
-const previewModal = ref<{ urls: string[]; index: number } | null>(null);
 const localGitRepos = ref<DiscoveredGitRepo[]>([]);
 const repoPopoverOpen = ref(false);
 const repoPopoverWrapRef = ref<HTMLElement | null>(null);
@@ -1171,38 +1104,15 @@ function getAttachmentUrl(fileName: string): string {
 
 function openAttachmentPreview(names: string[], startIndex = 0) {
   if (!names || names.length === 0) return;
-  const urls = names.map((name) => getAttachmentUrl(name));
-  const safeIdx = Math.max(0, Math.min(startIndex, urls.length - 1));
-  previewModal.value = { urls, index: safeIdx };
-}
-
-function closeAttachmentPreview() {
-  previewModal.value = null;
-}
-
-function stepPreview(delta: number) {
-  const modal = previewModal.value;
-  if (!modal || modal.urls.length <= 1) return;
-  const nextIndex = (modal.index + delta + modal.urls.length) % modal.urls.length;
-  previewModal.value = { ...modal, index: nextIndex };
-}
-
-function selectPreviewIndex(idx: number) {
-  const modal = previewModal.value;
-  if (!modal) return;
-  const safeIdx = Math.max(0, Math.min(idx, modal.urls.length - 1));
-  previewModal.value = { ...modal, index: safeIdx };
-}
-
-function handleLightboxKeydown(e: KeyboardEvent) {
-  if (!previewModal.value) return;
-  if (e.key === "Escape") {
-    closeAttachmentPreview();
-  } else if (e.key === "ArrowLeft") {
-    stepPreview(-1);
-  } else if (e.key === "ArrowRight") {
-    stepPreview(1);
-  }
+  const items = names.map((name) => {
+    const ext = name.includes(".") ? name.split(".").pop()?.toUpperCase() : "";
+    return {
+      src: getAttachmentUrl(name),
+      title: name,
+      sub: ext ? `${ext} 图片` : "对话截图"
+    };
+  });
+  openGlobalLightbox(items, startIndex);
 }
 
 const groupedProfileSections = computed(() => {
@@ -1856,11 +1766,9 @@ function isEditingRawMarkdown(): boolean {
 
 // 仅在本页活跃时监听全局键鼠：KeepAlive 后台页不再吞掉 Escape / Ctrl+S
 useActiveDomListeners(() => {
-  window.addEventListener("keydown", handleLightboxKeydown);
   window.addEventListener("keydown", onPersonaKeyDown);
   document.addEventListener("mousedown", handleOutsideRepoPopover, true);
   return () => {
-    window.removeEventListener("keydown", handleLightboxKeydown);
     window.removeEventListener("keydown", onPersonaKeyDown);
     document.removeEventListener("mousedown", handleOutsideRepoPopover, true);
   };

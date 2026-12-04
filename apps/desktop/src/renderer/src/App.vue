@@ -213,7 +213,7 @@
  * - 侧边栏严格遵守 prefs/admin-sidebar（顶部 Logo 折叠、展开态 rAF 拉伸、收起态锁定禁拖）
  */
 import type { GatewayCatalogResult, PersonaOverview, ProjectRuleFileKey, WorkbenchStatus } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AppMenuKey } from "../../shared/ipcContract.js";
 import AiGatewayView from "./components/AiGatewayView.vue";
 import AgentRulesView from "./components/AgentRulesView.vue";
@@ -229,7 +229,7 @@ import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
-import { bindMarkdownImageLightbox } from "./utils/lightboxBus.js";
+import { bindMarkdownImageLightbox, closeGlobalLightbox } from "./utils/lightboxBus.js";
 import { mountGlobalMicroTip } from "./utils/microTip.js";
 import {
   getCachedGatewayCatalog,
@@ -258,6 +258,9 @@ function personaErrorOf(ov: PersonaOverview | null): boolean {
 }
 
 const isElectron = window.myvibe.isElectron !== false;
+if (typeof document !== "undefined") {
+  document.documentElement.classList.toggle("is-electron", isElectron);
+}
 const activeTab = ref<TabId>("vault");
 const {
   shellRef,
@@ -416,6 +419,13 @@ function onGlobalKeyDown(e: KeyboardEvent) {
     globalSearchOpen.value = !globalSearchOpen.value;
   }
 }
+
+// 切换路由或打开顶部搜索框时收起图片灯箱，避免灯箱高 z-index 压住全局搜索框
+watch([activeTab, globalSearchOpen], ([nextTab, searchOpen], [prevTab]) => {
+  if (searchOpen || nextTab !== prevTab) {
+    closeGlobalLightbox();
+  }
+});
 
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeyDown);
