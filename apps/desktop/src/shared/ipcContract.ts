@@ -568,7 +568,7 @@ export interface IpcContract {
     result: PublishBrickResult;
   };
   [IPC_CHANNELS.NOTES_LIST]: {
-    args: [opts?: { query?: string; topic?: string }];
+    args: [opts?: { query?: string; topic?: string; domain?: string; project?: string }];
     result: NoteMeta[];
   };
   [IPC_CHANNELS.NOTES_GET]: {

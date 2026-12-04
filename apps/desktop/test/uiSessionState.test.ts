@@ -98,21 +98,40 @@ describe("desktop cross-restart UI session state", () => {
       },
       notes: {
         selectedId: "prefs/admin-sidebar",
-        editorMode: "split"
+        editorMode: "split",
+        groupMode: "domain",
+        expandedGroups: ["domain:frontend", "domain:fullstack"],
+        facets: {
+          domain: ["frontend"],
+          project: ["__global__"],
+          stack: ["vue 3"],
+          tag: ["吸顶"]
+        }
       }
     });
 
     assert.equal(state.activeTab, "notes");
     assert.equal(state.sidebarCollapsed, true);
     assert.equal(state.vault?.selectedId, "doc_abc");
+    assert.equal(state.notes?.groupMode, "domain");
+    assert.deepEqual(state.notes?.expandedGroups, ["domain:frontend", "domain:fullstack"]);
+    assert.deepEqual(state.notes?.facets, {
+      domain: ["frontend"],
+      project: ["__global__"],
+      stack: ["vue 3"],
+      tag: ["吸顶"]
+    });
 
-    // 清除选中文件并更新另一页
+    // 清除筛选条件与选中文件
     state = mergeUiSessionState(state, {
       vault: { selectedId: null },
+      notes: { groupMode: "project", facets: {} },
       ai: { selectedModelId: "workbuddy/deepseek-v4.1-flash", modalityFilter: "multimodal" }
     });
     assert.equal(state.vault?.selectedId, null);
     assert.deepEqual(state.vault?.expandedGroupKeys, ["managed:__root"]);
+    assert.equal(state.notes?.groupMode, "project");
+    assert.equal(state.notes?.facets, undefined);
     assert.equal(state.ai?.selectedModelId, "workbuddy/deepseek-v4.1-flash");
 
     // 恢复默认比例仅重置布局字段，保留内容现场
@@ -154,6 +173,11 @@ describe("desktop cross-restart UI session state", () => {
     const target = mergeUiSessionState(createEmptyUiSessionState(), {
       activeTab: "agents",
       sidebarCollapsed: true,
+      notes: {
+        groupMode: "project",
+        expandedGroups: ["project:__global__", "project:play-billing"],
+        facets: { domain: ["mobile"], project: ["play-billing"] }
+      },
       agents: { scopeMode: "global", selectedId: "antigravity-plugin", viewMode: "raw" }
     });
 

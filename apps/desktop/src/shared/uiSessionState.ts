@@ -48,10 +48,15 @@ export interface BricksUiSessionState {
   viewFileTab?: string;
 }
 
+export type NotesGroupMode = "domain" | "project" | "flat";
+
 export interface NotesUiSessionState {
   selectedId?: string | null;
   topic?: string;
   editorMode?: "edit" | "split" | "preview";
+  groupMode?: NotesGroupMode;
+  expandedGroups?: string[];
+  facets?: Record<string, string[]>;
 }
 
 export interface PersonaUiSessionState {
@@ -234,6 +239,24 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (topic !== undefined) notesOut.topic = topic;
     if (n.editorMode === "edit" || n.editorMode === "split" || n.editorMode === "preview") {
       notesOut.editorMode = n.editorMode;
+    }
+    if (n.groupMode === "domain" || n.groupMode === "project" || n.groupMode === "flat") {
+      notesOut.groupMode = n.groupMode;
+    }
+    const expandedGroups = cleanStrArray(n.expandedGroups, 128);
+    if (expandedGroups !== undefined) notesOut.expandedGroups = expandedGroups;
+    if (n.facets && typeof n.facets === "object") {
+      const facetsRaw = n.facets as Record<string, unknown>;
+      const facetsOut: Record<string, string[]> = {};
+      for (const dimKey of ["domain", "project", "stack", "tag"] as const) {
+        const cleaned = cleanStrArray(facetsRaw[dimKey], 64);
+        if (cleaned && cleaned.length > 0) {
+          facetsOut[dimKey] = cleaned;
+        }
+      }
+      if (Object.keys(facetsOut).length > 0) {
+        notesOut.facets = facetsOut;
+      }
     }
     if (Object.keys(notesOut).length > 0) base.notes = notesOut;
   }

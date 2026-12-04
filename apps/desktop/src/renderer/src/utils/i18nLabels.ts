@@ -3,6 +3,7 @@
  * 统一将核心层枚举、文件后缀与安全扫描规则转为清晰简洁的中文展示。
  */
 import type { FileCategory, IndexStatus, OpenMode, SourceMode } from "@myvibe/core";
+import { formatNoteDomainLabel } from "@myvibe/core/browser";
 
 export type LineIconName =
   | "folder"
@@ -116,6 +117,10 @@ export function formatIndexStatus(status: string): string {
 
 export function formatNoteTopic(topic: string): string {
   return NOTE_TOPIC_LABELS[topic] || topic;
+}
+
+export function formatNoteDomain(domain?: string | null): string {
+  return formatNoteDomainLabel(domain);
 }
 
 export function formatAssetKind(kind: string): string {

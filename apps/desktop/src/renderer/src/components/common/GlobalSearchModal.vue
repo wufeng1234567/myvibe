@@ -87,7 +87,12 @@ import type {
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { getBuiltinAgentIconDataUrl } from "../../utils/agentBrandMarks.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "../../utils/agentRulesStore.js";
-import { formatNoteTopic, getFileCategoryIcon, type LineIconName } from "../../utils/i18nLabels.js";
+import {
+  formatNoteDomain,
+  formatNoteTopic,
+  getFileCategoryIcon,
+  type LineIconName
+} from "../../utils/i18nLabels.js";
 import {
   getCachedAllProjectRules,
   getCachedBricks,
@@ -202,13 +207,15 @@ function mapVault(v: VaultAsset | VaultSearchHit): SearchEntryItem {
 }
 
 function mapNote(n: NoteMeta): SearchEntryItem {
+  const projectLabel = Array.isArray(n.projects) && n.projects.length > 0 ? n.projects.join("/") : "";
+  const badgeParts = [formatNoteTopic(n.topic), n.domain ? formatNoteDomain(n.domain) : "", projectLabel].filter(Boolean);
   return {
     uid: `note:${n.id}`,
     kind: "note",
     id: n.id,
     title: n.title,
     sub: n.summary || n.id,
-    badge: formatNoteTopic(n.topic),
+    badge: badgeParts.join(" · "),
     icon: "book"
   };
 }
