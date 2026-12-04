@@ -26,6 +26,13 @@
       @notify="notify"
     />
 
+    <PaneResizer
+      storage-key="myvibe:pane-width:vault"
+      :default-width="332"
+      :min-width="248"
+      :max-width="640"
+    />
+
     <VaultDetailPane
       :detail="detail"
       :search-query="searchQuery"
@@ -140,6 +147,7 @@ import type {
 } from "@myvibe/core";
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
+import PaneResizer from "./common/PaneResizer.vue";
 import VaultDetailPane from "./vault/VaultDetailPane.vue";
 import VaultIngestModal from "./vault/VaultIngestModal.vue";
 import VaultListPane, { type VaultDisplayItem } from "./vault/VaultListPane.vue";

@@ -66,6 +66,13 @@
       </div>
     </aside>
 
+    <PaneResizer
+      storage-key="myvibe:pane-width:bricks"
+      :default-width="332"
+      :min-width="240"
+      :max-width="580"
+    />
+
     <section class="detail-pane">
       <template v-if="creating">
         <div class="detail-header">
@@ -341,6 +348,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatSecurityRule } from "../utils/i18nLabels.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
 const props = defineProps<{

@@ -480,6 +480,17 @@
         </div>
       </section>
 
+      <PaneResizer
+        storage-key="myvibe:pane-width:persona"
+        css-var="--persona-left-width"
+        variant="gap"
+        :default-width="440"
+        :min-width="300"
+        :max-width="720"
+        :min-opposite-width="380"
+        clear-var-on-reset
+      />
+
       <!-- 右栏：长期画像 2.0 (规则视图 / AI 视角模拟 / 白盒 Markdown) -->
       <section class="persona-pane">
         <div class="persona-pane-head">
@@ -768,6 +779,7 @@ import {
   formatReasoningLevel,
   resolveEffectiveModelEffort
 } from "../utils/modelFormat.js";
+import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
 const isElectron = window.myvibe.isElectron !== false;

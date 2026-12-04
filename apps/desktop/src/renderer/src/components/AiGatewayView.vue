@@ -178,6 +178,13 @@
       </div>
     </aside>
 
+    <PaneResizer
+      storage-key="myvibe:pane-width:ai"
+      :default-width="332"
+      :min-width="250"
+      :max-width="580"
+    />
+
     <section class="detail-pane">
       <!-- 全局模型与全局思考强度一键调节栏 -->
       <div v-if="models.length > 0" class="gateway-global-bar">
@@ -479,6 +486,7 @@ import {
   formatReasoningLevel,
   resolveEffectiveModelEffort
 } from "../utils/modelFormat.js";
+import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
 interface ChatTurnItem {

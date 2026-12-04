@@ -125,6 +125,13 @@
       </div>
     </aside>
 
+    <PaneResizer
+      storage-key="myvibe:pane-width:agents"
+      :default-width="332"
+      :min-width="250"
+      :max-width="600"
+    />
+
     <!-- 右侧：全高 Markdown 预览、原文查看与直编区 -->
     <section class="detail-pane">
       <template v-if="selectedEntry">
@@ -419,6 +426,7 @@ import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatFileSize } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
 const isElectron = window.myvibe.isElectron !== false;

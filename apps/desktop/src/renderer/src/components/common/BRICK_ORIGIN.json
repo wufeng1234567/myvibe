@@ -11,6 +11,12 @@
       "version": "1.0.0",
       "files": ["CollapsibleFolderSection.vue"],
       "syncedAt": "2026-12-03"
+    },
+    {
+      "brickId": "vue/resizable-pane",
+      "version": "1.0.0",
+      "files": ["useResizablePane.ts", "PaneResizer.vue"],
+      "syncedAt": "2026-12-04"
     }
   ]
 }
