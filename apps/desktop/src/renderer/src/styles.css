@@ -423,7 +423,8 @@ body,
 
 .list-pane {
   width: var(--list-pane-width, 332px);
-  max-width: calc(100% - 320px);
+  min-width: 268px;
+  max-width: max(268px, calc(100% - 300px));
   flex: none;
   background: var(--bg-list);
   border-right: 1px solid var(--border);
@@ -1231,7 +1232,10 @@ body,
    ========================================================================== */
 @media (max-width: 1180px) {
   .list-pane {
-    width: 288px;
+    width: var(--list-pane-width, 300px);
+  }
+  .list-toolbar {
+    padding: 10px 12px;
   }
   .detail-header {
     padding: 10px 18px;
@@ -1273,7 +1277,10 @@ body,
     padding: 0 3px;
   }
   .list-pane {
-    width: 264px;
+    width: var(--list-pane-width, 280px);
+  }
+  .list-toolbar {
+    padding: 10px 10px;
   }
   .chip {
     padding: 0 8.5px;
@@ -1333,6 +1340,7 @@ body,
   }
   .list-pane {
     width: 100% !important;
+    min-width: 0 !important;
     max-width: none !important;
     border-right: none;
     flex: 1;

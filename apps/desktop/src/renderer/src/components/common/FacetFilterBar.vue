@@ -312,8 +312,16 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   padding: 2px;
   gap: 1px;
+  flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ff-scopes::-webkit-scrollbar {
+  display: none;
 }
 
 .ff-scope-btn {
@@ -323,12 +331,13 @@ onBeforeUnmount(() => {
   color: var(--text-2, #585e6a);
   font-size: 11.5px;
   font-family: inherit;
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 3.5px;
+  gap: 2.5px;
+  flex: none;
   white-space: nowrap;
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -353,8 +362,9 @@ onBeforeUnmount(() => {
   opacity: 0.72;
 }
 
+/* 定位上下文交由整行 .ff-bar 承接，防止窄栏下向左侧溢出被 list-pane 裁切 */
 .ff-popover-anchor {
-  position: relative;
+  position: static;
   flex: none;
 }
 
@@ -364,13 +374,13 @@ onBeforeUnmount(() => {
   background: var(--bg-canvas, #ffffff);
   color: var(--text-2, #585e6a);
   border-radius: 8px;
-  padding: 0 10px;
+  padding: 0 8.5px;
   font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
@@ -411,7 +421,9 @@ onBeforeUnmount(() => {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  width: 248px;
+  width: min(304px, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
   background: var(--bg-canvas, #ffffff);
   border: 1px solid var(--border-strong, #d3d6de);
   border-radius: 10px;
@@ -426,24 +438,32 @@ onBeforeUnmount(() => {
   display: flex;
   border-bottom: 1px solid var(--border, #e6e8ec);
   background: var(--bg-sidebar, #f7f7f8);
-  padding: 4px 6px 0;
-  gap: 4px;
+  padding: 4px 4px 0;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ff-dim-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .ff-dim-tab {
-  flex: 1;
+  flex: 1 0 auto;
   height: 28px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-2, #585e6a);
-  font-size: 12px;
+  font-size: 11.5px;
   font-family: inherit;
+  padding: 0 5px;
+  white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .ff-dim-tab.is-active {
@@ -497,9 +517,17 @@ onBeforeUnmount(() => {
   width: 4px;
 }
 
+.ff-pop-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 .ff-pop-list::-webkit-scrollbar-thumb {
-  background: rgba(22, 29, 41, 0.14);
+  background: transparent;
   border-radius: 999px;
+}
+
+.ff-pop-list:hover::-webkit-scrollbar-thumb {
+  background: rgba(22, 29, 41, 0.18);
 }
 
 .ff-pop-group-label {
@@ -572,9 +600,10 @@ onBeforeUnmount(() => {
   padding: 6px 8px;
   background: var(--bg-list, #fcfcfd);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px 6px;
 }
 
 .ff-extra-slot {
