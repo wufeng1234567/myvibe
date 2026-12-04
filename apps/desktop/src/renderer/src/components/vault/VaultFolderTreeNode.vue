@@ -25,9 +25,11 @@
       :selected-folder-key="selectedFolderKey"
       :selected-id="selectedId"
       :is-search-active="isSearchActive"
+      :search-query="searchQuery"
       @toggle-folder="$emit('toggle-folder', $event)"
       @contextmenu-folder="(ev, n) => $emit('contextmenu-folder', ev, n)"
       @select-item="(id, loc) => $emit('select-item', id, loc)"
+      @toggle-pin="$emit('toggle-pin', $event)"
       @contextmenu-file="(ev, entry) => $emit('contextmenu-file', ev, entry)"
     />
 
@@ -57,6 +59,16 @@
         <div class="compact-file-main">
           <div class="compact-file-top">
             <span class="compact-file-name">{{ entry.shortName }}</span>
+            <button
+              type="button"
+              class="row-pin-btn"
+              :class="{ 'is-pinned': Boolean(entry.item.pinned) }"
+              :data-tip="entry.item.pinned ? '取消置顶' : '置顶文件'"
+              :aria-label="entry.item.pinned ? '取消置顶' : '置顶文件'"
+              @click.stop="$emit('toggle-pin', entry.item.id)"
+            >
+              <LineIcon name="pin" :size="12" />
+            </button>
             <span
               v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
               class="hit-count-pill"
@@ -121,6 +133,7 @@ defineEmits<{
   (e: "toggle-folder", node: FolderTreeNode): void;
   (e: "contextmenu-folder", ev: MouseEvent, node: FolderTreeNode): void;
   (e: "select-item", id: string, matchedLocator?: string): void;
+  (e: "toggle-pin", id: string): void;
   (e: "contextmenu-file", ev: MouseEvent, entry: DecoratedEntry): void;
 }>();
 </script>

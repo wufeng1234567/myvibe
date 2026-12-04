@@ -235,6 +235,8 @@ function mapBatchedRowToVaultAsset(root: string, row: Record<string, unknown>): 
     indexStatus: String(row.index_status) as IndexStatus,
     indexError: row.index_error ? String(row.index_error) : undefined,
     chunkCount: Number(row.chunk_count || 0),
+    pinned: Boolean(row.pinned),
+    pinnedAt: row.pinned_at ? String(row.pinned_at) : undefined,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at)
   };
@@ -544,7 +546,7 @@ export function listVaultFiles(
     SELECT ${ASSET_SELECT_COLUMNS}
     FROM assets a
     WHERE ${whereParts.join(" AND ")}
-    ORDER BY a.updated_at DESC, a.title ASC
+    ORDER BY a.pinned DESC, a.pinned_at DESC, a.updated_at DESC, a.title ASC
   `;
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
   let items = rows.map((r) => mapBatchedRowToVaultAsset(root, r));
@@ -1384,12 +1386,31 @@ export function searchVault(
       matchedLocator: info.matchedLocator,
       companionPreview: mapped.companionPreview,
       chunkCount: mapped.chunkCount,
+      pinned: mapped.pinned,
+      pinnedAt: mapped.pinnedAt,
       score: Number((-Number(r.rank_score || 0)).toFixed(4)),
       updatedAt: mapped.updatedAt
     };
   });
 
   return category ? hits.filter((h) => h.category === category) : hits;
+}
+
+/** 切换或设置单个文件的置顶状态（不改动 updated_at，取消置顶后自然回到原修改时间顺序） */
+export function toggleVaultFilePin(root: string, id: string, pinned?: boolean): VaultAsset {
+  const db = getDatabase(root);
+  const row = querySingleBatchedRow(db, id);
+  if (!row) throw new Error(`Vault file "${id}" not found.`);
+  const nextPinned = typeof pinned === "boolean" ? pinned : !Boolean(row.pinned);
+  const nextPinnedAt = nextPinned ? new Date().toISOString() : "";
+  db.prepare("UPDATE assets SET pinned = ?, pinned_at = ? WHERE id = ?").run(
+    nextPinned ? 1 : 0,
+    nextPinnedAt,
+    id
+  );
+  const updatedRow = querySingleBatchedRow(db, id);
+  if (!updatedRow) throw new Error(`Vault file "${id}" disappeared after pin update.`);
+  return mapBatchedRowToVaultAsset(root, updatedRow);
 }
 
 export function readFileChunk(

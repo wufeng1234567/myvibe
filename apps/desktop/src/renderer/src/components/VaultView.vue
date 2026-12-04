@@ -17,6 +17,7 @@
       @submit-paths="inspectAndQueuePaths"
       @upload-browser-files="ingestBrowserFiles"
       @select-item="selectItem"
+      @toggle-pin="togglePinItem"
       @create-text="openNewTextFile"
       @new-folder="openNewFolder"
       @open-item="openInSystem"
@@ -57,6 +58,7 @@
       :gallery-images="galleryImages"
       @back="clearSelection"
       @toggle-fullscreen="stageFullscreen = !stageFullscreen"
+      @toggle-pin="togglePinItem"
       @update:inline-draft="onInlineDraftUpdate"
       @update:companion-draft="companionDraft = $event"
       @update:companion-tags-text="companionTagsText = $event"
@@ -365,6 +367,51 @@ watch(searchQuery, (q) => {
     activeMatchedLocator.value = "";
   }
 });
+
+function sortVaultByPin<T extends { pinned?: boolean; pinnedAt?: string }>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    if (pinDiff !== 0) return pinDiff;
+    if (a.pinned && b.pinned) {
+      return (b.pinnedAt || "").localeCompare(a.pinnedAt || "");
+    }
+    return 0;
+  });
+}
+
+async function togglePinItem(id: string) {
+  if (typeof window.myvibe.toggleVaultFilePin !== "function") {
+    notify("请重启桌面端以启用新版本置顶接口", true);
+    return;
+  }
+  const updated = await runWithErrorToast(notify, () => window.myvibe.toggleVaultFilePin(id));
+  if (!updated) return;
+
+  const patchList = <T extends VaultDisplayItem>(list: T[], resort: boolean): T[] => {
+    const patched = list.map((item) =>
+      item.id === id
+        ? { ...item, pinned: updated.pinned, pinnedAt: updated.pinnedAt }
+        : item
+    );
+    return resort ? sortVaultByPin(patched) : patched;
+  };
+
+  allItems.value = patchList(allItems.value, true);
+  setCachedVaultItems({ allTotal: allItems.value.length, items: allItems.value });
+  items.value = patchList(items.value, !searchQuery.value.trim());
+
+  if (detail.value?.asset.id === id) {
+    detail.value = {
+      ...detail.value,
+      asset: {
+        ...detail.value.asset,
+        pinned: updated.pinned,
+        pinnedAt: updated.pinnedAt
+      }
+    };
+  }
+  notify(updated.pinned ? "已置顶文件" : "已取消置顶");
+}
 
 function openNewTextFile(target: { isManaged: boolean; dirPath: string; label: string }) {
   newFileTarget.value = target;

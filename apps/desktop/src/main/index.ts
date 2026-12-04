@@ -116,6 +116,7 @@ import {
   toggleAgentRuleSync,
   togglePersonaRulePin,
   toggleProjectRuleSync,
+  toggleVaultFilePin,
   upsertPersonaProfileRule,
   type VaultAsset,
   type VaultFolderWatcherHandle
@@ -576,6 +577,7 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.VAULT_RELOCATE_SMART, (id, newPath) => relocateVaultFileSmart(MYVIBE_HOME, id, newPath));
   handleIpc(IPC_CHANNELS.VAULT_DELETE, (id) => deleteVaultFile(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, (payload) => createVaultTextFile(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.VAULT_TOGGLE_PIN, (id, pinned) => toggleVaultFilePin(MYVIBE_HOME, id, pinned));
   handleIpc(IPC_CHANNELS.FOLDERS_LIST, () => listVaultCustomFolders(MYVIBE_HOME));
   handleIpc(IPC_CHANNELS.FOLDERS_CREATE, (payload) => createVaultCustomFolder(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.FOLDERS_DELETE, (key) => deleteVaultCustomFolder(MYVIBE_HOME, key));

@@ -15,7 +15,7 @@ const MAX_FTS_INPUT_CHARS = 120_000;
 const MAX_FTS_TOKENS = 40_000;
 
 /** 当前 SQLite 数据库 Schema 版本号（配合 PRAGMA user_version 与 schema_migrations 审计表做事务升级） */
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 interface SchemaMigration {
   version: number;
@@ -117,6 +117,18 @@ const SCHEMA_MIGRATIONS: ReadonlyArray<SchemaMigration> = [
         );
       `);
     }
+  },
+  {
+    version: 4,
+    name: "add_asset_pinning_columns",
+    up: (db) => {
+      if (!hasColumn(db, "assets", "pinned")) {
+        db.exec("ALTER TABLE assets ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+      }
+      if (!hasColumn(db, "assets", "pinned_at")) {
+        db.exec("ALTER TABLE assets ADD COLUMN pinned_at TEXT NOT NULL DEFAULT ''");
+      }
+    }
   }
 ];
 
@@ -156,6 +168,8 @@ function initSchema(db: DatabaseSync, root: string): void {
       content_hash TEXT DEFAULT '',
       index_status TEXT NOT NULL DEFAULT 'ready',
       index_error TEXT NOT NULL DEFAULT '',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      pinned_at TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );

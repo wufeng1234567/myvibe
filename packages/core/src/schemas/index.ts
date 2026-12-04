@@ -149,6 +149,8 @@ export interface VaultAsset {
   indexStatus: IndexStatus;
   indexError?: string;
   chunkCount: number;
+  pinned?: boolean;
+  pinnedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -182,6 +184,8 @@ export interface VaultSearchHit {
   matchedLocator?: string;
   companionPreview: string;
   chunkCount: number;
+  pinned?: boolean;
+  pinnedAt?: string;
   score: number;
   updatedAt: string;
 }

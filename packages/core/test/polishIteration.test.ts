@@ -3,19 +3,24 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "node:test";
 import {
+  CURRENT_SCHEMA_VERSION,
   closeAllDatabases,
   ensureDataRepoGitignore,
   getBrick,
   getBrickOriginStatus,
+  getDatabase,
   getPersonaOverview,
+  getSchemaVersion,
   getVaultRelativeImageAsset,
   ingestVaultFile,
   inspectSyncedRuleFiles,
   listAgentGlobalRuleFiles,
   listAllDiscoveredProjectRuleFiles,
   listRuleFileBackups,
+  listVaultFiles,
   previewPersonaSyncForRule,
   publishBrick,
   pullBrickUpdateFromOrigin,
@@ -25,9 +30,12 @@ import {
   PERSONA_SYNC_BEGIN,
   PERSONA_SYNC_END,
   saveAgentGlobalRuleFile,
+  saveLightTextContent,
   savePersonaConfig,
   savePersonaMarkdown,
+  searchVault,
   togglePersonaRulePin,
+  toggleVaultFilePin,
   upsertPersonaProfileRule
 } from "../src/index.js";
 import { LOCAL_MACHINE_IGNORED_FILES } from "../src/bricks/repoCommon.js";
@@ -421,5 +429,123 @@ describe("polish iteration: persona sync parity and self-healing", () => {
     const healedAgents = fs.readFileSync(targetAgentsPath, "utf8");
     assert.ok(healedAgents.includes("界面文案删繁就简"));
     assert.ok(!healedAgents.includes("过期旧规则文案"));
+  });
+});
+
+describe("polish iteration: vault single-file pinning", () => {
+  it("pins/unpins individual vault files, preserves pin on edit, and migrates v3 SQLite", async () => {
+    const parent = makeTempDir("myvibe-vault-pin-");
+    const root = path.join(parent, "data");
+    const srcDir = path.join(parent, "src");
+    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(srcDir, { recursive: true });
+
+    const fa = path.join(srcDir, "alpha.txt");
+    const fb = path.join(srcDir, "beta.txt");
+    const fc = path.join(srcDir, "gamma.txt");
+    fs.writeFileSync(fa, "pin-keyword alpha body\n", "utf8");
+    fs.writeFileSync(fb, "pin-keyword beta body\n", "utf8");
+    fs.writeFileSync(fc, "gamma body\n", "utf8");
+
+    const a = await ingestVaultFile(root, { sourcePath: fa, sourceMode: "managed" });
+    const b = await ingestVaultFile(root, { sourcePath: fb, sourceMode: "managed" });
+    await ingestVaultFile(root, { sourcePath: fc, sourceMode: "managed" });
+
+    // 未置顶前默认均为 false
+    assert.equal(a.pinned, false);
+
+    // 置顶 alpha 后排在列表第一位，且检索命中亦带 pinned 状态
+    const pinnedA = toggleVaultFilePin(root, a.id);
+    assert.equal(pinnedA.pinned, true);
+    assert.ok(pinnedA.pinnedAt);
+
+    const listedAfterFirst = listVaultFiles(root).items;
+    assert.equal(listedAfterFirst[0]?.id, a.id);
+    assert.equal(listedAfterFirst[0]?.pinned, true);
+
+    const hits = searchVault(root, { query: "pin-keyword" });
+    const hitA = hits.find((h) => h.id === a.id);
+    assert.equal(hitA?.pinned, true);
+
+    // 置顶 beta（显式设 true 并稍微延后 2ms 确保 pinnedAt 更晚）
+    await new Promise((r) => setTimeout(r, 5));
+    const pinnedB = toggleVaultFilePin(root, b.id, true);
+    assert.equal(pinnedB.pinned, true);
+
+    const listedBoth = listVaultFiles(root).items;
+    assert.deepEqual(
+      listedBoth.slice(0, 2).map((x) => x.id),
+      [b.id, a.id]
+    );
+
+    // 轻文本保存应保留置顶状态
+    const savedA = await saveLightTextContent(root, a.id, "updated alpha body\n");
+    assert.equal(savedA.pinned, true);
+
+    // 取消置顶 beta 后恢复未置顶态
+    const unpinnedB = toggleVaultFilePin(root, b.id);
+    assert.equal(unpinnedB.pinned, false);
+    assert.equal(unpinnedB.pinnedAt, undefined);
+    const listedAfterUnpin = listVaultFiles(root).items;
+    assert.equal(listedAfterUnpin[0]?.id, a.id);
+    assert.equal(listedAfterUnpin.filter((x) => x.pinned).length, 1);
+
+    // 验证旧版 v3 SQLite 升级到 v4 自动补齐 pinned / pinned_at 字段
+    const legacyRoot = makeTempDir("myvibe-vault-v3-mig-");
+    fs.mkdirSync(legacyRoot, { recursive: true });
+    const v3Db = new DatabaseSync(path.join(legacyRoot, "myvibe.sqlite"));
+    v3Db.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+      CREATE TABLE assets (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        sub_kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        source_mode TEXT NOT NULL DEFAULT 'managed',
+        open_mode TEXT NOT NULL DEFAULT 'inline_edit',
+        file_path TEXT NOT NULL DEFAULT '',
+        ext TEXT NOT NULL DEFAULT '',
+        companion_note_path TEXT,
+        companion_preview TEXT NOT NULL DEFAULT '',
+        has_sensitive_hint INTEGER NOT NULL DEFAULT 0,
+        file_size INTEGER NOT NULL DEFAULT 0,
+        file_mtime_ms INTEGER NOT NULL DEFAULT 0,
+        content_hash TEXT DEFAULT '',
+        index_status TEXT NOT NULL DEFAULT 'ready',
+        index_error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE extracted_chunks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        asset_id TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        locator TEXT NOT NULL,
+        raw_text TEXT NOT NULL,
+        token_estimate INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+      CREATE TABLE asset_tags (asset_id TEXT NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY (asset_id, tag_id));
+      CREATE VIRTUAL TABLE fts_assets USING fts5(asset_id UNINDEXED, title_tokens, tags_tokens, companion_tokens, body_tokens);
+      CREATE TABLE watched_folders (
+        dir_path TEXT PRIMARY KEY,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        recursive INTEGER NOT NULL DEFAULT 1,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_synced_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO assets (id, kind, sub_kind, title, file_path, ext, created_at, updated_at)
+      VALUES ('doc_v3_1', 'file', 'light_text', 'old.txt', 'blobs/old.txt', '.txt', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      PRAGMA user_version = 3;
+    `);
+    v3Db.close();
+
+    const migratedDb = getDatabase(legacyRoot);
+    assert.equal(getSchemaVersion(migratedDb), CURRENT_SCHEMA_VERSION);
+    const v3Asset = listVaultFiles(legacyRoot).items.find((x) => x.id === "doc_v3_1");
+    assert.ok(v3Asset);
+    assert.equal(v3Asset.pinned, false);
   });
 });

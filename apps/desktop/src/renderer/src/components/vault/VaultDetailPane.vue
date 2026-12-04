@@ -21,8 +21,19 @@
           </div>
         </div>
 
-        <!-- 精简后的顶栏操作区：仅保留「全屏 + 打开 + 更多」三枚按钮，收纳低频操作 -->
+        <!-- 精简后的顶栏操作区：置顶 + 全屏 + 打开 + 更多 -->
         <div class="detail-header-actions">
+          <button
+            type="button"
+            class="btn btn-sm"
+            :class="{ 'is-pinned-action': Boolean(detail.asset.pinned) }"
+            :data-tip="detail.asset.pinned ? '取消置顶' : '置顶到左侧顶部'"
+            @click="$emit('toggle-pin', detail.asset.id)"
+          >
+            <LineIcon name="pin" :size="13" />
+            <span>{{ detail.asset.pinned ? '已置顶' : '置顶' }}</span>
+          </button>
+
           <button
             type="button"
             class="btn btn-sm"
@@ -245,6 +256,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "back"): void;
+  (e: "toggle-pin", id: string): void;
   (e: "toggle-fullscreen"): void;
   (e: "open-asset", id: string): void;
   (e: "open-with-app", appPath: string): void;

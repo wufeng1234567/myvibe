@@ -126,7 +126,8 @@ export {
   saveCompanionNote,
   saveLightTextContent,
   searchVault,
-  syncWatchedFolders
+  syncWatchedFolders,
+  toggleVaultFilePin
 } from "./vault/vaultStore.js";
 export {
   startVaultFolderWatcher,

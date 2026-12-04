@@ -78,6 +78,8 @@ const api = {
   },
   createVaultTextFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_CREATE_TEXT]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
+  toggleVaultFilePin: (id: string, pinned?: boolean) =>
+    invokeIpc(IPC_CHANNELS.VAULT_TOGGLE_PIN, id, pinned),
   listFolders: () => invokeIpc(IPC_CHANNELS.FOLDERS_LIST),
   createFolder: (...args: IpcContract[typeof IPC_CHANNELS.FOLDERS_CREATE]["args"]) =>
     invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),

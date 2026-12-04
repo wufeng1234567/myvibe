@@ -77,6 +77,7 @@ export const IPC_CHANNELS = {
   VAULT_RELOCATE_SMART: "vault:relocateSmart",
   VAULT_DELETE: "vault:delete",
   VAULT_CREATE_TEXT: "vault:createText",
+  VAULT_TOGGLE_PIN: "vault:togglePin",
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
   FOLDERS_DELETE: "folders:delete",
@@ -307,6 +308,10 @@ export interface IpcContract {
         content?: string;
       }
     ];
+    result: VaultAsset;
+  };
+  [IPC_CHANNELS.VAULT_TOGGLE_PIN]: {
+    args: [id: string, pinned?: boolean];
     result: VaultAsset;
   };
   [IPC_CHANNELS.FOLDERS_LIST]: {

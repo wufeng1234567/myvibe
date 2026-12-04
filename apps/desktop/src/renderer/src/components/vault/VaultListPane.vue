@@ -149,6 +149,80 @@
           </div>
         </div>
 
+        <CollapsibleFolderSection
+          v-if="pinnedDecoratedItems.length > 0"
+          class="pinned-quick-section"
+          title="已置顶"
+          hint="已置顶的高频文件"
+          :count="pinnedDecoratedItems.length"
+          :expanded="pinnedGroupExpanded"
+          :constrain-height="pinnedDecoratedItems.length > 6"
+          :max-body-height="236"
+          @toggle="pinnedGroupExpanded = !pinnedGroupExpanded"
+        >
+          <template #icon>
+            <LineIcon name="pin" :size="13" />
+          </template>
+          <div
+            v-for="entry in pinnedDecoratedItems"
+            :key="`pinned-${entry.item.id}`"
+            class="compact-file-row pinned-quick-row"
+            :class="{
+              selected: selectedId === entry.item.id,
+              'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
+            }"
+            :title="entry.item.resolvedPath"
+            @click="$emit('select-item', entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
+            @contextmenu.prevent.stop="openCtxForFile($event, entry)"
+          >
+            <span class="file-type-icon">
+              <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
+            </span>
+            <div class="compact-file-main">
+              <div class="compact-file-top">
+                <span class="compact-file-name">{{ entry.shortName }}</span>
+                <button
+                  type="button"
+                  class="row-pin-btn is-pinned"
+                  data-tip="取消置顶"
+                  aria-label="取消置顶"
+                  @click.stop="$emit('toggle-pin', entry.item.id)"
+                >
+                  <LineIcon name="pin" :size="12" />
+                </button>
+                <span
+                  v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
+                  class="hit-count-pill"
+                >
+                  {{ entry.item.matchCount }} 处
+                </span>
+                <span
+                  v-if="entry.item.indexStatus === 'missing_source'"
+                  class="badge danger"
+                  style="padding: 0 5px; font-size: 10px"
+                >
+                  断链
+                </span>
+              </div>
+              <div class="compact-file-meta">
+                <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
+                <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
+                  · {{ formatFileSize(entry.item.fileSize) }}
+                </span>
+                <span> · {{ entry.folder.label }}</span>
+                <span v-if="isSearchActive && entry.item.matchedLocator" class="hit-locator-tag">
+                  · {{ entry.item.matchedLocator }}
+                </span>
+              </div>
+              <div
+                v-if="isSearchActive && entry.item.snippet && entry.item.matchedIn !== 'title'"
+                class="search-hit-snippet"
+                v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
+              />
+            </div>
+          </div>
+        </CollapsibleFolderSection>
+
         <VaultFolderTreeNode
           v-for="rootNode in folderTree"
           :key="rootNode.key"
@@ -161,6 +235,7 @@
           @toggle-folder="onFolderHeaderToggle"
           @contextmenu-folder="openCtxForFolder"
           @select-item="(id, loc) => $emit('select-item', id, loc)"
+          @toggle-pin="$emit('toggle-pin', $event)"
           @contextmenu-file="openCtxForFile"
         />
       </template>
@@ -185,6 +260,16 @@
           <div class="compact-file-main">
             <div class="compact-file-top">
               <span class="compact-file-name">{{ entry.shortName }}</span>
+              <button
+                type="button"
+                class="row-pin-btn"
+                :class="{ 'is-pinned': Boolean(entry.item.pinned) }"
+                :data-tip="entry.item.pinned ? '取消置顶' : '置顶文件'"
+                :aria-label="entry.item.pinned ? '取消置顶' : '置顶文件'"
+                @click.stop="$emit('toggle-pin', entry.item.id)"
+              >
+                <LineIcon name="pin" :size="12" />
+              </button>
               <span
                 v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
                 class="hit-count-pill"
@@ -234,6 +319,11 @@
       <div v-if="ctxMenu" class="ctx-overlay" @mousedown.self="ctxMenu = null" @contextmenu.prevent>
         <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
           <template v-if="ctxMenu.kind === 'file'">
+            <button type="button" class="action-menu-item" @click="ctxTogglePin">
+              <LineIcon name="pin" :size="14" />
+              <span>{{ ctxMenu.file.pinned ? '取消置顶' : '置顶文件' }}</span>
+            </button>
+            <div class="action-menu-sep" />
             <template v-if="ctxMenu.file.indexStatus !== 'missing_source'">
               <button type="button" class="action-menu-item" @click="ctxOpenFile">
                 <LineIcon name="external" :size="14" />
@@ -376,6 +466,7 @@ const emit = defineEmits<{
   (e: "submit-paths", paths: string[]): void;
   (e: "upload-browser-files", files: File[]): void;
   (e: "select-item", id: string, matchedLocator?: string): void;
+  (e: "toggle-pin", id: string): void;
   (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
   (e: "open-item", id: string): void;
   (e: "reveal-item", id: string): void;
@@ -397,7 +488,7 @@ type CtxMenuState =
       y: number;
       kind: "file";
       target: CtxCreateTarget;
-      file: { id: string; resolvedPath: string; indexStatus: VaultAsset["indexStatus"] };
+      file: { id: string; resolvedPath: string; indexStatus: VaultAsset["indexStatus"]; pinned: boolean };
     }
   | {
       x: number;
@@ -421,6 +512,7 @@ const activeScope = ref("all");
 const selectedFacets = ref<ActiveFacetValues>({ format: [], folder: [] });
 const expandedGroupKeys = ref<Set<string>>(new Set());
 const hasInitializedCollapse = ref(false);
+const pinnedGroupExpanded = ref(true);
 
 const browserFileInputRef = ref<HTMLInputElement | null>(null);
 const browserDirInputRef = ref<HTMLInputElement | null>(null);
@@ -595,7 +687,32 @@ const filteredDecorated = computed<DecoratedEntry[]>(() => {
 });
 
 const filteredItems = computed(() => filteredDecorated.value.map((d) => d.item));
-const flatDecoratedItems = computed(() => filteredDecorated.value);
+
+function comparePinnedEntries(a: DecoratedEntry, b: DecoratedEntry): number {
+  const pinDiff = Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned));
+  if (pinDiff !== 0) return pinDiff;
+  if (a.item.pinned && b.item.pinned) {
+    return (b.item.pinnedAt || "").localeCompare(a.item.pinnedAt || "");
+  }
+  return 0;
+}
+
+const pinnedDecoratedItems = computed<DecoratedEntry[]>(() =>
+  filteredDecorated.value
+    .filter((entry) => Boolean(entry.item.pinned))
+    .sort((a, b) => comparePinnedEntries(a, b) || a.shortName.localeCompare(b.shortName))
+);
+
+watch(
+  () => pinnedDecoratedItems.value.length,
+  (nextLen, prevLen) => {
+    if (nextLen > (prevLen ?? 0)) {
+      pinnedGroupExpanded.value = true;
+    }
+  }
+);
+
+const flatDecoratedItems = computed(() => [...filteredDecorated.value].sort(comparePinnedEntries));
 
 const SYSTEM_CONTAINER_NAMES = new Set(["users", "home", "desktop", "downloads", "documents"]);
 
@@ -770,6 +887,7 @@ const folderTree = computed<FolderTreeNode[]>(() => {
     if (depth > 0 && node.leafDirName) {
       node.label = node.leafDirName;
     }
+    node.items.sort(comparePinnedEntries);
     node.children.sort((a, b) => a.label.localeCompare(b.label));
     let sum = node.items.length;
     for (const child of node.children) {
@@ -998,7 +1116,7 @@ function openCtxForFolder(e: MouseEvent, grp: FolderTreeNode) {
 
 function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY, 248);
+  const pos = clampCtxPos(e.clientX, e.clientY, 286);
   ctxMenu.value = {
     x: pos.x,
     y: pos.y,
@@ -1007,7 +1125,8 @@ function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
     file: {
       id: entry.item.id,
       resolvedPath: entry.item.resolvedPath,
-      indexStatus: entry.item.indexStatus
+      indexStatus: entry.item.indexStatus,
+      pinned: Boolean(entry.item.pinned)
     }
   };
 }
@@ -1033,6 +1152,12 @@ function ctxNewFolder() {
   const target = ctxMenu.value?.target;
   ctxMenu.value = null;
   if (target) emit("new-folder", target);
+}
+
+function ctxTogglePin() {
+  const m = ctxMenu.value;
+  ctxMenu.value = null;
+  if (m?.kind === "file") emit("toggle-pin", m.file.id);
 }
 
 function ctxOpenFile() {

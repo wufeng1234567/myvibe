@@ -258,6 +258,12 @@
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <path d="M12 4v16" />
     </template>
+
+    <!-- 置顶图钉 -->
+    <template v-else-if="name === 'pin'">
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1V4H8v1a1 1 0 0 1 1 1z" />
+    </template>
   </svg>
 </template>
 

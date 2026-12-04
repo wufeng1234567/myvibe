@@ -62,6 +62,7 @@ export function ensureBrowserBridge(): void {
     deleteVaultFile: (id) => postBridge(IPC_CHANNELS.VAULT_DELETE, id),
     onVaultAutoSynced: () => () => {},
     createVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_CREATE_TEXT, ...args),
+    toggleVaultFilePin: (id, pinned) => postBridge(IPC_CHANNELS.VAULT_TOGGLE_PIN, id, pinned),
     listFolders: () => postBridge(IPC_CHANNELS.FOLDERS_LIST),
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),
     deleteFolder: (key) => postBridge(IPC_CHANNELS.FOLDERS_DELETE, key),

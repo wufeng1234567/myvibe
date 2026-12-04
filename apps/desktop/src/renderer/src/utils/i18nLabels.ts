@@ -48,7 +48,8 @@ export type LineIconName =
   | "user"
   | "history"
   | "git-branch"
-  | "columns";
+  | "columns"
+  | "pin";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
   ready: "已索引",
