@@ -9,7 +9,7 @@
               :value="query"
               class="input"
               :class="{ 'has-clear': Boolean(query) }"
-              placeholder="搜索笔记标题、项目或正文..."
+              placeholder="搜索经验笔记..."
               @compositionstart="isComposing = true"
               @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
               @input="onQueryInput(($event.target as HTMLInputElement).value)"
@@ -25,7 +25,7 @@
               <LineIcon name="x" :size="12" />
             </button>
           </div>
-          <button type="button" class="btn btn-primary" @click="startNew">
+          <button type="button" class="btn btn-primary notes-new-btn" @click="startNew">
             <LineIcon name="plus" :size="14" />
             <span>新建</span>
           </button>
@@ -39,6 +39,7 @@
         >
           <template #extra>
             <div class="notes-pop-modes" role="group" aria-label="列表分组方式">
+              <span class="notes-pop-label">视图</span>
               <button
                 v-for="m in GROUP_MODE_OPTIONS"
                 :key="m.value"
@@ -68,25 +69,11 @@
         </template>
 
         <template v-else>
-          <div v-if="notes.length > 0" class="group-summary-bar notes-summary-bar">
-            <div class="notes-mode-switch" role="tablist" aria-label="分组视图">
-              <button
-                v-for="m in GROUP_MODE_OPTIONS"
-                :key="m.value"
-                type="button"
-                role="tab"
-                class="notes-mode-btn"
-                :class="{ 'is-active': groupMode === m.value }"
-                :data-tip="m.tip"
-                @click="setGroupMode(m.value)"
-              >
-                {{ m.label }}
-              </button>
-            </div>
+          <div v-if="groupMode !== 'flat' && filteredNotes.length > 0" class="group-summary-bar">
+            <span>{{ groupedSections.length }} 个{{ groupMode === 'domain' ? '端层' : '分组' }} · {{ filteredNotes.length }} 篇</span>
             <div class="summary-actions">
-              <span class="notes-count-text">{{ filteredNotes.length }} 篇</span>
               <button
-                v-if="groupMode !== 'flat' && groupedSections.length > 1"
+                v-if="groupedSections.length > 1"
                 type="button"
                 class="link-action-btn"
                 @click="toggleAllGroups"
@@ -132,7 +119,6 @@
                     {{ proj }}
                   </span>
                 </template>
-                <span v-else class="note-pill is-global">通用</span>
                 <span v-if="n.stack && n.stack.length > 0" class="note-card-stack">
                   {{ n.stack.slice(0, 3).join(' · ') }}
                 </span>
@@ -168,7 +154,14 @@
                   <span v-if="n.hasSensitiveHint" class="badge warn">含敏感提示</span>
                   <span v-else class="badge">{{ formatNoteTopic(n.topic) }}</span>
                 </div>
-                <div class="note-card-meta">
+                <div
+                  v-if="
+                    groupMode !== 'domain' ||
+                    (groupMode !== 'project' && n.projects && n.projects.length > 0) ||
+                    (n.stack && n.stack.length > 0)
+                  "
+                  class="note-card-meta"
+                >
                   <span
                     v-if="groupMode !== 'domain'"
                     class="note-pill is-domain"
@@ -176,13 +169,10 @@
                   >
                     {{ formatNoteDomain(n.domain) }}
                   </span>
-                  <template v-if="groupMode !== 'project'">
-                    <template v-if="n.projects && n.projects.length > 0">
-                      <span v-for="proj in n.projects" :key="proj" class="note-pill is-project">
-                        {{ proj }}
-                      </span>
-                    </template>
-                    <span v-else class="note-pill is-global">通用</span>
+                  <template v-if="groupMode !== 'project' && n.projects && n.projects.length > 0">
+                    <span v-for="proj in n.projects" :key="proj" class="note-pill is-project">
+                      {{ proj }}
+                    </span>
                   </template>
                   <span v-if="n.stack && n.stack.length > 0" class="note-card-stack">
                     {{ n.stack.slice(0, 3).join(' · ') }}
@@ -1540,54 +1530,25 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.notes-new-btn {
+  min-width: 74px;
+  height: 34px;
+  padding: 0 10px;
+  justify-content: center;
+  flex: none;
+}
+
 .notes-pop-modes {
   display: inline-flex;
   align-items: center;
   gap: 2px;
 }
 
-.notes-summary-bar {
-  margin-bottom: 2px;
-}
-
-.notes-mode-switch {
-  display: inline-flex;
-  align-items: center;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 1.5px;
-  gap: 1px;
-}
-
-.notes-mode-btn {
-  height: 20px;
-  padding: 0 7px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.notes-mode-btn:hover {
-  color: var(--text-1);
-}
-
-.notes-mode-btn.is-active {
-  background: var(--bg-canvas);
-  color: var(--text-1);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(18, 23, 33, 0.06);
-}
-
-.notes-count-text {
+.notes-pop-label {
   font-size: 11px;
   color: var(--text-3);
+  margin-right: 3px;
+  white-space: nowrap;
 }
 
 .note-card-in-group {
@@ -1671,12 +1632,6 @@ onBeforeUnmount(() => {
   color: #ffffff;
   border: 1px solid var(--btn-ink);
   font-weight: 600;
-}
-
-.note-pill.is-global {
-  background: transparent;
-  color: var(--text-3);
-  border: 1px dashed var(--border-strong);
 }
 
 .note-card-stack {

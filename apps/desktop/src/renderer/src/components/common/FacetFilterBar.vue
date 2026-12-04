@@ -305,16 +305,15 @@ onBeforeUnmount(() => {
 
 .ff-scopes {
   height: 30px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   background: var(--bg-subtle, #f3f4f6);
   border: 1px solid var(--border, #e6e8ec);
   border-radius: 8px;
   padding: 2px;
-  gap: 1px;
-  flex: 0 1 auto;
+  gap: 2px;
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -331,13 +330,14 @@ onBeforeUnmount(() => {
   color: var(--text-2, #585e6a);
   font-size: 11.5px;
   font-family: inherit;
-  padding: 0 6px;
+  padding: 0 5px;
   border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 2.5px;
-  flex: none;
+  flex: 1 0 auto;
   white-space: nowrap;
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -370,16 +370,18 @@ onBeforeUnmount(() => {
 
 .ff-unified-btn {
   height: 30px;
+  min-width: 74px;
   border: 1px solid var(--border, #e6e8ec);
   background: var(--bg-canvas, #ffffff);
   color: var(--text-2, #585e6a);
   border-radius: 8px;
-  padding: 0 8.5px;
+  padding: 0 9px;
   font-size: 12px;
   font-family: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   white-space: nowrap;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
