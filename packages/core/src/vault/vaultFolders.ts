@@ -120,7 +120,7 @@ function sanitizeCustomFolderName(raw: string): string {
 }
 
 function buildCustomFolderKey(mode: SourceMode, dirPath: string): string {
-  return `${mode}:${String(dirPath || "").replace(/\\/g, "/").toLowerCase()}`;
+  return `${mode}:${String(dirPath || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()}`;
 }
 
 /** 读取已登记的自定义文件夹清单（用于在侧栏保留空目录并展示嵌套层级） */
@@ -193,11 +193,13 @@ export function deleteVaultCustomFolder(
   key: string
 ): { deleted: boolean; removedCount: number } {
   const resolvedRoot = path.resolve(root);
-  const targetKey = String(key || "").trim().toLowerCase();
+  const normKey = (raw: string) =>
+    String(raw || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const targetKey = normKey(key);
   if (!targetKey) return { deleted: false, removedCount: 0 };
 
   const list = listVaultCustomFolders(resolvedRoot);
-  const target = list.find((f) => f.key.toLowerCase() === targetKey);
+  const target = list.find((f) => normKey(f.key) === targetKey);
   if (!target) return { deleted: false, removedCount: 0 };
 
   const db = getDatabase(resolvedRoot);

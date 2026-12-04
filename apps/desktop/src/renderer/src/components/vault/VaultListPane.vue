@@ -109,7 +109,10 @@
         </div>
       </template>
 
-      <div v-else-if="filteredItems.length === 0" class="empty-state">
+      <div
+        v-else-if="filteredItems.length === 0 && (!groupedView || folderTree.length === 0)"
+        class="empty-state"
+      >
         <div class="empty-icon-well"><LineIcon name="folder" :size="22" /></div>
         <div>{{ items.length === 0 && !searchQuery.trim() ? '暂无文件' : '无匹配文件' }}</div>
         <button
@@ -447,7 +450,7 @@
  */
 import type { FileCategory, VaultAsset, VaultSearchHit } from "@myvibe/core";
 import type { CreatedFolder } from "../../../../shared/ipcContract.js";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { highlightPlainTextToHtml } from "../../utils/highlight.js";
 import {
   formatFileCategory,
@@ -544,9 +547,17 @@ const emit = defineEmits<{
   (e: "notify", msg: string, isError?: boolean): void;
 }>();
 
+function normalizeFolderKey(raw: string): string {
+  return String(raw || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
 const dragging = ref(false);
 const createdFolders = ref<CreatedFolder[]>([]);
-const createdFolderKeySet = computed(() => new Set(createdFolders.value.map((f) => f.key.toLowerCase())));
+const createdFolderKeySet = computed(() => new Set(createdFolders.value.map((f) => normalizeFolderKey(f.key))));
 const selectedFolderKey = ref<string | null>(null);
 
 type CtxCreateTarget = { isManaged: boolean; dirPath: string; label: string };
@@ -724,7 +735,8 @@ const folderTree = computed<FolderTreeNode[]>(() => {
     (selectedFacets.value.folder?.length || 0) > 0;
   return buildVaultFolderTree(filteredDecorated.value, createdFolders.value, {
     isFiltering,
-    preserveItemOrder: isSearchActive.value
+    preserveItemOrder: isSearchActive.value,
+    activeScope: activeScope.value
   });
 });
 
@@ -902,16 +914,17 @@ function onFolderHeaderToggle(grp: FolderTreeNode) {
 }
 
 function expandFolderKey(key: string) {
-  if (!key) return;
-  const findChain = (nodes: FolderTreeNode[], targetKey: string): string[] | null => {
+  const targetNorm = normalizeFolderKey(key);
+  if (!targetNorm) return;
+  const findChain = (nodes: FolderTreeNode[]): string[] | null => {
     for (const n of nodes) {
-      if (n.key === targetKey) return [n.key];
-      const sub = findChain(n.children, targetKey);
+      if (normalizeFolderKey(n.key) === targetNorm) return [n.key];
+      const sub = findChain(n.children);
       if (sub) return [n.key, ...sub];
     }
     return null;
   };
-  const chain = findChain(folderTree.value, key) || [key];
+  const chain = findChain(folderTree.value) || [targetNorm];
   const next = new Set(expandedGroupKeys.value);
   let changed = false;
   for (const k of chain) {
@@ -923,6 +936,71 @@ function expandFolderKey(key: string) {
   if (changed) {
     expandedGroupKeys.value = next;
   }
+}
+
+async function revealTransferResult(asset: VaultDisplayItem, targetKey?: string) {
+  if (
+    (activeScope.value === "managed" && asset.sourceMode !== "managed") ||
+    (activeScope.value === "linked" && asset.sourceMode !== "linked") ||
+    (activeScope.value === "missing" && asset.indexStatus !== "missing_source")
+  ) {
+    activeScope.value = "all";
+  }
+
+  const actualKey = extractFolderAndShortName(asset).folder.key;
+  const actualNorm = normalizeFolderKey(actualKey);
+  const targetNorm = targetKey ? normalizeFolderKey(targetKey) : "";
+
+  const selectedFolders = selectedFacets.value.folder || [];
+  if (
+    selectedFolders.length > 0 &&
+    !selectedFolders.some((k) => {
+      const kn = normalizeFolderKey(k);
+      return kn === actualNorm || (targetNorm !== "" && kn === targetNorm);
+    })
+  ) {
+    selectedFacets.value = { ...selectedFacets.value, folder: [] };
+  }
+
+  const selectedFormats = selectedFacets.value.format || [];
+  if (selectedFormats.length > 0 && !selectedFormats.includes(asset.category || "other")) {
+    selectedFacets.value = { ...selectedFacets.value, format: [] };
+  }
+
+  await nextTick();
+
+  const ownerPath = findAncestorPathKeys(folderTree.value, asset.id);
+  if (ownerPath && ownerPath.length > 0) {
+    const next = new Set(expandedGroupKeys.value);
+    let changed = false;
+    for (const k of ownerPath) {
+      if (!next.has(k)) {
+        next.add(k);
+        changed = true;
+      }
+    }
+    if (changed) {
+      expandedGroupKeys.value = next;
+    }
+  }
+
+  expandFolderKey(actualKey);
+  if (targetNorm && targetNorm !== actualNorm && targetKey) {
+    expandFolderKey(targetKey);
+  }
+}
+
+async function revealFolderKey(key: string, sourceMode: "managed" | "linked") {
+  if (
+    (activeScope.value === "managed" && sourceMode !== "managed") ||
+    (activeScope.value === "linked" && sourceMode !== "linked") ||
+    activeScope.value === "missing"
+  ) {
+    activeScope.value = "all";
+  }
+  await loadCreatedFolders();
+  await nextTick();
+  expandFolderKey(key);
 }
 
 function selectFolderKey(key: string | null) {
@@ -942,7 +1020,7 @@ function clampCtxPos(clientX: number, clientY: number, menuHeight = 140): { x: n
 function openCtxForFolder(e: MouseEvent, grp: FolderTreeNode) {
   e.preventDefault();
   selectedFolderKey.value = grp.key;
-  const canDeleteEmpty = grp.totalCount === 0 && createdFolderKeySet.value.has(grp.key.toLowerCase());
+  const canDeleteEmpty = grp.totalCount === 0 && createdFolderKeySet.value.has(normalizeFolderKey(grp.key));
   const estHeight = 132 + (!grp.isManaged && grp.dirPath ? 68 : 0) + (canDeleteEmpty ? 42 : 0);
   const pos = clampCtxPos(e.clientX, e.clientY, estHeight);
   ctxMenu.value = {
@@ -1337,7 +1415,7 @@ function onPaneDrop(e: DragEvent) {
   }
 }
 
-defineExpose({ expandFolderKey, selectFolderKey });
+defineExpose({ expandFolderKey, selectFolderKey, revealTransferResult, revealFolderKey });
 
 onMounted(() => {
   document.addEventListener("mousedown", onDocMouseDownNew);

@@ -525,6 +525,7 @@ async function doCreateNewFolder(name: string) {
   if (!folder) return;
   newFolderOpen.value = false;
   foldersVersion.value += 1;
+  await vaultListPaneRef.value?.revealFolderKey(folder.key, folder.sourceMode);
   notify(`已新建文件夹：${folder.name}`);
 }
 
@@ -541,6 +542,7 @@ async function doCreateNewTextFile(name: string) {
   if (!asset) return;
   newFileOpen.value = false;
   await reloadList();
+  await vaultListPaneRef.value?.revealTransferResult(asset);
   emit("refresh-status");
   await selectItem(asset.id);
   editingInline.value = true;
@@ -639,8 +641,8 @@ async function handleCopyVaultFileToFolder(payload: { id: string; target: VaultF
     window.myvibe.copyVaultFile({ id: payload.id, target: toCoreTarget(payload.target) })
   );
   if (!copied) return;
-  vaultListPaneRef.value?.expandFolderKey(payload.target.key);
   await reloadList();
+  await vaultListPaneRef.value?.revealTransferResult(copied, payload.target.key);
   emit("refresh-status");
   await selectItem(copied.id);
   notify(`已复制到「${payload.target.label}」`);
@@ -654,8 +656,8 @@ async function handleMoveVaultFile(payload: { id: string; target: VaultFolderTar
     window.myvibe.moveVaultFile({ id: payload.id, target: toCoreTarget(payload.target) })
   );
   if (!res || res.unchanged) return;
-  vaultListPaneRef.value?.expandFolderKey(payload.target.key);
   await reloadList();
+  await vaultListPaneRef.value?.revealTransferResult(res.asset, payload.target.key);
   emit("refresh-status");
   if (selectedId.value === res.asset.id) {
     await selectItem(res.asset.id, activeMatchedLocator.value);
@@ -676,8 +678,12 @@ async function copyPathsIntoFolder(paths: string[], target: VaultFolderTarget) {
     })
   );
   if (!res) return;
-  vaultListPaneRef.value?.expandFolderKey(target.key);
   await reloadList();
+  if (res.imported.length > 0) {
+    await vaultListPaneRef.value?.revealTransferResult(res.imported[0], target.key);
+  } else {
+    vaultListPaneRef.value?.expandFolderKey(target.key);
+  }
   emit("refresh-status");
   if (res.imported.length > 0) {
     await selectItem(res.imported[0].id);
@@ -697,8 +703,8 @@ async function copyBuffersIntoFolder(files: File[], target: VaultFolderTarget) {
     window.myvibe.copyBuffersToFolder({ files: encoded, target: toCoreTarget(target) })
   );
   if (!imported || imported.length === 0) return;
-  vaultListPaneRef.value?.expandFolderKey(target.key);
   await reloadList();
+  await vaultListPaneRef.value?.revealTransferResult(imported[0], target.key);
   emit("refresh-status");
   await selectItem(imported[0].id);
   notify(`已复制到「${target.label}」（${imported.length} 项）`);

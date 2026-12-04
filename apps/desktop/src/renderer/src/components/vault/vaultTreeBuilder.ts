@@ -196,10 +196,27 @@ function makeLinkedContainerBucket(dirRaw: string): FolderTreeNode {
   };
 }
 
+function normalizeCustomFolderKey(f: CreatedFolder): string {
+  if (f.sourceMode === "managed") {
+    const clean = String(f.dirPath || "")
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+    return clean ? `managed:${clean.toLowerCase()}` : "managed:__root";
+  }
+  const clean = String(f.dirPath || "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+  if (clean) return `linked:${clean.toLowerCase()}`;
+  return String(f.key || "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
 export function buildVaultFolderTree(
   filteredDecorated: DecoratedEntry[],
   createdFolders: CreatedFolder[],
-  opts: { isFiltering: boolean; preserveItemOrder?: boolean }
+  opts: { isFiltering: boolean; preserveItemOrder?: boolean; activeScope?: string }
 ): FolderTreeNode[] {
   const buckets = new Map<string, FolderTreeNode>();
   for (const entry of filteredDecorated) {
@@ -211,17 +228,30 @@ export function buildVaultFolderTree(
     bucket.items.push(entry);
   }
 
-  // 合并「已创建的空文件夹」，使其即使没有文件也能显示（搜索/筛选时不掺入空目录）
-  if (!opts.isFiltering) {
+  // 合并当前范围下的「已创建空文件夹」（搜索/维度筛选及断链视图不掺入跨源空目录）
+  const activeScope = opts.activeScope || "all";
+  if (!opts.isFiltering && activeScope !== "missing") {
     for (const f of createdFolders) {
-      if (buckets.has(f.key)) continue;
-      buckets.set(f.key, {
-        key: f.key,
+      if (activeScope === "managed" && f.sourceMode !== "managed") continue;
+      if (activeScope === "linked" && f.sourceMode !== "linked") continue;
+      const normKey = normalizeCustomFolderKey(f);
+      if (buckets.has(normKey)) continue;
+      const cleanDir =
+        f.sourceMode === "managed"
+          ? String(f.dirPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+          : f.dirPath;
+      buckets.set(normKey, {
+        key: normKey,
         label: f.name,
         leafDirName: f.name,
-        fullHint: f.sourceMode === "managed" ? `本地托管库 / ${f.dirPath}` : f.dirPath,
+        fullHint:
+          f.sourceMode === "managed"
+            ? cleanDir
+              ? `本地托管库 / ${cleanDir}`
+              : "拾叶本地托管目录（已保存独立副本）"
+            : f.dirPath,
         isManaged: f.sourceMode === "managed",
-        dirPath: f.dirPath,
+        dirPath: cleanDir,
         items: [],
         children: [],
         depth: 0,

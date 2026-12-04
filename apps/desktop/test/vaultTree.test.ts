@@ -429,4 +429,111 @@ describe("vault file tree builder & deleted source handling", () => {
       normalizeClientPathForMatch("d:/myvibe/docs/sub")
     );
   });
+
+  it("isolates empty custom folders by activeScope and merges moved files into normalized folder buckets", () => {
+    const emptyManaged = {
+      key: "managed:哈基米",
+      name: "哈基米",
+      parentKey: "managed:__root",
+      sourceMode: "managed" as const,
+      dirPath: "哈基米"
+    };
+    const emptyLinked = {
+      key: "linked:d:/empty-linked",
+      name: "empty-linked",
+      parentKey: "linked:d:",
+      sourceMode: "linked" as const,
+      dirPath: "D:\\empty-linked"
+    };
+    const allItems = [
+      makeAsset({ id: "m-1", sourceMode: "managed", title: "local.txt" }),
+      makeAsset({ id: "l-1", sourceMode: "linked", title: "ext.txt", resolvedPath: "D:\\ext-docs\\ext.txt" })
+    ].map(extractFolderAndShortName);
+
+    // 1. 范围页签严格隔离跨源空文件夹，防止外链/断链视图混入本地托管空目录
+    const linkedTree = buildVaultFolderTree(
+      filterVaultDecorated(allItems, { activeScope: "linked" }),
+      [emptyManaged, emptyLinked],
+      { isFiltering: false, activeScope: "linked" }
+    );
+    const linkedFlat = flattenFolderTree(linkedTree);
+    assert.equal(linkedFlat.some((n) => n.key === "linked:d:/empty-linked"), true);
+    assert.equal(linkedFlat.some((n) => n.key === "managed:哈基米"), false);
+    assert.equal(linkedFlat.some((n) => n.key === "managed:__root"), false);
+
+    const managedTree = buildVaultFolderTree(
+      filterVaultDecorated(allItems, { activeScope: "managed" }),
+      [emptyManaged, emptyLinked],
+      { isFiltering: false, activeScope: "managed" }
+    );
+    const managedFlat = flattenFolderTree(managedTree);
+    assert.equal(managedFlat.some((n) => n.key === "managed:哈基米"), true);
+    assert.equal(managedFlat.some((n) => n.key === "linked:d:/empty-linked"), false);
+
+    const missingTree = buildVaultFolderTree(
+      filterVaultDecorated(allItems, { activeScope: "missing" }),
+      [emptyManaged, emptyLinked],
+      { isFiltering: false, activeScope: "missing" }
+    );
+    assert.equal(missingTree.length, 0);
+
+    const allTree = buildVaultFolderTree(
+      filterVaultDecorated(allItems, { activeScope: "all" }),
+      [emptyManaged, emptyLinked],
+      { isFiltering: false, activeScope: "all" }
+    );
+    const allFlat = flattenFolderTree(allTree);
+    assert.equal(allFlat.some((n) => n.key === "managed:哈基米"), true);
+    assert.equal(allFlat.some((n) => n.key === "linked:d:/empty-linked"), true);
+
+    // 2. 文件移入原为空的托管自定义目录后，合并进同一目录节点且无重复空壳目录
+    const movedManaged = makeAsset({
+      id: "doc_moved_managed",
+      sourceMode: "managed",
+      title: "哈基米/谷歌账号密码.txt",
+      resolvedPath: "D:\\myvibe-data\\blobs\\doc_moved_managed.txt"
+    });
+    const afterManagedMoveTree = buildVaultFolderTree(
+      [extractFolderAndShortName(movedManaged)],
+      [emptyManaged],
+      { isFiltering: false, activeScope: "all" }
+    );
+    const hakimiNodes = flattenFolderTree(afterManagedMoveTree).filter((n) => n.key === "managed:哈基米");
+    assert.equal(hakimiNodes.length, 1);
+    assert.equal(hakimiNodes[0]?.totalCount, 1);
+    assert.deepEqual(
+      hakimiNodes[0]?.items.map((x) => x.shortName),
+      ["谷歌账号密码.txt"]
+    );
+
+    // 3. 外链空目录键含尾斜杠/反斜杠/大写盘符时，移入文件后仍归并进同一个目录节点
+    const emptyLinkedTrailing = {
+      key: "linked:D:\\EmptyDir\\",
+      name: "EmptyDir",
+      parentKey: "linked:D:",
+      sourceMode: "linked" as const,
+      dirPath: "D:\\EmptyDir\\"
+    };
+    const movedLinked = makeAsset({
+      id: "doc_moved_linked",
+      sourceMode: "linked",
+      title: "moved.txt",
+      resolvedPath: "D:\\EmptyDir\\moved.txt"
+    });
+    const afterLinkedMoveTree = buildVaultFolderTree(
+      [extractFolderAndShortName(movedLinked)],
+      [emptyLinkedTrailing],
+      { isFiltering: false, activeScope: "linked" }
+    );
+    const emptyDirNodes = flattenFolderTree(afterLinkedMoveTree).filter(
+      (n) => n.key === "linked:d:/emptydir"
+    );
+    assert.equal(emptyDirNodes.length, 1);
+    assert.equal(flattenFolderTree(afterLinkedMoveTree).length, 1);
+    assert.equal(emptyDirNodes[0]?.totalCount, 1);
+    assert.deepEqual(
+      emptyDirNodes[0]?.items.map((x) => x.shortName),
+      ["moved.txt"]
+    );
+  });
 });
