@@ -58,6 +58,7 @@ import {
   getPersonaOverview,
   ingestDialogueTurn,
   isFlashTierModel,
+  isSyntheticSystemQuery,
   listAgentGlobalRuleFiles,
   listPendingDialogueBatches,
   listProjectAgentRuleFiles,
@@ -71,6 +72,7 @@ import {
   readAgentGlobalRuleFile,
   readProjectAgentRuleFile,
   readRepoSourceFiles,
+  redactObservationText,
   resolvePersonaAttachmentFile,
   restoreRuleFileBackup,
   runPersonaReflection,
@@ -84,6 +86,7 @@ import {
   savePersonaMarkdown,
   saveProjectAgentRuleFile,
   sanitizePreviewHtml,
+  sanitizeStoredPersonaStreams,
   scanGitRepoHabits,
   searchVault,
   summarizeVaultFileWithAi,
@@ -2294,5 +2297,111 @@ describe("@myvibe/core v0.1.0", () => {
     assert.equal(blockedSync.committed, false);
     assert.equal(blockedSync.pushed, false);
     assert.ok(!blockedSync.report.passed);
+  });
+
+  it("filters synthetic DSH system rows, masks plaintext credential phrases, and sanitizes polluted persona streams and last trace", () => {
+    const root = makeTempDir("myvibe-synth-root-");
+    const homeDir = makeTempDir("myvibe-synth-home-");
+    savePersonaConfig(root, { enabled: true, mode: "auto" });
+
+    // 1. isSyntheticSystemQuery 判定
+    assert.equal(isSyntheticSystemQuery("<system-reminder>\nremember\n</system-reminder>"), true);
+    assert.equal(isSyntheticSystemQuery("Current runtime context. This snapshot supersedes earlier ones"), true);
+    assert.equal(isSyntheticSystemQuery("Time sampled while preparing turn 12: now"), true);
+    assert.equal(isSyntheticSystemQuery("MNEMON RUNTIME MEMORY SNAPSHOT\nitems"), true);
+    assert.equal(isSyntheticSystemQuery("[dsh-mnemon:abc] recalled"), true);
+    assert.equal(isSyntheticSystemQuery("请把按钮改成圆角"), false);
+
+    // 2. DSH user/message 的 source.kind 严格过滤
+    const dshFile = path.join(homeDir, ".dsh", "sessions", "--D-synth--", "sess-synth-1", "session.v4.jsonl.zstd");
+    fs.mkdirSync(path.dirname(dshFile), { recursive: true });
+    const frameSession = zlib.zstdCompressSync(
+      Buffer.from(
+        JSON.stringify({ type: "session", id: "sess-synth-1", createdAt: Date.now(), cwd: root, isSeeded: false, delegationDepth: 0 }) + "\n",
+        "utf8"
+      )
+    );
+    const userRow = (seq: number, id: string, text: string, source?: Record<string, unknown>): string =>
+      JSON.stringify({
+        type: "user/message",
+        seq,
+        time: Date.now(),
+        data: { id, role: "user", content: [{ type: "text", text }], ...(source ? { source } : {}) }
+      });
+    const frameRows = zlib.zstdCompressSync(
+      Buffer.from(
+        [
+          userRow(2, "s1", "这是一段代理指令内容", { kind: "agent-instructions" }),
+          userRow(3, "s2", "这是一段运行时上下文内容", { kind: "runtime-context" }),
+          userRow(4, "s3", "这是一段时间上下文内容", { kind: "time-context" }),
+          userRow(5, "s4", "[dsh-mnemon:mem-1] injected memory", { kind: "user" }),
+          userRow(6, "s5", "MNEMON RUNTIME MEMORY SNAPSHOT\nentries", { kind: "user" }),
+          userRow(7, "s6", "Current runtime context. This snapshot supersedes earlier context", { kind: "user" }),
+          userRow(8, "s7", "状态栏图标统一使用线性风格", { kind: "user" }),
+          JSON.stringify({
+            type: "assistant/message",
+            seq: 9,
+            time: Date.now(),
+            data: { message: { role: "assistant", content: [{ type: "text", text: "已统一为线性图标。" }] } }
+          })
+        ].join("\n") + "\n",
+        "utf8"
+      )
+    );
+    fs.writeFileSync(dshFile, Buffer.concat([frameSession, frameRows]));
+
+    const report = syncLocalAgentSessions(root, { homeDir });
+    assert.equal(report.importedTurns, 1);
+    assert.equal(report.byAgent["deepseek-harness"], 1);
+    const dshTurns = listPendingDialogueBatches(root).flatMap((b) => b.pendingTurns);
+    assert.equal(dshTurns.length, 1);
+    assert.ok(dshTurns[0].userQuery.includes("状态栏图标统一使用线性风格"));
+
+    // 3. 明文口令短语脱敏
+    const redacted = redactObservationText("设置 密码 TestPass123 然后 password: mySecret99 完成");
+    assert.ok(redacted.includes("<redacted-secret>"));
+    assert.ok(!redacted.includes("TestPass123"));
+    assert.ok(!redacted.includes("mySecret99"));
+
+    // 4. 已落盘污染流与 last-trace 清理
+    const pollutedTurn = (turnId: string, userQuery: string) => ({
+      turnId,
+      sessionId: "polluted-sess",
+      createdAt: new Date().toISOString(),
+      workspaceStack: [] as string[],
+      userQuery,
+      assistantSummary: "",
+      reflected: false
+    });
+    ingestDialogueTurn(root, pollutedTurn("polluted-sess#1", "<system-reminder> 注入提醒 </system-reminder>"));
+    ingestDialogueTurn(root, pollutedTurn("polluted-sess#2", "数据库登录 密码 TestPass123 请记住"));
+    ingestDialogueTurn(root, pollutedTurn("polluted-sess#3", "保持目录结构整洁"));
+
+    const tracePath = path.join(root, "persona-last-trace.json");
+    const longFiller = "背景说明".repeat(400);
+    fs.writeFileSync(
+      tracePath,
+      `${JSON.stringify({ userPrompt: `${longFiller} password: mySecret99 ${longFiller}`, cot: "", output: "" }, null, 2)}\n`,
+      "utf8"
+    );
+
+    const cleanup = sanitizeStoredPersonaStreams(root);
+    assert.equal(cleanup.removedTurns, 1);
+    assert.equal(cleanup.redactedTurns, 1);
+
+    const remaining = listPendingDialogueBatches(root).flatMap((b) => b.pendingTurns);
+    assert.ok(!remaining.some((t) => t.userQuery.includes("system-reminder")));
+    assert.ok(!remaining.some((t) => t.userQuery.includes("TestPass123")));
+    assert.ok(remaining.some((t) => t.userQuery.includes("保持目录结构整洁")));
+
+    const traceAfter = JSON.parse(fs.readFileSync(tracePath, "utf8")) as { userPrompt: string };
+    assert.ok(!traceAfter.userPrompt.includes("mySecret99"));
+    assert.ok(traceAfter.userPrompt.includes("<redacted-secret>"));
+    assert.ok(traceAfter.userPrompt.length > longFiller.length * 2);
+
+    // 5. 再次清理应为幂等空操作
+    const again = sanitizeStoredPersonaStreams(root);
+    assert.equal(again.removedTurns, 0);
+    assert.equal(again.redactedTurns, 0);
   });
 });

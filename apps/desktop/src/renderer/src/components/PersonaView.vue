@@ -241,7 +241,27 @@
             }}</pre>
           </div>
           <div class="persona-trace-block">
-            <div class="persona-trace-label">模型正式输出（JSON）</div>
+            <div class="persona-trace-label-row">
+              <span class="persona-trace-label">模型正式输出（JSON）</span>
+              <template v-if="activeTrace.status === 'succeeded' && activeTrace.summary">
+                <span
+                  v-if="
+                    activeTrace.summary.promotedCount +
+                      activeTrace.summary.observedCount +
+                      activeTrace.summary.supersededCount ===
+                    0
+                  "
+                  class="badge persona-trace-summary-pill"
+                  data-tip="一次性指令或系统上下文返回空数组属正常过滤"
+                >
+                  全部滤噪 · 跳过 {{ activeTrace.summary.ignoredCount || activeTrace.inputItemCount }} 条非习惯内容
+                </span>
+                <span v-else class="badge persona-trace-summary-pill">
+                  采纳 {{ activeTrace.summary.promotedCount }} · 待确认 {{ activeTrace.summary.observedCount }} · 滤噪
+                  {{ activeTrace.summary.ignoredCount }}
+                </span>
+              </template>
+            </div>
             <pre class="persona-trace-pre">{{
               activeTrace.rawOutput || (activeTrace.status === 'running' ? '思考完成后开始生成 JSON…' : '（无正式输出）')
             }}</pre>
@@ -1981,5 +2001,33 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.persona-trace-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.persona-trace-label-row > .persona-trace-label {
+  flex: none;
+  white-space: nowrap;
+}
+
+.persona-trace-summary-pill {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  line-height: 18px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

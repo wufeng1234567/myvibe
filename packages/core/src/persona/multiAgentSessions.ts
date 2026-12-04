@@ -16,6 +16,8 @@ import {
   extractTurnsFromTranscriptTail,
   getPersonaStreamsDir,
   ingestDialogueTurn,
+  isSyntheticSystemQuery,
+  sanitizeStoredPersonaStreams,
   slimAssistantReplyForTransport
 } from "./dialogueStream.js";
 import { getPersonaConfig, isWorkspaceExcluded } from "./personaConfig.js";
@@ -32,6 +34,13 @@ interface SessionCursorRecord {
   size: number;
 }
 
+const CURSOR_SCHEMA_VERSION = 2;
+
+interface CursorStoreFile {
+  schemaVersion: number;
+  entries: Record<string, SessionCursorRecord>;
+}
+
 type CursorStore = Record<string, SessionCursorRecord>;
 
 interface CandidateSessionFile {
@@ -45,14 +54,32 @@ function getCursorFilePath(root: string): string {
   return path.join(getPersonaStreamsDir(root), "cursors", "agent-sessions.json");
 }
 
-function loadCursorStore(root: string): CursorStore {
+function isDshCursorKey(key: string): boolean {
+  return /[\\/]\.dsh[\\/]/i.test(key);
+}
+
+/** 读取游标存储；旧版（无 schemaVersion=2）文件会丢弃 `.dsh` 游标，使 DSH 会话在严格过滤下重新扫描。 */
+function loadCursorStore(root: string): { store: CursorStore; migrated: boolean } {
   const fp = getCursorFilePath(root);
-  if (!fs.existsSync(fp)) return {};
+  if (!fs.existsSync(fp)) return { store: {}, migrated: false };
   try {
     const raw = JSON.parse(fs.readFileSync(fp, "utf8")) as unknown;
-    return raw && typeof raw === "object" ? (raw as CursorStore) : {};
+    if (!raw || typeof raw !== "object") return { store: {}, migrated: true };
+    const obj = raw as Record<string, unknown>;
+    if (obj.schemaVersion === CURSOR_SCHEMA_VERSION && obj.entries && typeof obj.entries === "object") {
+      return { store: { ...(obj.entries as CursorStore) }, migrated: false };
+    }
+    const legacy = obj as unknown as CursorStore;
+    const store: CursorStore = {};
+    for (const [key, rec] of Object.entries(legacy)) {
+      if (isDshCursorKey(key)) continue;
+      if (rec && typeof rec === "object" && typeof rec.mtimeMs === "number" && typeof rec.size === "number") {
+        store[key] = { mtimeMs: rec.mtimeMs, size: rec.size };
+      }
+    }
+    return { store, migrated: true };
   } catch {
-    return {};
+    return { store: {}, migrated: true };
   }
 }
 
@@ -60,8 +87,9 @@ function saveCursorStore(root: string, store: CursorStore): void {
   ensureDataRepoGitignore(root);
   const fp = getCursorFilePath(root);
   fs.mkdirSync(path.dirname(fp), { recursive: true });
+  const file: CursorStoreFile = { schemaVersion: CURSOR_SCHEMA_VERSION, entries: store };
   const tmpPath = `${fp}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(store, null, 2)}\n`, "utf8");
+  fs.writeFileSync(tmpPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
   fs.renameSync(tmpPath, fp);
 }
 
@@ -73,7 +101,10 @@ function normalizeCursorKey(fp: string): string {
 function shouldSkipRawQuery(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
-  return /^(?:<CONTEXT_SUMMARY>|\[plan review|<automated_reminder>)/i.test(trimmed);
+  return (
+    /^(?:<CONTEXT_SUMMARY>|\[plan review|<automated_reminder>)/i.test(trimmed) ||
+    isSyntheticSystemQuery(trimmed)
+  );
 }
 
 function extractTextBlocks(content: unknown): string {
@@ -248,14 +279,18 @@ function parseDshSessionRows(rows: Record<string, unknown>[], fallbackId: string
     if (t === "user/message") {
       flush();
       const data = row.data && typeof row.data === "object" ? (row.data as Record<string, unknown>) : {};
-      const rawText = extractTextBlocks(data.content);
-      if (shouldSkipRawQuery(rawText)) {
-        pendingUser = null;
-        lastReply = "";
-        continue;
+      const src = data.source;
+      if (src && typeof src === "object") {
+        const kind = (src as Record<string, unknown>).kind;
+        if (typeof kind === "string" && kind.trim() !== "" && kind !== "user") {
+          pendingUser = null;
+          lastReply = "";
+          continue;
+        }
       }
+      const rawText = extractTextBlocks(data.content);
       const cleaned = cleanUserQueryForTransport(rawText);
-      if (!cleaned.text || shouldSkipRawQuery(cleaned.text)) {
+      if (!cleaned.text || isSyntheticSystemQuery(cleaned.text) || shouldSkipRawQuery(cleaned.text)) {
         pendingUser = null;
         lastReply = "";
         continue;
@@ -469,6 +504,11 @@ export function syncLocalAgentSessions(
   } = {}
 ): MultiAgentSyncReport {
   const absRoot = path.resolve(root);
+  try {
+    sanitizeStoredPersonaStreams(absRoot);
+  } catch {
+    // 历史污染清理失败不阻断增量采集
+  }
   const cfg = getPersonaConfig(absRoot);
   if (!cfg.enabled || cfg.mode === "off") {
     return { scannedFiles: 0, importedTurns: 0, byAgent: {} };
@@ -478,8 +518,8 @@ export function syncLocalAgentSessions(
   const maxAgeDays = Math.max(1, opts.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS);
   const maxFilesPerAgent = Math.max(1, opts.maxFilesPerAgent ?? DEFAULT_MAX_FILES_PER_AGENT);
   const cutoffMs = Date.now() - maxAgeDays * 86_400_000;
-  const cursors = loadCursorStore(absRoot);
-  let cursorsChanged = false;
+  const { store: cursors, migrated: cursorsMigrated } = loadCursorStore(absRoot);
+  let cursorsChanged = cursorsMigrated;
 
   const report: MultiAgentSyncReport = {
     scannedFiles: 0,

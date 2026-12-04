@@ -384,11 +384,19 @@ export function classifyGatewayError(err: unknown): {
   };
 }
 
+const CREDENTIAL_PHRASE_SOURCE =
+  "(?:密码|口令|passwd|password)\\s*(?:[:：=]|是|为)?\\s*[^\\s,，;；。\"'`<>()（）]{3,64}";
+
+/** 全文抹除明文「密码 xxx / password: xxx」类口令短语（不截断、不折叠空白）。 */
+export function redactCredentialPhrases(text: string): string {
+  return String(text ?? "").replace(new RegExp(CREDENTIAL_PHRASE_SOURCE, "gi"), "密码 <redacted-secret>");
+}
+
 /**
  * 在切片落盘前先抹除本地用户名路径、敏感凭据模式与邮箱，避免把隐私或密钥写进画像。
  */
 export function redactObservationText(input: string, maxLen = 220): string {
-  let cleaned = String(input || "").replace(/\s+/g, " ").trim();
+  let cleaned = redactCredentialPhrases(String(input || "")).replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
 
   const hits = scanSensitivePatterns([{ label: "slice", content: cleaned }]);

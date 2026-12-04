@@ -14,6 +14,7 @@ import {
   getPersonaConfig,
   getPersonaRuntimeState,
   isWorkspaceExcluded,
+  redactCredentialPhrases,
   redactObservationText,
   savePersonaRuntimeState,
   withPersonaLock
@@ -169,6 +170,18 @@ function collectMetadataAttachmentPaths(rawInput: string): string[] {
   return out;
 }
 
+/** 判定是否为宿主/运行时注入的合成系统提示（非用户真实提问） */
+export function isSyntheticSystemQuery(raw: string): boolean {
+  const text = String(raw || "").trim();
+  if (!text) return false;
+  return (
+    /^(?:<system-reminder>|<CONTEXT_SUMMARY>|\[plan review|<automated_reminder>|#\s*Milestone Continuation\b)/i.test(text) ||
+    /^Current runtime context\.\s+This snapshot supersedes/i.test(text) ||
+    /^Time sampled while preparing turn\s+\d+/i.test(text) ||
+    /^(?:\[MNEMON\]|MNEMON RUNTIME MEMORY SNAPSHOT\b|\[dsh-mnemon:)/i.test(text)
+  );
+}
+
 /** 清洗用户原始提问，剥离宿主注入标签并折叠大段粘贴代码/报错 */
 export function cleanUserQueryForTransport(rawInput: string): {
   text: string;
@@ -195,7 +208,11 @@ export function cleanUserQueryForTransport(rawInput: string): {
     body = body
       .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
       .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, "")
+      .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
       .replace(/<CONTEXT_SUMMARY>[\s\S]*?<\/CONTEXT_SUMMARY>/gi, "");
+  }
+  if (isSyntheticSystemQuery(body)) {
+    return { text: "", hasAttachment, attachmentPaths };
   }
 
   body = body.replace(/```[\s\S]*?```/g, (block) => {
@@ -736,5 +753,86 @@ export function clearAllPendingDialogueTurns(root: string): void {
       }
     }
     pruneOrphanPersonaAttachmentsUnlocked(absRoot);
+  });
+}
+
+/**
+ * 清理历史已落盘的污染数据：剔除合成系统提示轮次、对残留文本重新脱敏，
+ * 并抹除 persona-last-trace.json 中的明文口令（不截断 userPrompt）。
+ */
+export function sanitizeStoredPersonaStreams(root: string): { removedTurns: number; redactedTurns: number } {
+  const absRoot = path.resolve(root);
+  const result = { removedTurns: 0, redactedTurns: 0 };
+  if (!fs.existsSync(absRoot)) return result;
+
+  return withPersonaLock(absRoot, () => {
+    const dir = getPersonaStreamsDir(absRoot);
+    let streamsChanged = false;
+
+    if (fs.existsSync(dir)) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        const fp = path.join(dir, entry.name);
+        try {
+          const turns = readStreamFile(fp);
+          if (turns.length === 0) continue;
+          let fileChanged = false;
+          const kept: PersonaDialogueTurn[] = [];
+          for (const t of turns) {
+            if (isSyntheticSystemQuery(String(t.userQuery || ""))) {
+              result.removedTurns += 1;
+              fileChanged = true;
+              continue;
+            }
+            const nextQuery = redactObservationText(String(t.userQuery || ""), 780);
+            const nextSummary = redactObservationText(String(t.assistantSummary || ""), 360);
+            if (nextQuery !== t.userQuery || nextSummary !== (t.assistantSummary || "")) {
+              result.redactedTurns += 1;
+              fileChanged = true;
+              kept.push({ ...t, userQuery: nextQuery, assistantSummary: nextSummary });
+            } else {
+              kept.push(t);
+            }
+          }
+          if (!fileChanged) continue;
+          streamsChanged = true;
+          if (kept.length === 0) {
+            fs.rmSync(fp, { force: true });
+          } else {
+            writeStreamFileAtomic(fp, kept);
+          }
+        } catch {
+          // 单个流文件异常不阻断其余清理
+        }
+      }
+    }
+
+    if (streamsChanged) {
+      pruneOrphanPersonaAttachmentsUnlocked(absRoot);
+      const totalPending = countInboxLinesQuick(absRoot) + countAllPendingTurnsUnlocked(absRoot);
+      if (getPersonaRuntimeState(absRoot).pendingCount !== totalPending) {
+        savePersonaRuntimeState(absRoot, { pendingCount: totalPending });
+      }
+    }
+
+    const tracePath = path.join(absRoot, "persona-last-trace.json");
+    if (fs.existsSync(tracePath)) {
+      try {
+        const trace = JSON.parse(fs.readFileSync(tracePath, "utf8")) as Record<string, unknown>;
+        if (trace && typeof trace === "object" && typeof trace.userPrompt === "string") {
+          const scrubbed = redactCredentialPhrases(trace.userPrompt);
+          if (scrubbed !== trace.userPrompt) {
+            trace.userPrompt = scrubbed;
+            const tmpPath = `${tracePath}.${process.pid}.tmp`;
+            fs.writeFileSync(tmpPath, `${JSON.stringify(trace, null, 2)}\n`, "utf8");
+            fs.renameSync(tmpPath, tracePath);
+          }
+        }
+      } catch {
+        // 轨迹文件损坏时忽略
+      }
+    }
+
+    return result;
   });
 }

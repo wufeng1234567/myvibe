@@ -171,6 +171,7 @@ export {
   getPersonaRuntimePath,
   getPersonaRuntimeState,
   isWorkspaceExcluded,
+  redactCredentialPhrases,
   redactObservationText,
   registerPersonaConfigSyncHook,
   registerPersonaProfileSyncHooks,
@@ -218,10 +219,12 @@ export {
   getPersonaAttachmentsDir,
   getPersonaStreamsDir,
   ingestDialogueTurn,
+  isSyntheticSystemQuery,
   listAllPendingDialogueTurns,
   listPendingDialogueBatches,
   markDialogueTurnsReflected,
   resolvePersonaAttachmentFile,
+  sanitizeStoredPersonaStreams,
   slimAssistantReplyForTransport,
   type SessionDialogueBatch
 } from "./persona/dialogueStream.js";
