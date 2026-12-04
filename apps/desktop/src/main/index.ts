@@ -34,6 +34,7 @@ import {
   deleteNote,
   deletePersonaCandidate,
   deletePersonaInboxItem,
+  deletePersonaProfileRule,
   deletePendingDialogueTurn,
   deleteVaultCustomFolder,
   deleteVaultFile,
@@ -89,6 +90,7 @@ import {
   searchVault,
   startVaultFolderWatcher,
   summarizeVaultFileWithAi,
+  syncPersonaToRuleFiles,
   togglePersonaRulePin,
   type VaultAsset,
   type VaultFolderWatcherHandle
@@ -169,6 +171,7 @@ function startPersonaWatchers(): void {
   const notifyRenderer = () => {
     if (personaNotifyTimer) clearTimeout(personaNotifyTimer);
     personaNotifyTimer = setTimeout(() => {
+      syncPersonaToRuleFiles(MYVIBE_HOME);
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) {
           win.webContents.send(PERSONA_UPDATED_EVENT);
@@ -596,6 +599,9 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.PERSONA_TOGGLE_PIN, (itemId) =>
     togglePersonaRulePin(MYVIBE_HOME, itemId)
   );
+  handleIpc(IPC_CHANNELS.PERSONA_DELETE_RULE, (itemId) =>
+    deletePersonaProfileRule(MYVIBE_HOME, itemId)
+  );
   handleIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, (opts) =>
     compilePersonaPrompt(MYVIBE_HOME, opts || {})
   );
@@ -880,6 +886,7 @@ void app.whenReady().then(() => {
       }
     }
   });
+  syncPersonaToRuleFiles(MYVIBE_HOME);
   startPersonaWatchers();
   createWindow();
 

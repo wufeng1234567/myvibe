@@ -188,10 +188,50 @@
             </div>
           </div>
           <div class="detail-header-actions">
-            <button type="button" class="btn btn-sm btn-primary" title="将源码文件投递到指定项目目录" @click="startDeliverBrick">
-              <LineIcon name="folder-open" :size="14" />
-              <span>投递到目录</span>
-            </button>
+            <div ref="deliverPopoverWrapRef" class="persona-repo-anchor">
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                data-tip="一键投递源码到本机项目子目录"
+                @click="toggleDeliverPopover"
+              >
+                <LineIcon name="folder-open" :size="14" />
+                <span>投递到项目</span>
+                <LineIcon name="chevron-down" :size="11" />
+              </button>
+
+              <div v-if="deliverPopoverOpen" class="persona-repo-popover">
+                <div class="persona-repo-head">选择目标项目并投递源码</div>
+                <div class="brick-deliver-subdir">
+                  <span class="meta-line" style="margin-top: 0; white-space: nowrap">目标子目录</span>
+                  <input
+                    v-model="deliverSubDir"
+                    class="input"
+                    style="height: 26px; font-size: 12px"
+                    placeholder="如 src/components"
+                  />
+                </div>
+                <div v-if="localGitRepos.length > 0" class="persona-repo-list">
+                  <button
+                    v-for="repo in localGitRepos"
+                    :key="repo.path"
+                    type="button"
+                    class="persona-repo-item"
+                    @click="deliverToRepo(repo.path)"
+                  >
+                    <LineIcon name="folder" :size="13" />
+                    <span class="persona-repo-name">{{ repo.name }}</span>
+                    <span class="persona-repo-path">{{ repo.path }}</span>
+                  </button>
+                </div>
+                <div v-else class="persona-repo-empty">未在旁路目录发现本地项目</div>
+                <div class="persona-repo-foot">
+                  <button type="button" class="persona-repo-other" @click="pickOtherDeliverDir">
+                    选择其他文件夹…
+                  </button>
+                </div>
+              </div>
+            </div>
             <button type="button" class="btn btn-sm" @click="editCurrent">
               <LineIcon name="edit" :size="14" />
               <span>更新版本</span>
@@ -290,7 +330,13 @@
  * 代码轮子管理视图：
  * 支持实时检索、多文件源码标签页新建/更新（保留已有 stack/tags/aliases）、Markdown 契约预览及软警告放行保存。
  */
-import type { BrickFileEntry, BrickMeta, NoteMeta, SensitiveWarning } from "@myvibe/core";
+import type {
+  BrickFileEntry,
+  BrickMeta,
+  DiscoveredGitRepo,
+  NoteMeta,
+  SensitiveWarning
+} from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatSecurityRule } from "../utils/i18nLabels.js";
@@ -324,6 +370,10 @@ const activeFileIdx = ref(0);
 const copiedFilePath = ref("");
 const deliverModalOpen = ref(false);
 const deliverDirDraft = ref("");
+const deliverPopoverOpen = ref(false);
+const deliverPopoverWrapRef = ref<HTMLElement | null>(null);
+const localGitRepos = ref<DiscoveredGitRepo[]>([]);
+const deliverSubDir = ref("src");
 let copyTimer: number | undefined;
 let searchTimer: number | undefined;
 
@@ -426,6 +476,7 @@ async function reload() {
 
 async function selectBrick(id: string) {
   creating.value = false;
+  deliverPopoverOpen.value = false;
   selectedId.value = id;
   void reloadNotesIndex();
   const res = await runWithErrorToast(notify, () => window.myvibe.getBrick(id, true));
@@ -435,6 +486,13 @@ async function selectBrick(id: string) {
       brickMd: res.brickMd,
       files: res.files || []
     };
+    const cat = (res.meta.category || "").toLowerCase();
+    deliverSubDir.value =
+      cat === "vue" || cat === "uniapp"
+        ? "src/components"
+        : cat === "utils"
+          ? "src/utils"
+          : "src";
   }
 }
 
@@ -549,7 +607,30 @@ async function deliverToDir(targetDir: string) {
   notify(`已投递 ${res.writtenFiles.length} 个源码文件至 ${res.targetDir}`);
 }
 
-async function startDeliverBrick() {
+async function toggleDeliverPopover() {
+  if (!detail.value) return;
+  const next = !deliverPopoverOpen.value;
+  deliverPopoverOpen.value = next;
+  if (next && localGitRepos.value.length === 0) {
+    try {
+      localGitRepos.value = await window.myvibe.listLocalGitRepos();
+    } catch {
+      // 忽略自动发现异常
+    }
+  }
+}
+
+async function deliverToRepo(repoRoot: string) {
+  deliverPopoverOpen.value = false;
+  const sub = deliverSubDir.value.trim().replace(/^[/\\]+|[/\\]+$/g, "");
+  const sep = repoRoot.includes("\\") ? "\\" : "/";
+  const normalizedSub = sub.replace(/[/\\]+/g, sep);
+  const fullTarget = normalizedSub ? `${repoRoot.replace(/[/\\]+$/, "")}${sep}${normalizedSub}` : repoRoot;
+  await deliverToDir(fullTarget);
+}
+
+async function pickOtherDeliverDir() {
+  deliverPopoverOpen.value = false;
   if (!detail.value) return;
   if (window.myvibe.isElectron === false) {
     deliverDirDraft.value = "";
@@ -571,6 +652,21 @@ async function confirmWebDeliver() {
   await deliverToDir(dir);
 }
 
+function handleOutsideDeliverPopover(e: MouseEvent) {
+  if (!deliverPopoverOpen.value) return;
+  const wrap = deliverPopoverWrapRef.value;
+  if (wrap && !wrap.contains(e.target as Node)) {
+    deliverPopoverOpen.value = false;
+  }
+}
+
+function onBrickKeyDown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && creating.value) {
+    e.preventDefault();
+    void submitBrick(false);
+  }
+}
+
 watch(
   [() => props.focusTargetId, () => props.focusSeq],
   ([id]) => {
@@ -582,11 +678,21 @@ watch(
 );
 
 onMounted(() => {
+  document.addEventListener("mousedown", handleOutsideDeliverPopover, true);
+  window.addEventListener("keydown", onBrickKeyDown);
   void reload();
   void reloadNotesIndex();
+  void window.myvibe
+    .listLocalGitRepos()
+    .then((repos) => {
+      if (Array.isArray(repos)) localGitRepos.value = repos;
+    })
+    .catch(() => {});
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener("mousedown", handleOutsideDeliverPopover, true);
+  window.removeEventListener("keydown", onBrickKeyDown);
   if (searchTimer) window.clearTimeout(searchTimer);
   if (copyTimer) window.clearTimeout(copyTimer);
 });

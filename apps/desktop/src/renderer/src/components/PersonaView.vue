@@ -321,7 +321,13 @@
               </div>
             </div>
             <div v-else-if="overview?.candidates.length" class="persona-card-list">
-              <div v-for="c in overview.candidates" :key="c.id" class="persona-item-card">
+              <div
+                v-for="c in overview.candidates"
+                :id="`persona-item-${c.id}`"
+                :key="c.id"
+                class="persona-item-card"
+                :class="{ 'is-highlighted': highlightedItemId === c.id }"
+              >
                 <div class="persona-item-top">
                   <span class="tag-pill">{{ formatDimension(c.dimension) }}</span>
                   <span class="badge">{{ c.scope || 'global' }}</span>
@@ -448,6 +454,19 @@
               <button v-if="isElectron" type="button" class="btn btn-sm" @click="pickExcludedDir">选择目录</button>
               <button type="button" class="btn btn-primary btn-sm" @click="addExcludedPath">添加</button>
             </div>
+            <div v-if="unexcludedGitRepos.length > 0" class="persona-exclude-quick">
+              <span class="meta-line" style="margin-top: 0">可一键忽略本机项目：</span>
+              <button
+                v-for="repo in unexcludedGitRepos"
+                :key="repo.path"
+                type="button"
+                class="chip"
+                :data-tip="repo.path"
+                @click="quickExcludeRepo(repo.path)"
+              >
+                + {{ repo.name }}
+              </button>
+            </div>
             <div v-if="overview?.config.excludedWorkspaces.length" class="persona-card-list">
               <div v-for="dir in overview.config.excludedWorkspaces" :key="dir" class="persona-exclude-row">
                 <span class="persona-exclude-path" :title="dir">{{ dir }}</span>
@@ -466,13 +485,11 @@
         <div class="persona-pane-head">
           <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap">
             <strong style="font-size: 13.5px">长期画像 (PROFILE.md)</strong>
-            <span
-              class="badge"
-              data-tip="常驻层每次对话自动生效，扩展规则按任务场景与技术栈动态召回"
-            >
+            <span class="badge" :data-tip="headerBadgeTip">
               常驻 {{ l0Preview?.l0Count ?? overview?.coreBulletCount ?? 0 }} 条 · 总库
               {{ overview?.coreBulletCount || 0 }} / {{ overview?.maxProfileCapacity || 48 }} 条 · 约
               {{ l0Preview?.estimatedTokens ?? overview?.estimatedTokens ?? 0 }} tok
+              <template v-if="hasSyncedRules"> · 已同步 AGENTS.md</template>
             </span>
           </div>
           <div class="persona-head-actions">
@@ -539,16 +556,24 @@
                 <div class="persona-card-list">
                   <div
                     v-for="item in section.items"
+                    :id="`persona-item-${item.id}`"
                     :key="item.id"
                     class="persona-item-card persona-rule-card"
-                    :class="{ 'is-pinned': item.pinned }"
+                    :class="{ 'is-pinned': item.pinned, 'is-highlighted': highlightedItemId === item.id }"
                   >
                     <div class="persona-item-top">
                       <span class="tag-pill">{{ formatScopeLabel(item.scope) }}</span>
                       <span v-if="item.when" class="badge">{{ item.when }}</span>
-                      <span v-if="item.noteRef" class="badge" data-tip="已关联本地深度偏好笔记">
-                        {{ item.noteRef }}
-                      </span>
+                      <button
+                        v-if="item.noteRef"
+                        type="button"
+                        class="knowledge-jump-pill"
+                        style="height: 20px; padding: 0 7px; font-size: 11px"
+                        data-tip="点击查看完整经验笔记"
+                        @click="emit('jump-note', item.noteRef)"
+                      >
+                        <span>{{ item.noteRef }} →</span>
+                      </button>
                       <span class="meta-line" style="margin-top: 0; margin-left: auto">
                         命中 {{ item.hits }}
                       </span>
@@ -560,6 +585,14 @@
                         @click="togglePinRule(item.id)"
                       >
                         {{ item.pinned ? '已置顶' : '置顶常驻' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-icon-only"
+                        data-tip="删除该条习惯规则"
+                        @click="removeProfileRule(item.id)"
+                      >
+                        <LineIcon name="trash" :size="12" />
                       </button>
                     </div>
                     <div class="persona-item-rule">{{ item.rule }}</div>
@@ -718,7 +751,7 @@ import type {
   PersonaReflectionTrace,
   PersonaSignalKind
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import {
@@ -731,10 +764,15 @@ import LineIcon from "./icons/LineIcon.vue";
 
 const isElectron = window.myvibe.isElectron !== false;
 
+const props = defineProps<{
+  focusJump?: { itemId: string; tab: "rules" | "candidates"; seq: number } | null;
+}>();
+
 const emit = defineEmits<{
   (e: "notify", msg: string, isError?: boolean): void;
   (e: "refresh-status"): void;
   (e: "jump-ai"): void;
+  (e: "jump-note", id: string): void;
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
@@ -786,7 +824,28 @@ const liveTrace = ref<PersonaReflectionTrace | null>(null);
 const traceOpen = ref(false);
 const traceTab = ref<"output" | "prompt">("output");
 const reflectElapsedMs = ref(0);
+const highlightedItemId = ref("");
 let reflectClockTimer: number | undefined;
+let highlightTimer: number | undefined;
+
+const hasSyncedRules = computed(() =>
+  Boolean(overview.value?.syncedRuleFiles?.some((f) => f.synced))
+);
+
+const headerBadgeTip = computed(() => {
+  const synced = (overview.value?.syncedRuleFiles || []).filter((f) => f.synced);
+  if (synced.length === 0) {
+    return "常驻层每次对话自动生效，扩展规则按任务场景与技术栈动态召回";
+  }
+  return `已热同步至：${synced.map((f) => f.label).join(" / ")}`;
+});
+
+const unexcludedGitRepos = computed(() => {
+  const excludedSet = new Set(
+    (overview.value?.config.excludedWorkspaces || []).map((p) => p.toLowerCase())
+  );
+  return localGitRepos.value.filter((r) => !excludedSet.has(r.path.toLowerCase()));
+});
 
 const activeTrace = computed<PersonaReflectionTrace | null>(
   () => liveTrace.value || overview.value?.lastTrace || null
@@ -934,6 +993,18 @@ async function togglePinRule(itemId: string) {
     syncDrafts(ov);
     emit("refresh-status");
     void refreshAiSimPreview();
+  }
+}
+
+async function removeProfileRule(itemId: string) {
+  const ov = await runWithErrorToast(notify, () =>
+    window.myvibe.deletePersonaProfileRule(itemId)
+  );
+  if (ov) {
+    syncDrafts(ov);
+    emit("refresh-status");
+    void refreshAiSimPreview();
+    notify("已删除该条画像规则并同步规则文件");
   }
 }
 
@@ -1289,6 +1360,12 @@ async function removeExcludedPath(dir: string) {
   await patchConfig({ excludedWorkspaces: next }, "已取消忽略目录");
 }
 
+async function quickExcludeRepo(dirPath: string) {
+  if (!overview.value) return;
+  const next = [...new Set([...overview.value.config.excludedWorkspaces, dirPath])];
+  await patchConfig({ excludedWorkspaces: next }, `已忽略项目：${dirPath}`);
+}
+
 async function openDataFolder() {
   await runWithErrorToast(notify, () => window.myvibe.openDataDir());
 }
@@ -1304,8 +1381,46 @@ function handleOutsideRepoPopover(e: MouseEvent) {
   }
 }
 
+function onPersonaKeyDown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    if (rightViewMode.value === "markdown") {
+      e.preventDefault();
+      void saveProfileMd();
+    } else if (leftTab.value === "candidates" && obsRawEdit.value) {
+      e.preventDefault();
+      void saveObsMd();
+    }
+  }
+}
+
+watch(
+  () => props.focusJump?.seq,
+  () => {
+    const jump = props.focusJump;
+    if (!jump) return;
+    if (jump.tab === "candidates") {
+      leftTab.value = "candidates";
+      obsRawEdit.value = false;
+    } else {
+      rightViewMode.value = "rules";
+    }
+    highlightedItemId.value = jump.itemId;
+    if (highlightTimer) window.clearTimeout(highlightTimer);
+    highlightTimer = window.setTimeout(() => {
+      highlightedItemId.value = "";
+    }, 2200);
+    void nextTick(() => {
+      document
+        .getElementById(`persona-item-${jump.itemId}`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+  },
+  { immediate: true }
+);
+
 onMounted(() => {
   window.addEventListener("keydown", handleLightboxKeydown);
+  window.addEventListener("keydown", onPersonaKeyDown);
   document.addEventListener("mousedown", handleOutsideRepoPopover, true);
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
     if (rightViewMode.value !== "markdown" && !obsRawEdit.value) {
@@ -1321,7 +1436,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopReflectTimer();
   if (simDebounceTimer) window.clearTimeout(simDebounceTimer);
+  if (highlightTimer) window.clearTimeout(highlightTimer);
   window.removeEventListener("keydown", handleLightboxKeydown);
+  window.removeEventListener("keydown", onPersonaKeyDown);
   document.removeEventListener("mousedown", handleOutsideRepoPopover, true);
   stopPersonaWatch?.();
   stopReflectProgress?.();

@@ -141,9 +141,11 @@
           />
           <PersonaView
             v-else-if="activeTab === 'persona'"
+            :focus-jump="personaJump"
             @refresh-status="refreshStatus"
             @notify="showToast"
             @jump-ai="activeTab = 'ai'"
+            @jump-note="onJumpNote"
           />
           <AiGatewayView
             v-else-if="activeTab === 'ai'"
@@ -172,6 +174,7 @@
       @jump-vault="onJumpVault"
       @jump-note="onJumpNote"
       @jump-brick="onJumpBrick"
+      @jump-persona="onJumpPersona"
       @jump-ai="onJumpAi"
     />
 
@@ -224,6 +227,7 @@ const noteJumpSeq = ref(0);
 const noteDraftSeed = ref<(NoteDraftSeed & { seq: number }) | null>(null);
 const brickTargetId = ref<string | null>(null);
 const brickJumpSeq = ref(0);
+const personaJump = ref<{ itemId: string; tab: "rules" | "candidates"; seq: number } | null>(null);
 const aiTargetModelId = ref<string | null>(null);
 const aiJumpSeq = ref(0);
 const gatewayModelCount = ref<number | null>(null);
@@ -307,6 +311,11 @@ function onJumpBrick(id: string) {
   brickTargetId.value = id;
   brickJumpSeq.value = ++jumpSeq;
   activeTab.value = "bricks";
+}
+
+function onJumpPersona(payload: { itemId: string; tab: "rules" | "candidates" }) {
+  personaJump.value = { itemId: payload.itemId, tab: payload.tab, seq: ++jumpSeq };
+  activeTab.value = "persona";
 }
 
 function onJumpAi(modelId: string) {

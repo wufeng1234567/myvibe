@@ -73,6 +73,21 @@
 
         <div class="detail-scroll">
           <div class="form-stack">
+            <div v-if="!selectedId" class="note-template-row">
+              <span class="meta-line" style="margin-top: 0">专题模板</span>
+              <div class="chips" style="margin-top: 0">
+                <button
+                  v-for="tpl in NOTE_TOPIC_TEMPLATES"
+                  :key="tpl.topic"
+                  type="button"
+                  class="chip"
+                  :class="{ active: currentDraftTopic === tpl.topic }"
+                  @click="applyNoteTemplate(tpl.topic)"
+                >
+                  {{ tpl.label }} {{ tpl.topic }}/
+                </button>
+              </div>
+            </div>
             <div class="form-grid-2">
               <div class="field-group">
                 <label class="field-label">唯一标识</label>
@@ -215,7 +230,7 @@
  * 四层经验知识库视图（偏好 / 避坑 / 方案 / 档案）：
  * 支持实时检索、专题过滤、完整保留关联元数据，以及敏感信息软警告放行保存。
  */
-import type { NoteMeta, SensitiveWarning } from "@myvibe/core";
+import type { NoteMeta, NoteTopic, SensitiveWarning } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatNoteTopic, formatSecurityRule } from "../utils/i18nLabels.js";
@@ -262,6 +277,52 @@ const form = reactive({
 });
 
 const noteHtml = computed(() => renderMarkdown(detail.value?.content || ""));
+
+const NOTE_TOPIC_TEMPLATES: ReadonlyArray<{ topic: NoteTopic; label: string; skeleton: string }> = [
+  {
+    topic: "prefs",
+    label: "偏好",
+    skeleton: "# 标题\n\n## 核心原则\n- \n\n## 推荐做法\n- \n\n## 禁止事项\n- \n"
+  },
+  {
+    topic: "pitfalls",
+    label: "避坑",
+    skeleton: "# 标题\n\n## 触发症状\n- \n\n## 根因分析\n- \n\n## 已验证解法\n- \n"
+  },
+  {
+    topic: "patterns",
+    label: "方案",
+    skeleton: "# 标题\n\n## 适用场景\n- \n\n## 核心架构与状态\n- \n\n## 边界约束\n- \n"
+  },
+  {
+    topic: "refs",
+    label: "档案",
+    skeleton: "# 标题\n\n## 事实与关键指标\n- \n\n## 可复用片段\n- \n\n## 适用边界\n- \n"
+  }
+];
+
+const STARTER_SKELETONS = new Set([
+  "# 标题\n\n## 核心内容\n",
+  ...NOTE_TOPIC_TEMPLATES.map((t) => t.skeleton.trim())
+]);
+
+const currentDraftTopic = computed<NoteTopic | "">(() => {
+  const prefix = form.id.trim().split("/")[0] as NoteTopic;
+  return NOTE_TOPIC_TEMPLATES.some((t) => t.topic === prefix) ? prefix : "";
+});
+
+function applyNoteTemplate(targetTopic: NoteTopic) {
+  const tpl = NOTE_TOPIC_TEMPLATES.find((t) => t.topic === targetTopic);
+  if (!tpl) return;
+  const trimmedId = form.id.trim();
+  const slashIdx = trimmedId.indexOf("/");
+  const slug = slashIdx >= 0 ? trimmedId.slice(slashIdx + 1) : trimmedId;
+  form.id = `${targetTopic}/${slug}`;
+  const trimmedBody = form.content.trim();
+  if (!trimmedBody || STARTER_SKELETONS.has(trimmedBody)) {
+    form.content = tpl.skeleton;
+  }
+}
 
 function splitList(raw: string): string[] {
   return raw
@@ -336,10 +397,15 @@ async function selectNote(id: string) {
 }
 
 function startNew() {
+  selectedId.value = null;
   editing.value = true;
   aiSeedBaseline = "";
+  const initTopic = (NOTE_TOPIC_TEMPLATES.some((t) => t.topic === topic.value)
+    ? topic.value
+    : "pitfalls") as NoteTopic;
+  const initTpl = NOTE_TOPIC_TEMPLATES.find((t) => t.topic === initTopic) || NOTE_TOPIC_TEMPLATES[1];
   Object.assign(form, {
-    id: topic.value ? `${topic.value}/` : "pitfalls/",
+    id: `${initTopic}/`,
     title: "",
     summary: "",
     tagsText: "",
@@ -347,7 +413,7 @@ function startNew() {
     aliasesText: "",
     symptomsText: "",
     relatedBricksText: "",
-    content: "# 标题\n\n## 核心内容\n"
+    content: initTpl.skeleton
   });
 }
 
@@ -454,11 +520,20 @@ watch(
   { immediate: true }
 );
 
+function onNoteKeyDown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && editing.value) {
+    e.preventDefault();
+    void submitNote(false);
+  }
+}
+
 onMounted(() => {
+  window.addEventListener("keydown", onNoteKeyDown);
   void reload();
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onNoteKeyDown);
   if (searchTimer) window.clearTimeout(searchTimer);
   if (copyTimer) window.clearTimeout(copyTimer);
 });

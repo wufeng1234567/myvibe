@@ -307,6 +307,8 @@ export function myvibeDevApiPlugin(): Plugin {
               core.discoverLocalGitRepos(root),
             [IPC_CHANNELS.PERSONA_TOGGLE_PIN]: (itemId) =>
               core.togglePersonaRulePin(root, itemId),
+            [IPC_CHANNELS.PERSONA_DELETE_RULE]: (itemId) =>
+              core.deletePersonaProfileRule(root, itemId),
             [IPC_CHANNELS.PERSONA_COMPILE_PREVIEW]: (opts) =>
               core.compilePersonaPrompt(root, opts || {}),
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),

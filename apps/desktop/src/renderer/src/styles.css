@@ -4009,3 +4009,33 @@ mark.hl-mark.is-current {
     grid-template-columns: 1fr;
   }
 }
+
+.persona-item-card.is-highlighted {
+  border-color: var(--btn-ink);
+  background: var(--bg-subtle);
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.08);
+}
+
+.persona-exclude-quick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.brick-deliver-subdir {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-canvas);
+}
+
+.note-template-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

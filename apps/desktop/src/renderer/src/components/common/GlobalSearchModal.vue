@@ -8,7 +8,7 @@
             ref="inputRef"
             :value="query"
             class="global-search-input"
-            placeholder="全局搜索文件台文档、经验笔记、代码轮子或模型..."
+            placeholder="全局搜索文件台文档、经验笔记、代码轮子、开发画像或模型..."
             @compositionstart="composing = true"
             @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onInput(($event.target as HTMLInputElement).value)"
@@ -72,12 +72,13 @@ import LineIcon from "../icons/LineIcon.vue";
 
 interface SearchEntryItem {
   uid: string;
-  kind: "vault" | "note" | "brick" | "ai";
+  kind: "vault" | "note" | "brick" | "persona" | "ai";
   id: string;
   title: string;
   sub: string;
   badge?: string;
   locator?: string;
+  personaTab?: "rules" | "candidates";
   icon: LineIconName;
 }
 
@@ -90,6 +91,7 @@ const emit = defineEmits<{
   (e: "jump-vault", payload: { id: string; query: string; locator?: string }): void;
   (e: "jump-note", id: string): void;
   (e: "jump-brick", id: string): void;
+  (e: "jump-persona", payload: { itemId: string; tab: "rules" | "candidates" }): void;
   (e: "jump-ai", modelId: string): void;
 }>();
 
@@ -100,6 +102,7 @@ const loading = ref(false);
 const vaultItems = ref<SearchEntryItem[]>([]);
 const noteItems = ref<SearchEntryItem[]>([]);
 const brickItems = ref<SearchEntryItem[]>([]);
+const personaItems = ref<SearchEntryItem[]>([]);
 const aiItems = ref<SearchEntryItem[]>([]);
 const activeUid = ref("");
 let debounceTimer: number | undefined;
@@ -115,6 +118,9 @@ const groupedSections = computed(() => {
   }
   if (brickItems.value.length > 0) {
     sections.push({ key: "bricks", label: "代码轮子", items: brickItems.value });
+  }
+  if (personaItems.value.length > 0) {
+    sections.push({ key: "persona", label: "开发画像", items: personaItems.value });
   }
   if (aiItems.value.length > 0) {
     sections.push({ key: "ai", label: "模型网关", items: aiItems.value });
@@ -167,12 +173,13 @@ async function runSearch() {
   }
 
   try {
-    const [vRes, nRes, bRes] = await Promise.all([
+    const [vRes, nRes, bRes, pOv] = await Promise.all([
       q
         ? window.myvibe.searchVault({ query: q, limit: 6 })
         : window.myvibe.listVaultFiles().then((r) => r.items.slice(0, 5)),
       window.myvibe.listNotes({ query: q || undefined }).then((list) => list.slice(0, 5)),
-      window.myvibe.listBricks({ query: q || undefined }).then((list) => list.slice(0, 5))
+      window.myvibe.listBricks({ query: q || undefined }).then((list) => list.slice(0, 5)),
+      window.myvibe.getPersonaOverview().catch(() => null)
     ]);
 
     if (seq !== searchSeq) return;
@@ -211,6 +218,57 @@ async function runSearch() {
       badge: `v${b.version}`,
       icon: "blocks"
     }));
+
+    if (pOv) {
+      const lowerQ = q.toLowerCase();
+      const matchedRules: SearchEntryItem[] = [];
+      const rulesPool = q
+        ? pOv.profileItems.filter((p) =>
+            `${p.rule} ${p.when || ""} ${p.dont || ""} ${p.scope || ""} ${p.noteRef || ""}`
+              .toLowerCase()
+              .includes(lowerQ)
+          )
+        : (pOv.profileItems.filter((p) => p.pinned).length > 0
+            ? pOv.profileItems.filter((p) => p.pinned)
+            : pOv.profileItems
+          ).slice(0, 3);
+
+      for (const p of rulesPool) {
+        matchedRules.push({
+          uid: `persona-rule:${p.id}`,
+          kind: "persona",
+          id: p.id,
+          personaTab: "rules",
+          title: p.rule,
+          sub: [p.when ? `场景：${p.when}` : "", p.dont ? `禁：${p.dont}` : "", p.noteRef || ""]
+            .filter(Boolean)
+            .join(" · ") || p.scope,
+          badge: p.pinned ? "常驻置顶" : p.scope || "global",
+          icon: "user"
+        });
+      }
+
+      if (q) {
+        for (const c of pOv.candidates) {
+          if (`${c.rule} ${c.evidence || ""} ${c.scope || ""}`.toLowerCase().includes(lowerQ)) {
+            matchedRules.push({
+              uid: `persona-cand:${c.id}`,
+              kind: "persona",
+              id: c.id,
+              personaTab: "candidates",
+              title: c.rule,
+              sub: c.evidence || c.scope,
+              badge: "待确认习惯",
+              icon: "user"
+            });
+          }
+        }
+      }
+
+      personaItems.value = matchedRules.slice(0, 5);
+    } else {
+      personaItems.value = [];
+    }
 
     if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
       activeUid.value = flatResults.value[0].uid;
@@ -261,6 +319,8 @@ function selectEntry(item: SearchEntryItem) {
     emit("jump-vault", { id: item.id, query: q, locator: item.locator });
   } else if (item.kind === "note") {
     emit("jump-note", item.id);
+  } else if (item.kind === "persona") {
+    emit("jump-persona", { itemId: item.id, tab: item.personaTab || "rules" });
   } else if (item.kind === "ai") {
     emit("jump-ai", item.id);
   } else {

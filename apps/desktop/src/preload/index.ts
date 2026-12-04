@@ -141,6 +141,7 @@ const api = {
   scanGitRepoHabits: (repoDir: string) => invokeIpc(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, repoDir),
   listLocalGitRepos: () => invokeIpc(IPC_CHANNELS.PERSONA_LIST_GIT_REPOS),
   togglePersonaRulePin: (itemId: string) => invokeIpc(IPC_CHANNELS.PERSONA_TOGGLE_PIN, itemId),
+  deletePersonaProfileRule: (itemId: string) => invokeIpc(IPC_CHANNELS.PERSONA_DELETE_RULE, itemId),
   compilePersonaPreview: (
     opts: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_COMPILE_PREVIEW>>[1]
   ) => invokeIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, opts),

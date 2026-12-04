@@ -88,6 +88,7 @@ export const IPC_CHANNELS = {
   PERSONA_SCAN_GIT_REPO: "persona:scanGitRepo",
   PERSONA_LIST_GIT_REPOS: "persona:listGitRepos",
   PERSONA_TOGGLE_PIN: "persona:togglePin",
+  PERSONA_DELETE_RULE: "persona:deleteRule",
   PERSONA_COMPILE_PREVIEW: "persona:compilePreview",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
@@ -367,6 +368,10 @@ export interface IpcContract {
     result: DiscoveredGitRepo[];
   };
   [IPC_CHANNELS.PERSONA_TOGGLE_PIN]: {
+    args: [itemId: string];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_DELETE_RULE]: {
     args: [itemId: string];
     result: PersonaOverview;
   };

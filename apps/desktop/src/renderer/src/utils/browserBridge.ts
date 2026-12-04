@@ -92,6 +92,7 @@ export function ensureBrowserBridge(): void {
     scanGitRepoHabits: (repoDir) => postBridge(IPC_CHANNELS.PERSONA_SCAN_GIT_REPO, repoDir),
     listLocalGitRepos: () => postBridge(IPC_CHANNELS.PERSONA_LIST_GIT_REPOS),
     togglePersonaRulePin: (itemId) => postBridge(IPC_CHANNELS.PERSONA_TOGGLE_PIN, itemId),
+    deletePersonaProfileRule: (itemId) => postBridge(IPC_CHANNELS.PERSONA_DELETE_RULE, itemId),
     compilePersonaPreview: (opts) => postBridge(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, opts),
 
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
