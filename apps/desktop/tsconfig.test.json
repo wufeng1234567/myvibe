@@ -9,6 +9,7 @@
   "include": [
     "src/shared/ipcContract.ts",
     "src/shared/agentIcons.ts",
+    "src/shared/uiSessionState.ts",
     "src/renderer/src/utils/agentBrandMarks.ts",
     "src/renderer/src/components/common/facetFilterTypes.ts",
     "src/renderer/src/components/vault/vaultTreeTypes.ts",

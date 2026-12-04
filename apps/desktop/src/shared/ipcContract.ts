@@ -56,6 +56,7 @@ import type {
   WatchedVaultFolder,
   WorkbenchStatus
 } from "@myvibe/core";
+import type { DesktopUiSessionPatch, DesktopUiSessionState } from "./uiSessionState.js";
 
 export const IPC_CHANNELS = {
   STATUS_GET: "status:get",
@@ -153,6 +154,8 @@ export const IPC_CHANNELS = {
   SHELL_OPEN_DIR: "shell:openDir",
   SHELL_OPEN_DATA_DIR: "shell:openDataDir",
   WINDOW_POPUP_MENU: "window:popupMenu",
+  UI_STATE_GET: "uiState:get",
+  UI_STATE_SAVE: "uiState:save",
   DIALOG_PICK_FILES: "dialog:pickFiles",
   DIALOG_PICK_DIRECTORY: "dialog:pickDirectory"
 } as const;
@@ -161,6 +164,8 @@ export const VAULT_AUTO_SYNCED_EVENT = "vault:autoSynced";
 export const PERSONA_UPDATED_EVENT = "persona:updated";
 export const PERSONA_REFLECT_PROGRESS_EVENT = "persona:reflectProgress";
 export const WINDOW_RESET_LAYOUT_EVENT = "window:reset-layout";
+export const UI_STATE_GET_SYNC_EVENT = "uiState:getSync";
+export const UI_STATE_SAVE_SYNC_EVENT = "uiState:saveSync";
 
 export type AppMenuKey = "app" | "edit" | "view";
 
@@ -621,6 +626,14 @@ export interface IpcContract {
   [IPC_CHANNELS.WINDOW_POPUP_MENU]: {
     args: [menuKey: AppMenuKey, x?: number, y?: number];
     result: boolean;
+  };
+  [IPC_CHANNELS.UI_STATE_GET]: {
+    args: [];
+    result: DesktopUiSessionState;
+  };
+  [IPC_CHANNELS.UI_STATE_SAVE]: {
+    args: [patch: DesktopUiSessionPatch];
+    result: DesktopUiSessionState;
   };
   [IPC_CHANNELS.DIALOG_PICK_FILES]: {
     args: [];

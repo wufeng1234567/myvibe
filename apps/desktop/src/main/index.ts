@@ -16,6 +16,7 @@ import {
   Menu,
   type MenuItemConstructorOptions,
   protocol,
+  screen,
   shell
 } from "electron";
 import {
@@ -132,9 +133,19 @@ import {
   type CachedOpenWithResult,
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
+  UI_STATE_GET_SYNC_EVENT,
+  UI_STATE_SAVE_SYNC_EVENT,
   VAULT_AUTO_SYNCED_EVENT,
   WINDOW_RESET_LAYOUT_EVENT
 } from "../shared/ipcContract.js";
+import {
+  clampWindowBoundsToWorkAreas,
+  mergeUiSessionState,
+  readDesktopUiStateFromDisk,
+  writeDesktopUiStateToDisk,
+  type DesktopUiSessionPatch,
+  type DesktopUiSessionState
+} from "../shared/uiSessionState.js";
 import {
   launchFileWithApplication,
   launchSystemOpenWithDialog,
@@ -188,9 +199,16 @@ function resolveDataRoot(): string {
 }
 
 const MYVIBE_HOME = resolveDataRoot();
+let cachedUiState: DesktopUiSessionState = readDesktopUiStateFromDisk(MYVIBE_HOME);
 let vaultWatcher: VaultFolderWatcherHandle | null = null;
 let personaWatchers: fs.FSWatcher[] = [];
 let personaNotifyTimer: NodeJS.Timeout | undefined;
+
+function applyAndPersistUiState(patch: DesktopUiSessionPatch): DesktopUiSessionState {
+  cachedUiState = mergeUiSessionState(cachedUiState, patch);
+  writeDesktopUiStateToDisk(MYVIBE_HOME, cachedUiState);
+  return cachedUiState;
+}
 
 const ROOT_PERSONA_WATCH_FILES = new Set([
   "persona-config.json",
@@ -402,9 +420,20 @@ function createWindow(): void {
         ? pngPath
         : undefined;
 
+  const isSmokeMode = process.env.MYVIBE_SMOKE_TEST === "1";
+  const restoredBounds = isSmokeMode
+    ? { width: 1280, height: 760 }
+    : clampWindowBoundsToWorkAreas(
+        cachedUiState.window,
+        screen.getAllDisplays().map((d) => d.workArea),
+        { width: 1280, height: 760, minWidth: 960, minHeight: 620 }
+      );
+
   const win = new BrowserWindow({
-    width: 1280,
-    height: 760,
+    width: restoredBounds.width,
+    height: restoredBounds.height,
+    ...(typeof restoredBounds.x === "number" ? { x: restoredBounds.x } : {}),
+    ...(typeof restoredBounds.y === "number" ? { y: restoredBounds.y } : {}),
     minWidth: 960,
     minHeight: 620,
     title: "拾叶 · MyVibe",
@@ -428,7 +457,40 @@ function createWindow(): void {
     }
   });
 
-  if (process.env.MYVIBE_SMOKE_TEST === "1") {
+  if (!isSmokeMode) {
+    if (restoredBounds.maximized) {
+      win.maximize();
+    }
+    let boundsSaveTimer: NodeJS.Timeout | undefined;
+    const captureAndSaveBounds = () => {
+      if (win.isDestroyed()) return;
+      const maximized = win.isMaximized();
+      const rect = maximized ? win.getNormalBounds() : win.getBounds();
+      applyAndPersistUiState({
+        window: {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          maximized
+        }
+      });
+    };
+    const scheduleBoundsSave = () => {
+      if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = setTimeout(captureAndSaveBounds, 250);
+    };
+    win.on("resize", scheduleBoundsSave);
+    win.on("move", scheduleBoundsSave);
+    win.on("maximize", captureAndSaveBounds);
+    win.on("unmaximize", captureAndSaveBounds);
+    win.on("close", () => {
+      if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+      captureAndSaveBounds();
+    });
+  }
+
+  if (isSmokeMode) {
     let settled = false;
     const smokeTimer = setTimeout(() => {
       if (settled) return;
@@ -1073,6 +1135,20 @@ function registerIpcHandlers(): void {
     if (res.canceled || !res.filePaths[0]) return null;
     registerAllowedLocalProjectDir(res.filePaths[0]);
     return res.filePaths[0];
+  });
+
+  handleIpc(IPC_CHANNELS.UI_STATE_GET, () => cachedUiState);
+  handleIpc(IPC_CHANNELS.UI_STATE_SAVE, (patch) => applyAndPersistUiState(patch || {}));
+  ipcMain.on(UI_STATE_GET_SYNC_EVENT, (event) => {
+    event.returnValue = cachedUiState;
+  });
+  ipcMain.on(UI_STATE_SAVE_SYNC_EVENT, (event, patch) => {
+    try {
+      applyAndPersistUiState((patch || {}) as DesktopUiSessionPatch);
+      event.returnValue = true;
+    } catch {
+      event.returnValue = false;
+    }
   });
 }
 

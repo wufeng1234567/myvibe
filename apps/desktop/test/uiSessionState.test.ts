@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import {
+  clampWindowBoundsToWorkAreas,
+  createEmptyUiSessionState,
+  getDesktopUiStatePath,
+  mergeUiSessionState,
+  readDesktopUiStateFromDisk,
+  sanitizeUiSessionState,
+  writeDesktopUiStateToDisk
+} from "../src/shared/uiSessionState.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("desktop cross-restart UI session state", () => {
+  it("sanitizes invalid tabs, numbers, and keys while preserving valid snapshot fields", () => {
+    const cleaned = sanitizeUiSessionState({
+      version: 99,
+      activeTab: "bogus-tab",
+      sidebarCollapsed: true,
+      sidebarWidth: 248,
+      paneWidths: {
+        "myvibe:pane-width:vault": 380,
+        "evil-key": 999
+      },
+      vault: {
+        selectedId: "doc_123",
+        stageFullscreen: true,
+        groupedView: false,
+        activeScope: "linked",
+        pinnedGroupExpanded: false,
+        expandedGroupKeys: ["managed:__root", 123]
+      },
+      agents: {
+        scopeMode: "project",
+        selectedRepoPath: "D:\\myvibe",
+        selectedProjectFileKey: "AGENTS.md",
+        filterMode: "synced",
+        viewMode: "raw",
+        immersive: true
+      }
+    });
+
+    assert.equal(cleaned.version, 1);
+    assert.equal(cleaned.activeTab, undefined);
+    assert.equal(cleaned.sidebarCollapsed, true);
+    assert.equal(cleaned.sidebarWidth, 248);
+    assert.deepEqual(cleaned.paneWidths, { "myvibe:pane-width:vault": 380 });
+    assert.deepEqual(cleaned.vault, {
+      selectedId: "doc_123",
+      stageFullscreen: true,
+      groupedView: false,
+      activeScope: "linked",
+      pinnedGroupExpanded: false,
+      expandedGroupKeys: ["managed:__root"]
+    });
+    assert.deepEqual(cleaned.agents, {
+      scopeMode: "project",
+      selectedRepoPath: "D:\\myvibe",
+      selectedProjectFileKey: "AGENTS.md",
+      filterMode: "synced",
+      viewMode: "raw",
+      immersive: true
+    });
+  });
+
+  it("merges nested view patches, supports clearing selectedId, and resets layout proportions", () => {
+    let state = createEmptyUiSessionState();
+    state = mergeUiSessionState(state, {
+      activeTab: "notes",
+      sidebarCollapsed: true,
+      sidebarWidth: 260,
+      paneWidths: {
+        "myvibe:pane-width:notes": 410,
+        "myvibe:pane-width:vault": 350
+      },
+      vault: {
+        selectedId: "doc_abc",
+        expandedGroupKeys: ["managed:__root"]
+      },
+      notes: {
+        selectedId: "prefs/admin-sidebar",
+        editorMode: "split"
+      }
+    });
+
+    assert.equal(state.activeTab, "notes");
+    assert.equal(state.sidebarCollapsed, true);
+    assert.equal(state.vault?.selectedId, "doc_abc");
+
+    // 清除选中文件并更新另一页
+    state = mergeUiSessionState(state, {
+      vault: { selectedId: null },
+      ai: { selectedModelId: "workbuddy/deepseek-v4.1-flash", modalityFilter: "multimodal" }
+    });
+    assert.equal(state.vault?.selectedId, null);
+    assert.deepEqual(state.vault?.expandedGroupKeys, ["managed:__root"]);
+    assert.equal(state.ai?.selectedModelId, "workbuddy/deepseek-v4.1-flash");
+
+    // 恢复默认比例仅重置布局字段，保留内容现场
+    state = mergeUiSessionState(state, {
+      sidebarCollapsed: false,
+      sidebarWidth: null,
+      clearPaneWidths: true
+    });
+    assert.equal(state.sidebarCollapsed, false);
+    assert.equal(state.sidebarWidth, undefined);
+    assert.equal(state.paneWidths, undefined);
+    assert.equal(state.notes?.selectedId, "prefs/admin-sidebar");
+  });
+
+  it("clamps window bounds to active monitors and rescues disconnected secondary display windows", () => {
+    const primary = { x: 0, y: 0, width: 1920, height: 1032 };
+    const secondary = { x: 1920, y: 0, width: 1920, height: 1032 };
+
+    // 正常主屏窗口与最大化状态原样保留
+    const onPrimary = clampWindowBoundsToWorkAreas(
+      { x: 140, y: 90, width: 1320, height: 820, maximized: true },
+      [primary, secondary]
+    );
+    assert.deepEqual(onPrimary, { x: 140, y: 90, width: 1320, height: 820, maximized: true });
+
+    // 拔掉副屏后原本位于 x=2200 的窗口被安全拉回主屏可见区域
+    const rescued = clampWindowBoundsToWorkAreas(
+      { x: 2200, y: 80, width: 1400, height: 860, maximized: false },
+      [primary]
+    );
+    assert.equal(rescued.width, 1400);
+    assert.equal(rescued.height, 860);
+    assert.ok((rescued.x ?? -1) >= primary.x && (rescued.x ?? 9999) < primary.width);
+    assert.ok((rescued.y ?? -1) >= primary.y && (rescued.y ?? 9999) < primary.height);
+  });
+
+  it("persists to desktop-ui-state.json atomically and skips redundant identical writes", () => {
+    const root = makeTempDir("myvibe-ui-state-disk-");
+    const target = mergeUiSessionState(createEmptyUiSessionState(), {
+      activeTab: "agents",
+      sidebarCollapsed: true,
+      agents: { scopeMode: "global", selectedId: "antigravity-plugin", viewMode: "raw" }
+    });
+
+    assert.equal(writeDesktopUiStateToDisk(root, target), true);
+    assert.equal(fs.existsSync(getDesktopUiStatePath(root)), true);
+    assert.equal(writeDesktopUiStateToDisk(root, target), false);
+
+    const loaded = readDesktopUiStateFromDisk(root);
+    assert.deepEqual(loaded, target);
+  });
+});

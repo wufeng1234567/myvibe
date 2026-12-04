@@ -1,0 +1,479 @@
+/**
+ * 桌面端跨重启「离开前画面」完整会话状态架构与纯函数内核：
+ * - 统一管理窗口几何与最大化、侧边栏伸缩/宽度、各页面分栏宽度、当前页签及六大工作台选中与筛选状态
+ * - 零 Electron/Vue 运行时依赖，供主进程 `desktop-ui-state.json` 读写与单测复用
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+export type DesktopTabId = "vault" | "bricks" | "notes" | "persona" | "agents" | "ai" | "export";
+
+const VALID_TABS = new Set<DesktopTabId>([
+  "vault",
+  "bricks",
+  "notes",
+  "persona",
+  "agents",
+  "ai",
+  "export"
+]);
+
+export interface WindowBoundsState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized?: boolean;
+}
+
+export interface DisplayWorkAreaRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface VaultUiSessionState {
+  selectedId?: string | null;
+  stageFullscreen?: boolean;
+  groupedView?: boolean;
+  activeScope?: string;
+  pinnedGroupExpanded?: boolean;
+  expandedGroupKeys?: string[];
+}
+
+export interface BricksUiSessionState {
+  selectedId?: string | null;
+  category?: string;
+  viewFileTab?: string;
+}
+
+export interface NotesUiSessionState {
+  selectedId?: string | null;
+  topic?: string;
+  editorMode?: "edit" | "split" | "preview";
+}
+
+export interface PersonaUiSessionState {
+  leftTab?: "candidates" | "inbox" | "excluded";
+  rightViewMode?: "rules" | "ai" | "markdown";
+}
+
+export interface AgentsUiSessionState {
+  scopeMode?: "global" | "project";
+  selectedRepoPath?: string;
+  selectedId?: string;
+  selectedProjectFileKey?: string;
+  filterMode?: "installed" | "configured" | "synced" | "all";
+  viewMode?: "rendered" | "raw";
+  immersive?: boolean;
+}
+
+export interface AiUiSessionState {
+  modalityFilter?: "all" | "multimodal" | "text_only";
+  providerFilter?: string;
+  selectedModelId?: string | null;
+}
+
+export interface DesktopUiSessionState {
+  version: 1;
+  window?: WindowBoundsState;
+  activeTab?: DesktopTabId;
+  sidebarCollapsed?: boolean;
+  sidebarWidth?: number;
+  paneWidths?: Record<string, number>;
+  vault?: VaultUiSessionState;
+  bricks?: BricksUiSessionState;
+  notes?: NotesUiSessionState;
+  persona?: PersonaUiSessionState;
+  agents?: AgentsUiSessionState;
+  ai?: AiUiSessionState;
+}
+
+export interface DesktopUiSessionPatch {
+  window?: WindowBoundsState;
+  activeTab?: DesktopTabId;
+  sidebarCollapsed?: boolean;
+  sidebarWidth?: number | null;
+  paneWidths?: Record<string, number | null>;
+  clearPaneWidths?: boolean;
+  vault?: Partial<VaultUiSessionState>;
+  bricks?: Partial<BricksUiSessionState>;
+  notes?: Partial<NotesUiSessionState>;
+  persona?: Partial<PersonaUiSessionState>;
+  agents?: Partial<AgentsUiSessionState>;
+  ai?: Partial<AiUiSessionState>;
+}
+
+const DESKTOP_UI_STATE_FILENAME = "desktop-ui-state.json";
+
+function finiteInt(v: unknown, min?: number, max?: number): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v)) return undefined;
+  let n = Math.round(v);
+  if (typeof min === "number" && n < min) n = min;
+  if (typeof max === "number" && n > max) n = max;
+  return n;
+}
+
+function cleanStr(v: unknown, maxLen = 512): string | undefined {
+  if (typeof v !== "string") return undefined;
+  return v.length <= maxLen ? v : v.slice(0, maxLen);
+}
+
+function cleanNullableId(v: unknown): string | null | undefined {
+  if (v === null) return null;
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    return trimmed ? trimmed.slice(0, 512) : null;
+  }
+  return undefined;
+}
+
+function cleanStrArray(v: unknown, maxItems = 300): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: string[] = [];
+  for (const item of v) {
+    if (typeof item === "string" && item.length <= 512) {
+      out.push(item);
+      if (out.length >= maxItems) break;
+    }
+  }
+  return out;
+}
+
+function sanitizeWindowBounds(raw: unknown): WindowBoundsState | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const width = finiteInt(r.width, 400, 10_000);
+  const height = finiteInt(r.height, 300, 10_000);
+  if (width === undefined || height === undefined) return undefined;
+  const x = finiteInt(r.x, -20_000, 20_000);
+  const y = finiteInt(r.y, -20_000, 20_000);
+  return {
+    ...(x !== undefined ? { x } : {}),
+    ...(y !== undefined ? { y } : {}),
+    width,
+    height,
+    ...(typeof r.maximized === "boolean" ? { maximized: r.maximized } : {})
+  };
+}
+
+function sanitizePaneWidths(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k.startsWith("myvibe:pane-width:")) continue;
+    const num = finiteInt(v, 160, 2000);
+    if (num !== undefined) out[k] = num;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function createEmptyUiSessionState(): DesktopUiSessionState {
+  return { version: 1 };
+}
+
+export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
+  const base = createEmptyUiSessionState();
+  if (!raw || typeof raw !== "object") return base;
+  const r = raw as Record<string, unknown>;
+
+  const win = sanitizeWindowBounds(r.window);
+  if (win) base.window = win;
+
+  if (typeof r.activeTab === "string" && VALID_TABS.has(r.activeTab as DesktopTabId)) {
+    base.activeTab = r.activeTab as DesktopTabId;
+  }
+  if (typeof r.sidebarCollapsed === "boolean") {
+    base.sidebarCollapsed = r.sidebarCollapsed;
+  }
+  const sidebarWidth = finiteInt(r.sidebarWidth, 120, 600);
+  if (sidebarWidth !== undefined) {
+    base.sidebarWidth = sidebarWidth;
+  }
+  const paneWidths = sanitizePaneWidths(r.paneWidths);
+  if (paneWidths) {
+    base.paneWidths = paneWidths;
+  }
+
+  if (r.vault && typeof r.vault === "object") {
+    const v = r.vault as Record<string, unknown>;
+    const vaultOut: VaultUiSessionState = {};
+    const selectedId = cleanNullableId(v.selectedId);
+    if (selectedId !== undefined) vaultOut.selectedId = selectedId;
+    if (typeof v.stageFullscreen === "boolean") vaultOut.stageFullscreen = v.stageFullscreen;
+    if (typeof v.groupedView === "boolean") vaultOut.groupedView = v.groupedView;
+    const activeScope = cleanStr(v.activeScope, 32);
+    if (activeScope !== undefined) vaultOut.activeScope = activeScope;
+    if (typeof v.pinnedGroupExpanded === "boolean") {
+      vaultOut.pinnedGroupExpanded = v.pinnedGroupExpanded;
+    }
+    const expanded = cleanStrArray(v.expandedGroupKeys, 300);
+    if (expanded !== undefined) vaultOut.expandedGroupKeys = expanded;
+    if (Object.keys(vaultOut).length > 0) base.vault = vaultOut;
+  }
+
+  if (r.bricks && typeof r.bricks === "object") {
+    const b = r.bricks as Record<string, unknown>;
+    const bricksOut: BricksUiSessionState = {};
+    const selectedId = cleanNullableId(b.selectedId);
+    if (selectedId !== undefined) bricksOut.selectedId = selectedId;
+    const category = cleanStr(b.category, 64);
+    if (category !== undefined) bricksOut.category = category;
+    const viewFileTab = cleanStr(b.viewFileTab, 256);
+    if (viewFileTab !== undefined) bricksOut.viewFileTab = viewFileTab;
+    if (Object.keys(bricksOut).length > 0) base.bricks = bricksOut;
+  }
+
+  if (r.notes && typeof r.notes === "object") {
+    const n = r.notes as Record<string, unknown>;
+    const notesOut: NotesUiSessionState = {};
+    const selectedId = cleanNullableId(n.selectedId);
+    if (selectedId !== undefined) notesOut.selectedId = selectedId;
+    const topic = cleanStr(n.topic, 32);
+    if (topic !== undefined) notesOut.topic = topic;
+    if (n.editorMode === "edit" || n.editorMode === "split" || n.editorMode === "preview") {
+      notesOut.editorMode = n.editorMode;
+    }
+    if (Object.keys(notesOut).length > 0) base.notes = notesOut;
+  }
+
+  if (r.persona && typeof r.persona === "object") {
+    const p = r.persona as Record<string, unknown>;
+    const personaOut: PersonaUiSessionState = {};
+    if (p.leftTab === "candidates" || p.leftTab === "inbox" || p.leftTab === "excluded") {
+      personaOut.leftTab = p.leftTab;
+    }
+    if (p.rightViewMode === "rules" || p.rightViewMode === "ai" || p.rightViewMode === "markdown") {
+      personaOut.rightViewMode = p.rightViewMode;
+    }
+    if (Object.keys(personaOut).length > 0) base.persona = personaOut;
+  }
+
+  if (r.agents && typeof r.agents === "object") {
+    const a = r.agents as Record<string, unknown>;
+    const agentsOut: AgentsUiSessionState = {};
+    if (a.scopeMode === "global" || a.scopeMode === "project") {
+      agentsOut.scopeMode = a.scopeMode;
+    }
+    const repoPath = cleanStr(a.selectedRepoPath, 512);
+    if (repoPath !== undefined) agentsOut.selectedRepoPath = repoPath;
+    const selectedId = cleanStr(a.selectedId, 128);
+    if (selectedId !== undefined) agentsOut.selectedId = selectedId;
+    const fileKey = cleanStr(a.selectedProjectFileKey, 64);
+    if (fileKey !== undefined) agentsOut.selectedProjectFileKey = fileKey;
+    if (
+      a.filterMode === "installed" ||
+      a.filterMode === "configured" ||
+      a.filterMode === "synced" ||
+      a.filterMode === "all"
+    ) {
+      agentsOut.filterMode = a.filterMode;
+    }
+    if (a.viewMode === "rendered" || a.viewMode === "raw") {
+      agentsOut.viewMode = a.viewMode;
+    }
+    if (typeof a.immersive === "boolean") agentsOut.immersive = a.immersive;
+    if (Object.keys(agentsOut).length > 0) base.agents = agentsOut;
+  }
+
+  if (r.ai && typeof r.ai === "object") {
+    const ai = r.ai as Record<string, unknown>;
+    const aiOut: AiUiSessionState = {};
+    if (ai.modalityFilter === "all" || ai.modalityFilter === "multimodal" || ai.modalityFilter === "text_only") {
+      aiOut.modalityFilter = ai.modalityFilter;
+    }
+    const provider = cleanStr(ai.providerFilter, 128);
+    if (provider !== undefined) aiOut.providerFilter = provider;
+    const selectedModelId = cleanNullableId(ai.selectedModelId);
+    if (selectedModelId !== undefined) aiOut.selectedModelId = selectedModelId;
+    if (Object.keys(aiOut).length > 0) base.ai = aiOut;
+  }
+
+  return base;
+}
+
+function mergeSection<T extends Record<string, unknown>>(
+  prev: T | undefined,
+  patch: Partial<T> | undefined
+): T | undefined {
+  if (!patch || typeof patch !== "object") return prev;
+  const merged = { ...(prev || {}), ...patch } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(merged)) {
+    if (v === undefined) delete merged[k];
+  }
+  return Object.keys(merged).length > 0 ? (merged as T) : undefined;
+}
+
+export function mergeUiSessionState(
+  base: DesktopUiSessionState,
+  patch: DesktopUiSessionPatch
+): DesktopUiSessionState {
+  const next: DesktopUiSessionState = sanitizeUiSessionState(base);
+
+  if (patch.window) {
+    next.window = patch.window;
+  }
+  if (patch.activeTab !== undefined) {
+    next.activeTab = patch.activeTab;
+  }
+  if (patch.sidebarCollapsed !== undefined) {
+    next.sidebarCollapsed = patch.sidebarCollapsed;
+  }
+  if (patch.sidebarWidth === null) {
+    delete next.sidebarWidth;
+  } else if (patch.sidebarWidth !== undefined) {
+    next.sidebarWidth = patch.sidebarWidth;
+  }
+
+  if (patch.clearPaneWidths) {
+    delete next.paneWidths;
+  } else if (patch.paneWidths) {
+    const mergedPanes: Record<string, number> = { ...(next.paneWidths || {}) };
+    for (const [k, v] of Object.entries(patch.paneWidths)) {
+      if (v === null) delete mergedPanes[k];
+      else if (typeof v === "number" && Number.isFinite(v)) mergedPanes[k] = v;
+    }
+    if (Object.keys(mergedPanes).length > 0) {
+      next.paneWidths = mergedPanes;
+    } else {
+      delete next.paneWidths;
+    }
+  }
+
+  const vault = mergeSection(next.vault as Record<string, unknown> | undefined, patch.vault);
+  if (vault) next.vault = vault as VaultUiSessionState;
+
+  const bricks = mergeSection(next.bricks as Record<string, unknown> | undefined, patch.bricks);
+  if (bricks) next.bricks = bricks as BricksUiSessionState;
+
+  const notes = mergeSection(next.notes as Record<string, unknown> | undefined, patch.notes);
+  if (notes) next.notes = notes as NotesUiSessionState;
+
+  const persona = mergeSection(next.persona as Record<string, unknown> | undefined, patch.persona);
+  if (persona) next.persona = persona as PersonaUiSessionState;
+
+  const agents = mergeSection(next.agents as Record<string, unknown> | undefined, patch.agents);
+  if (agents) next.agents = agents as AgentsUiSessionState;
+
+  const ai = mergeSection(next.ai as Record<string, unknown> | undefined, patch.ai);
+  if (ai) next.ai = ai as AiUiSessionState;
+
+  return sanitizeUiSessionState(next);
+}
+
+/** 将持久化的窗口位置/尺寸校验到当前可用显示器工作区内，防止拔掉副屏后窗口漂移到屏幕外 */
+export function clampWindowBoundsToWorkAreas(
+  bounds: WindowBoundsState | undefined,
+  workAreas: DisplayWorkAreaRect[],
+  defaults = { width: 1280, height: 760, minWidth: 960, minHeight: 620 }
+): WindowBoundsState {
+  const validAreas = workAreas.filter((a) => a.width > 0 && a.height > 0);
+  const primary = validAreas[0];
+
+  if (!bounds) {
+    if (!primary) return { width: defaults.width, height: defaults.height };
+    return {
+      width: Math.min(defaults.width, primary.width),
+      height: Math.min(defaults.height, primary.height)
+    };
+  }
+
+  let width = Math.max(defaults.minWidth, Math.round(bounds.width || defaults.width));
+  let height = Math.max(defaults.minHeight, Math.round(bounds.height || defaults.height));
+
+  if (validAreas.length === 0) {
+    return {
+      ...(bounds.x !== undefined ? { x: bounds.x } : {}),
+      ...(bounds.y !== undefined ? { y: bounds.y } : {}),
+      width,
+      height,
+      ...(bounds.maximized ? { maximized: true } : {})
+    };
+  }
+
+  if (bounds.x === undefined || bounds.y === undefined) {
+    width = Math.min(width, Math.max(defaults.minWidth, primary.width));
+    height = Math.min(height, Math.max(defaults.minHeight, primary.height));
+    return {
+      width,
+      height,
+      ...(bounds.maximized ? { maximized: true } : {})
+    };
+  }
+
+  const x = Math.round(bounds.x);
+  const y = Math.round(bounds.y);
+  const MIN_VISIBLE_W = 120;
+  const MIN_VISIBLE_H = 80;
+
+  let matchedArea: DisplayWorkAreaRect | undefined;
+  for (const area of validAreas) {
+    const overlapW = Math.min(x + width, area.x + area.width) - Math.max(x, area.x);
+    const overlapH = Math.min(y + height, area.y + area.height) - Math.max(y, area.y);
+    if (overlapW >= MIN_VISIBLE_W && overlapH >= MIN_VISIBLE_H) {
+      matchedArea = area;
+      break;
+    }
+  }
+
+  if (!matchedArea) {
+    const clampedW = Math.min(width, Math.max(defaults.minWidth, primary.width));
+    const clampedH = Math.min(height, Math.max(defaults.minHeight, primary.height));
+    const centeredX = primary.x + Math.max(0, Math.round((primary.width - clampedW) / 2));
+    const centeredY = primary.y + Math.max(0, Math.round((primary.height - clampedH) / 2));
+    return {
+      x: centeredX,
+      y: centeredY,
+      width: clampedW,
+      height: clampedH,
+      ...(bounds.maximized ? { maximized: true } : {})
+    };
+  }
+
+  const clampedW = Math.min(width, Math.max(defaults.minWidth, matchedArea.width));
+  const clampedH = Math.min(height, Math.max(defaults.minHeight, matchedArea.height));
+  const clampedX = Math.max(matchedArea.x - clampedW + MIN_VISIBLE_W, Math.min(x, matchedArea.x + matchedArea.width - MIN_VISIBLE_W));
+  const clampedY = Math.max(matchedArea.y, Math.min(y, matchedArea.y + matchedArea.height - MIN_VISIBLE_H));
+
+  return {
+    x: clampedX,
+    y: clampedY,
+    width: clampedW,
+    height: clampedH,
+    ...(bounds.maximized ? { maximized: true } : {})
+  };
+}
+
+export function getDesktopUiStatePath(root: string): string {
+  return path.join(root, DESKTOP_UI_STATE_FILENAME);
+}
+
+export function readDesktopUiStateFromDisk(root: string): DesktopUiSessionState {
+  const fp = getDesktopUiStatePath(root);
+  try {
+    if (!fs.existsSync(fp)) return createEmptyUiSessionState();
+    const parsed = JSON.parse(fs.readFileSync(fp, "utf8")) as unknown;
+    return sanitizeUiSessionState(parsed);
+  } catch {
+    return createEmptyUiSessionState();
+  }
+}
+
+export function writeDesktopUiStateToDisk(root: string, state: DesktopUiSessionState): boolean {
+  const fp = getDesktopUiStatePath(root);
+  const clean = sanitizeUiSessionState(state);
+  const nextJson = `${JSON.stringify(clean, null, 2)}\n`;
+  try {
+    if (fs.existsSync(fp) && fs.readFileSync(fp, "utf8") === nextJson) {
+      return false;
+    }
+    fs.mkdirSync(root, { recursive: true });
+    const tmpPath = `${fp}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, nextJson, "utf8");
+    fs.renameSync(tmpPath, fp);
+    return true;
+  } catch {
+    return false;
+  }
+}

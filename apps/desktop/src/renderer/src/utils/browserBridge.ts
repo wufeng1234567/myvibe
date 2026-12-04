@@ -5,6 +5,7 @@
  */
 import type { MyVibeBridge } from "../../../preload/index.js";
 import { IPC_CHANNELS, type IpcChannel, type IpcContract } from "../../../shared/ipcContract.js";
+import type { DesktopUiSessionState } from "../../../shared/uiSessionState.js";
 
 async function postBridge<K extends IpcChannel>(
   channel: K,
@@ -169,6 +170,17 @@ export function ensureBrowserBridge(): void {
     openDirectory: (dirPath) => postBridge(IPC_CHANNELS.SHELL_OPEN_DIR, dirPath),
     openDataDir: () => postBridge(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
     popupMenu: (menuKey, x, y) => postBridge(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
+    getInitialUiState: () => {
+      try {
+        const raw = window.localStorage.getItem("myvibe:desktop-ui-state:v1");
+        if (raw) return JSON.parse(raw) as DesktopUiSessionState;
+      } catch {
+        // 忽略损坏缓存
+      }
+      return { version: 1 };
+    },
+    saveUiState: (patch) => postBridge(IPC_CHANNELS.UI_STATE_SAVE, patch),
+    saveUiStateSync: () => true,
     onLayoutReset: () => () => {},
     pickFiles: () => postBridge(IPC_CHANNELS.DIALOG_PICK_FILES),
     pickDirectory: (title) => postBridge(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)

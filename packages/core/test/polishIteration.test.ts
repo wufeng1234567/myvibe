@@ -185,10 +185,12 @@ describe("polish iteration: rule backups / sync preview / project rules", () => 
 describe("polish iteration: brick origin tracking", () => {
   it("keeps brick-origins.json out of the data repo git history", () => {
     assert.ok(LOCAL_MACHINE_IGNORED_FILES.includes("brick-origins.json"));
+    assert.ok(LOCAL_MACHINE_IGNORED_FILES.includes("desktop-ui-state.json"));
     const root = makeTempDir("myvibe-polish-ignore-");
     ensureDataRepoGitignore(root);
     const lines = fs.readFileSync(path.join(root, ".gitignore"), "utf8").split(/\r?\n/);
     assert.ok(lines.includes("brick-origins.json"));
+    assert.ok(lines.includes("desktop-ui-state.json"));
   });
 
   it("detects drift from explicit origin, pulls updates with a patch bump and preserves BRICK.md", () => {

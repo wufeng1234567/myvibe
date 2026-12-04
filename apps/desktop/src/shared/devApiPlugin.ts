@@ -11,6 +11,12 @@ import type { Plugin } from "vite";
 import { enrichAgentDetailWithIcon, enrichAgentEntriesWithIcons } from "./agentIcons.js";
 import { IPC_CHANNELS } from "./ipcContract.js";
 import {
+  mergeUiSessionState,
+  readDesktopUiStateFromDisk,
+  writeDesktopUiStateToDisk,
+  type DesktopUiSessionPatch
+} from "./uiSessionState.js";
+import {
   launchFileWithApplication,
   launchSystemOpenWithDialog,
   readSystemClipboardPaths
@@ -483,6 +489,12 @@ export function myvibeDevApiPlugin(): Plugin {
             },
             [IPC_CHANNELS.DIALOG_PICK_DIRECTORY]: () => {
               throw new Error("浏览器模式请直接在路径框粘贴文件夹路径导入");
+            },
+            [IPC_CHANNELS.UI_STATE_GET]: () => readDesktopUiStateFromDisk(root),
+            [IPC_CHANNELS.UI_STATE_SAVE]: (patch: DesktopUiSessionPatch) => {
+              const next = mergeUiSessionState(readDesktopUiStateFromDisk(root), patch || {});
+              writeDesktopUiStateToDisk(root, next);
+              return next;
             }
           };
 

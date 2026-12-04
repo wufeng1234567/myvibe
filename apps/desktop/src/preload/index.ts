@@ -11,9 +11,12 @@ import {
   type IpcContract,
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
+  UI_STATE_GET_SYNC_EVENT,
+  UI_STATE_SAVE_SYNC_EVENT,
   VAULT_AUTO_SYNCED_EVENT,
   WINDOW_RESET_LAYOUT_EVENT
 } from "../shared/ipcContract.js";
+import type { DesktopUiSessionPatch, DesktopUiSessionState } from "../shared/uiSessionState.js";
 
 function invokeIpc<K extends IpcChannel>(
   channel: K,
@@ -253,6 +256,12 @@ const api = {
   openDataDir: () => invokeIpc(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
   popupMenu: (menuKey: AppMenuKey, x?: number, y?: number) =>
     invokeIpc(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
+  getInitialUiState: (): DesktopUiSessionState =>
+    ipcRenderer.sendSync(UI_STATE_GET_SYNC_EVENT) as DesktopUiSessionState,
+  saveUiState: (patch: DesktopUiSessionPatch) =>
+    invokeIpc(IPC_CHANNELS.UI_STATE_SAVE, patch),
+  saveUiStateSync: (patch: DesktopUiSessionPatch): boolean =>
+    Boolean(ipcRenderer.sendSync(UI_STATE_SAVE_SYNC_EVENT, patch)),
   onLayoutReset: (callback: () => void): (() => void) => {
     const listener = () => {
       callback();

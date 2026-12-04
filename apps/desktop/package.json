@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test dist-test/test/vaultTree.test.js"
+    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test dist-test/test/vaultTree.test.js dist-test/test/uiSessionState.test.js"
   },
   "dependencies": {
     "@myvibe/core": "workspace:*",
