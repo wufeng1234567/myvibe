@@ -108,6 +108,9 @@ export {
 } from "./generator/fileGenerator.js";
 export {
   assertAllowedVaultDirectory,
+  copyBuffersToVaultFolder,
+  copyPathsToVaultFolder,
+  copyVaultFileToFolder,
   createVaultCustomFolder,
   createVaultTextFile,
   deleteVaultCustomFolder,
@@ -126,6 +129,7 @@ export {
   listVaultCustomFolders,
   listVaultFiles,
   listWatchedFolders,
+  moveVaultFileToFolder,
   normalizeCandidatePath,
   readFileChunk,
   refreshVaultHealth,

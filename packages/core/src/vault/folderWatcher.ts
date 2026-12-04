@@ -9,6 +9,7 @@ import path from "node:path";
 import { registerDbCloseCleanup } from "../db/database.js";
 import type { VaultHealthReport } from "../schemas/index.js";
 import { listWatchedFolders, refreshVaultHealth } from "./vaultStore.js";
+import { isSuppressedVaultFsPath } from "./vaultSyncGuard.js";
 
 const IGNORE_SEGMENT_RE = /(?:^|[\\/])(?:\.git|node_modules|dist|out|build|__pycache__|\.venv|\.vscode|\.idea)(?:[\\/]|$)/i;
 const IGNORE_BASENAME_RE = /^(?:~\$|thumbs\.db$|\.ds_store$|desktop\.ini$)/i;
@@ -98,6 +99,10 @@ export function startVaultFolderWatcher(
           const fname = filename ? String(filename) : "";
           if (fname) {
             if (IGNORE_SEGMENT_RE.test(fname) || IGNORE_BASENAME_RE.test(path.basename(fname))) {
+              return;
+            }
+            const absEventPath = path.resolve(dir, fname);
+            if (isSuppressedVaultFsPath(absEventPath)) {
               return;
             }
           }

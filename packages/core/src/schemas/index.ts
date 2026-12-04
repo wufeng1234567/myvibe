@@ -320,6 +320,43 @@ export interface SmartRelocateResult {
   batchFixedIds: string[];
 }
 
+export interface VaultTargetFolder {
+  sourceMode: SourceMode;
+  dirPath?: string;
+}
+
+export interface CopyVaultFilePayload {
+  id: string;
+  target: VaultTargetFolder;
+}
+
+export interface MoveVaultFilePayload {
+  id: string;
+  target: VaultTargetFolder;
+}
+
+export interface MoveVaultFileResult {
+  asset: VaultAsset;
+  moved: boolean;
+  unchanged?: boolean;
+  previousPath: string;
+  newPath: string;
+  renamedFrom?: string;
+}
+
+export interface CopyPathsToFolderPayload {
+  paths: string[];
+  target: VaultTargetFolder;
+  tags?: string[];
+  recursive?: boolean;
+}
+
+export interface CopyBuffersToFolderPayload {
+  files: Array<{ fileName: string; base64: string }>;
+  target: VaultTargetFolder;
+  tags?: string[];
+}
+
 export interface ApplyBrickResult {
   brickId: string;
   targetDir: string;

@@ -18,7 +18,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test dist-test/test/core.test.js dist-test/test/fixtures.test.js dist-test/test/polishIteration.test.js"
+    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test dist-test/test/core.test.js dist-test/test/fixtures.test.js dist-test/test/polishIteration.test.js dist-test/test/vaultFileOps.test.js"
   },
   "dependencies": {
     "domutils": "^4.0.2",
