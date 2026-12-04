@@ -752,6 +752,90 @@ export function getVaultAssetPath(
   };
 }
 
+const SAFE_RELATIVE_IMAGE_EXTS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".svg",
+  ".bmp",
+  ".ico",
+  ".avif"
+]);
+
+const EXTRA_IMAGE_MIMES: Record<string, string> = {
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif"
+};
+
+/**
+ * 解析并校验 Markdown / 文档相对于所在目录的本地图片路径（支持 `./assets/a.png`、`../images/b.png`）：
+ * 仅放行图片白名单后缀，且限制在原件所在目录及至多上一级非根目录之内，阻止目录穿越读取任意本地文件。
+ */
+export function getVaultRelativeImageAsset(
+  root: string,
+  assetId: string,
+  rawRelPath: string
+): { exists: boolean; resolvedPath: string; mimeType: string; ext: string } {
+  const baseInfo = getVaultAssetPath(root, assetId);
+  const baseDir = path.dirname(baseInfo.resolvedPath);
+  const empty = { exists: false, resolvedPath: "", mimeType: "application/octet-stream", ext: "" };
+
+  const stripped = String(rawRelPath || "").split(/[?#]/)[0].trim();
+  if (!stripped) return empty;
+
+  let decoded = stripped;
+  try {
+    decoded = decodeURIComponent(stripped).trim();
+  } catch {
+    return empty;
+  }
+  if (
+    !decoded ||
+    decoded.startsWith("/") ||
+    decoded.startsWith("\\") ||
+    /^[a-zA-Z]:/.test(decoded) ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(decoded)
+  ) {
+    return empty;
+  }
+
+  const candidate = path.resolve(baseDir, decoded.replace(/\\/g, "/"));
+  const ext = path.extname(candidate).toLowerCase();
+  if (!SAFE_RELATIVE_IMAGE_EXTS.has(ext)) {
+    return { exists: false, resolvedPath: "", mimeType: "application/octet-stream", ext };
+  }
+
+  // 允许同目录及至多上一层目录（如 docs/note.md 引用 ../images/a.png），但绝不允许退到磁盘根目录
+  const parentDir = path.dirname(baseDir);
+  const grandParentDir = path.dirname(parentDir);
+  const allowedRoot =
+    parentDir !== baseDir && grandParentDir !== parentDir ? parentDir : baseDir;
+  const rel = path.relative(allowedRoot, candidate);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    return { exists: false, resolvedPath: "", mimeType: "application/octet-stream", ext };
+  }
+
+  const desc = describeFileType(ext);
+  const mimeType =
+    desc.mimeType === "application/octet-stream" ? EXTRA_IMAGE_MIMES[ext] || "image/png" : desc.mimeType;
+
+  let exists = false;
+  try {
+    exists = fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+  } catch {
+    exists = false;
+  }
+  return {
+    exists,
+    resolvedPath: exists ? candidate : "",
+    mimeType,
+    ext
+  };
+}
+
 /** 生成「名称 (2).txt」式的重名副本文件名 */
 function insertSuffixToName(fileName: string, index: number): string {
   const ext = path.extname(fileName);

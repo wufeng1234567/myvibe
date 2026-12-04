@@ -59,6 +59,7 @@ import {
   getStatus,
   getVaultAssetPath,
   getVaultFileDetail,
+  getVaultRelativeImageAsset,
   importMyVibeBundle,
   ingestVaultBuffers,
   ingestVaultDirectory,
@@ -433,6 +434,26 @@ function createWindow(): void {
   }
 }
 
+function buildControlledAssetResponse(
+  resolvedPath: string,
+  mimeType: string,
+  ext: string,
+  cacheControl?: string
+): Response {
+  const stat = fs.statSync(resolvedPath);
+  const webStream = Readable.toWeb(fs.createReadStream(resolvedPath)) as ReadableStream;
+  const headers: Record<string, string> = {
+    "Content-Type": mimeType,
+    "Content-Length": String(stat.size),
+    "X-Content-Type-Options": "nosniff"
+  };
+  if (cacheControl) headers["Cache-Control"] = cacheControl;
+  if (ext === ".svg") {
+    headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'";
+  }
+  return new Response(webStream, { status: 200, headers });
+}
+
 function registerAssetProtocol(): void {
   // 仅允许通过已入库 assetId 或受控画像附件文件名反查真实原件流，并显式写入准确 MIME
   protocol.handle("myvibe-asset", (request) => {
@@ -444,17 +465,23 @@ function registerAssetProtocol(): void {
         if (!att.exists) {
           return new Response("Persona attachment missing", { status: 404 });
         }
-        const stat = fs.statSync(att.resolvedPath);
-        const webStream = Readable.toWeb(fs.createReadStream(att.resolvedPath)) as ReadableStream;
-        return new Response(webStream, {
-          status: 200,
-          headers: {
-            "Content-Type": att.mimeType,
-            "Content-Length": String(stat.size),
-            "Cache-Control": "private, max-age=86400",
-            "X-Content-Type-Options": "nosniff"
-          }
-        });
+        return buildControlledAssetResponse(
+          att.resolvedPath,
+          att.mimeType,
+          path.extname(att.resolvedPath).toLowerCase(),
+          "private, max-age=86400"
+        );
+      }
+
+      if (parsed.hostname === "vault-rel") {
+        const assetId = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+        const rel = parsed.searchParams.get("rel") || "";
+        if (!assetId || !rel) return new Response("Missing relative asset params", { status: 400 });
+        const relInfo = getVaultRelativeImageAsset(MYVIBE_HOME, assetId, rel);
+        if (!relInfo.exists) {
+          return new Response("Relative image asset missing", { status: 404 });
+        }
+        return buildControlledAssetResponse(relInfo.resolvedPath, relInfo.mimeType, relInfo.ext);
       }
 
       const id = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
@@ -463,17 +490,7 @@ function registerAssetProtocol(): void {
       if (!info.exists) {
         return new Response("Asset file missing", { status: 404 });
       }
-      const stat = fs.statSync(info.resolvedPath);
-      const webStream = Readable.toWeb(fs.createReadStream(info.resolvedPath)) as ReadableStream;
-      const headers: Record<string, string> = {
-        "Content-Type": info.mimeType,
-        "Content-Length": String(stat.size),
-        "X-Content-Type-Options": "nosniff"
-      };
-      if (info.ext === ".svg") {
-        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'";
-      }
-      return new Response(webStream, { status: 200, headers });
+      return buildControlledAssetResponse(info.resolvedPath, info.mimeType, info.ext);
     } catch {
       return new Response("Asset lookup failed", { status: 404 });
     }

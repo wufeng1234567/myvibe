@@ -42,6 +42,27 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpen(tokens, idx, options, env, self);
 };
 
+const defaultImage =
+  md.renderer.rules.image ||
+  ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  const src = String(token.attrGet("src") || "").trim();
+  const resolver = (env as { resolveImageSrc?: (src: string) => string } | undefined)?.resolveImageSrc;
+  if (
+    src &&
+    !/^(?:data:|https?:|myvibe-asset:|blob:|\/)/i.test(src) &&
+    typeof resolver === "function"
+  ) {
+    const resolved = resolver(src);
+    if (resolved) {
+      token.attrSet("src", resolved);
+    }
+  }
+  return defaultImage(tokens, idx, options, env, self);
+};
+
 const defaultFence =
   md.renderer.rules.fence ||
   ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
@@ -68,8 +89,13 @@ md.renderer.rules.fence = (tokens, idx, options, env, self) => {
   return defaultFence(tokens, idx, options, env, self);
 };
 
+export interface RenderMarkdownOptions {
+  /** 可选：将相对路径图片（如 `./assets/chart.png`）改写为受控本地流 URL */
+  resolveImageSrc?: (src: string) => string;
+}
+
 /** 在不触碰代码块与行内代码的前提下提取公式占位符，渲染完成后回填 MathML */
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(source: string, opts?: RenderMarkdownOptions): string {
   const raw = String(source || "");
   if (!raw.trim()) return "";
 
@@ -108,7 +134,7 @@ export function renderMarkdown(source: string): string {
     staged = staged.replace(/@@MV_CODE_HOLD_\d+@@/g, (k) => codeProtections.get(k) || k);
   }
 
-  let html = md.render(staged);
+  let html = md.render(staged, opts?.resolveImageSrc ? { resolveImageSrc: opts.resolveImageSrc } : {});
 
   // 5. 回填安全编译后的原生 MathML 节点
   if (mathPlaceholders.size > 0) {

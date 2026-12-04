@@ -209,7 +209,36 @@
         </template>
 
         <template v-else-if="canInlineEdit">
-          <button type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
+          <div v-if="previewKind === 'markdown' && editingInline" class="seg-group" role="tablist" aria-label="文档编辑视图">
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ active: mdEditMode === 'edit' }"
+              data-tip="仅编辑 Markdown 正文"
+              @click="setMdEditMode('edit')"
+            >
+              编辑
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ active: mdEditMode === 'split' }"
+              data-tip="左侧编辑右侧实时预览"
+              @click="setMdEditMode('split')"
+            >
+              <LineIcon name="columns" :size="12" />
+              <span>分屏</span>
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              data-tip="退出编辑返回阅读视图"
+              @click="$emit('toggle-editing')"
+            >
+              预览
+            </button>
+          </div>
+          <button v-else type="button" class="btn btn-sm" @click="$emit('toggle-editing')">
             <LineIcon :name="editingInline ? 'eye' : 'edit'" :size="14" />
             <span>{{ editingInline ? '预览' : '编辑' }}</span>
           </button>
@@ -217,6 +246,7 @@
             v-if="editingInline"
             type="button"
             class="btn btn-sm btn-primary"
+            data-tip="保存正文修改 (Ctrl+S)"
             @click="$emit('save-inline')"
           >
             保存
@@ -230,7 +260,40 @@
       文件结构损坏或格式异常，无法解析内容预览。
     </div>
 
-    <!-- 1. 内联源码编辑态（纯文本等可直编文件打开即直接进入可编辑状态） -->
+    <!-- 1a. Markdown 编辑态：无损折叠超长 base64 插图 + 顶部缩略图条 + 编辑/分屏切换 -->
+    <div
+      v-else-if="canInlineEdit && editingInline && previewKind === 'markdown'"
+      class="vault-md-editor-shell"
+    >
+      <MarkdownImageBar
+        :images="mdEditorImages"
+        @locate="locateImageInMdEditor"
+        @remove="removeImageFromMdEditor"
+      />
+      <div v-if="mdEditMode === 'split'" class="vault-md-split-grid">
+        <textarea
+          ref="mdEditorRef"
+          :value="foldedMarkdownDraft"
+          class="textarea code-editor-area vault-md-textarea"
+          placeholder="在此输入或编辑 Markdown 内容（Ctrl+S 保存，长内嵌图片已折叠为单行占位符）..."
+          @input="onMdTextareaInput"
+        />
+        <div class="inline-preview-box md-body vault-md-split-preview">
+          <div v-if="markdownHtml.trim()" v-html="markdownHtml" />
+          <div v-else class="empty-inline-hint">空文档</div>
+        </div>
+      </div>
+      <textarea
+        v-else
+        ref="mdEditorRef"
+        :value="foldedMarkdownDraft"
+        class="textarea code-editor-area vault-md-textarea"
+        placeholder="在此输入或编辑 Markdown 内容（Ctrl+S 保存，长内嵌图片已折叠为单行占位符）..."
+        @input="onMdTextareaInput"
+      />
+    </div>
+
+    <!-- 1b. 普通内联源码编辑态（纯文本等可直编文件打开即直接进入可编辑状态） -->
     <textarea
       v-else-if="(canInlineEdit && editingInline) || showDirectEditor"
       :value="inlineDraft"
@@ -490,6 +553,16 @@ import {
 import { formatFileSize } from "../../utils/i18nLabels.js";
 import { openGlobalLightbox, type LightboxImageItem } from "../../utils/lightboxBus.js";
 import { renderMarkdown } from "../../utils/markdown.js";
+import {
+  createMarkdownImageVault,
+  extractMarkdownEditorImages,
+  foldMarkdownInlineImages,
+  locateTextRangeInTextarea,
+  removeMarkdownImageRange,
+  unfoldMarkdownInlineImages,
+  type MarkdownEditorImageItem
+} from "../../utils/markdownImageCodec.js";
+import MarkdownImageBar from "../common/MarkdownImageBar.vue";
 import LineIcon from "../icons/LineIcon.vue";
 
 const INITIAL_LINE_LIMIT = 800;
@@ -556,6 +629,32 @@ watch(
 const stageRootRef = ref<HTMLElement | null>(null);
 const highlightHostRef = ref<HTMLElement | null>(null);
 const findInputRef = ref<HTMLInputElement | null>(null);
+const mdEditorRef = ref<HTMLTextAreaElement | null>(null);
+
+type VaultMdEditMode = "edit" | "split";
+const VAULT_MD_EDIT_MODE_KEY = "myvibe:vault-md:edit-mode";
+
+function loadVaultMdEditMode(): VaultMdEditMode {
+  try {
+    const raw = localStorage.getItem(VAULT_MD_EDIT_MODE_KEY);
+    if (raw === "edit" || raw === "split") return raw;
+  } catch {
+    // 忽略本地存储读取异常
+  }
+  return "split";
+}
+
+const mdEditMode = ref<VaultMdEditMode>(loadVaultMdEditMode());
+function setMdEditMode(mode: VaultMdEditMode) {
+  mdEditMode.value = mode;
+  try {
+    localStorage.setItem(VAULT_MD_EDIT_MODE_KEY, mode);
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
+const mdImageVault = createMarkdownImageVault();
 
 const viewMode = ref<"rich" | "source" | "chunks">("rich");
 const activeSheetIdx = ref(0);
@@ -674,7 +773,41 @@ function getMergeSpan(rIdx: number, cIdx: number): { rowspan: number; colspan: n
   return sheetMergeIndex.value.anchors.get(`${rIdx}:${cIdx}`);
 }
 
-const markdownHtml = computed(() => renderMarkdown(props.inlineDraft || props.detail.preview?.text || ""));
+function resolveVaultMarkdownImageSrc(src: string): string {
+  const resolver = window.myvibe?.getVaultRelativeImageUrl;
+  if (typeof resolver === "function") {
+    return resolver(props.detail.asset.id, src, props.detail.asset.fileMtimeMs);
+  }
+  return src;
+}
+
+const foldedMarkdownDraft = computed(() =>
+  foldMarkdownInlineImages(props.inlineDraft || "", mdImageVault)
+);
+
+const mdEditorImages = computed(() =>
+  extractMarkdownEditorImages(foldedMarkdownDraft.value, mdImageVault, resolveVaultMarkdownImageSrc)
+);
+
+function onMdTextareaInput(e: Event) {
+  const el = e.target as HTMLTextAreaElement;
+  emit("update:inlineDraft", unfoldMarkdownInlineImages(el.value, mdImageVault));
+}
+
+function locateImageInMdEditor(item: MarkdownEditorImageItem) {
+  locateTextRangeInTextarea(mdEditorRef.value, foldedMarkdownDraft.value, item.startOffset, item.endOffset);
+}
+
+function removeImageFromMdEditor(item: MarkdownEditorImageItem) {
+  const nextFolded = removeMarkdownImageRange(foldedMarkdownDraft.value, item.startOffset, item.endOffset);
+  emit("update:inlineDraft", unfoldMarkdownInlineImages(nextFolded, mdImageVault));
+}
+
+const markdownHtml = computed(() =>
+  renderMarkdown(props.inlineDraft || props.detail.preview?.text || "", {
+    resolveImageSrc: resolveVaultMarkdownImageSrc
+  })
+);
 
 /** 在零脚本 HTML 沙箱预览中仅对标签外的纯文本注入 `<mark>` 高亮，不破坏 HTML 标签属性 */
 const highlightedHtmlSrcdoc = computed(() => {
@@ -969,7 +1102,11 @@ watch(
 
 watch(
   () => props.detail.asset.id,
-  () => {
+  (nextId, prevId) => {
+    if (prevId && nextId !== prevId) {
+      mdImageVault.tokenToDataUri.clear();
+      mdImageVault.dataUriToToken.clear();
+    }
     const autoShowParsedChunks =
       previewKind.value === "image" &&
       !isSvgAsset.value &&

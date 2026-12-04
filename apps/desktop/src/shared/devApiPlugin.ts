@@ -133,6 +133,28 @@ export function myvibeDevApiPlugin(): Plugin {
           return;
         }
         if (!verifyDevRequestSecurity(req, res, { requireJson: false })) return;
+        const streamFile = (
+          resolvedPath: string,
+          mimeType: string,
+          ext: string,
+          cacheControl?: string
+        ) => {
+          const stat = fs.statSync(resolvedPath);
+          res.statusCode = 200;
+          res.setHeader("Content-Type", mimeType);
+          res.setHeader("Content-Length", String(stat.size));
+          res.setHeader("Content-Disposition", "inline");
+          if (cacheControl) res.setHeader("Cache-Control", cacheControl);
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          if (ext === ".svg") {
+            res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+          }
+          if (req.method === "HEAD") {
+            res.end();
+            return;
+          }
+          fs.createReadStream(resolvedPath).pipe(res);
+        };
         try {
           const rawId = (req.url || "").split("?")[0].replace(/^\/+/, "");
           if (rawId.startsWith("persona-attachment/")) {
@@ -143,18 +165,30 @@ export function myvibeDevApiPlugin(): Plugin {
               res.end("Not Found");
               return;
             }
-            const stat = fs.statSync(att.resolvedPath);
-            res.statusCode = 200;
-            res.setHeader("Content-Type", att.mimeType);
-            res.setHeader("Content-Length", String(stat.size));
-            res.setHeader("Content-Disposition", "inline");
-            res.setHeader("Cache-Control", "private, max-age=86400");
-            res.setHeader("X-Content-Type-Options", "nosniff");
-            if (req.method === "HEAD") {
-              res.end();
+            streamFile(
+              att.resolvedPath,
+              att.mimeType,
+              path.extname(att.resolvedPath).toLowerCase(),
+              "private, max-age=86400"
+            );
+            return;
+          }
+
+          if (rawId.startsWith("vault-rel/")) {
+            const assetId = decodeURIComponent(rawId.slice("vault-rel/".length));
+            const rel = new URL(req.url || "", "http://127.0.0.1").searchParams.get("rel") || "";
+            if (!assetId || !rel) {
+              res.statusCode = 400;
+              res.end("Missing relative asset params");
               return;
             }
-            fs.createReadStream(att.resolvedPath).pipe(res);
+            const relInfo = core.getVaultRelativeImageAsset(root, assetId, rel);
+            if (!relInfo.exists) {
+              res.statusCode = 404;
+              res.end("Not Found");
+              return;
+            }
+            streamFile(relInfo.resolvedPath, relInfo.mimeType, relInfo.ext);
             return;
           }
 
@@ -165,20 +199,7 @@ export function myvibeDevApiPlugin(): Plugin {
             res.end("Not Found");
             return;
           }
-          const stat = fs.statSync(info.resolvedPath);
-          res.statusCode = 200;
-          res.setHeader("Content-Type", info.mimeType);
-          res.setHeader("Content-Length", String(stat.size));
-          res.setHeader("Content-Disposition", "inline");
-          res.setHeader("X-Content-Type-Options", "nosniff");
-          if (info.ext === ".svg") {
-            res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
-          }
-          if (req.method === "HEAD") {
-            res.end();
-            return;
-          }
-          fs.createReadStream(info.resolvedPath).pipe(res);
+          streamFile(info.resolvedPath, info.mimeType, info.ext);
         } catch {
           res.statusCode = 404;
           res.end("Not Found");

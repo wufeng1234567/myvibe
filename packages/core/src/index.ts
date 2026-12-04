@@ -108,6 +108,7 @@ export {
   getCompanionNotesDir,
   getVaultAssetPath,
   getVaultFileDetail,
+  getVaultRelativeImageAsset,
   ingestVaultBuffers,
   ingestVaultDirectory,
   ingestVaultFile,

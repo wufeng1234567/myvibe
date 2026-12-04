@@ -32,6 +32,8 @@ const api = {
   },
   getAssetStreamUrl: (id: string, mtimeMs = 0): string =>
     `myvibe-asset://file/${encodeURIComponent(id)}?v=${mtimeMs}`,
+  getVaultRelativeImageUrl: (id: string, relPath: string, mtimeMs = 0): string =>
+    `myvibe-asset://vault-rel/${encodeURIComponent(id)}?rel=${encodeURIComponent(relPath)}&v=${mtimeMs}`,
   getPersonaAttachmentUrl: (fileName: string): string =>
     `myvibe-asset://persona-attachment/${encodeURIComponent(fileName)}`,
   getStatus: () => invokeIpc(IPC_CHANNELS.STATUS_GET),

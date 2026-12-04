@@ -189,21 +189,31 @@
             </template>
             <div class="field-group">
               <label class="field-label">Markdown 正文 *</label>
+              <MarkdownImageBar
+                v-if="editorMode !== 'preview'"
+                :images="noteEditorImages"
+                @locate="locateNoteImage"
+                @remove="removeNoteImage"
+              />
               <div v-if="editorMode === 'split'" class="note-split-grid">
                 <textarea
-                  v-model="form.content"
+                  ref="noteEditorRef"
+                  :value="foldedNoteDraft"
                   class="textarea note-editor-textarea"
-                  placeholder="在此撰写规范化的笔记正文（支持 Markdown）..."
+                  placeholder="在此撰写规范化的笔记正文（支持 Markdown，长内嵌图片已折叠为单行占位符）..."
+                  @input="onNoteTextareaInput"
                 />
                 <div class="note-preview-pane md-body" v-html="draftNoteHtml" />
               </div>
               <div v-else-if="editorMode === 'preview'" class="note-preview-pane note-preview-full md-body" v-html="draftNoteHtml" />
               <textarea
                 v-else
-                v-model="form.content"
+                ref="noteEditorRef"
+                :value="foldedNoteDraft"
                 class="textarea note-editor-textarea note-editor-full"
                 rows="14"
-                placeholder="在此撰写规范化的笔记正文（支持 Markdown）..."
+                placeholder="在此撰写规范化的笔记正文（支持 Markdown，长内嵌图片已折叠为单行占位符）..."
+                @input="onNoteTextareaInput"
               />
             </div>
           </div>
@@ -308,7 +318,17 @@ import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatNoteTopic, formatSecurityRule } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import {
+  createMarkdownImageVault,
+  extractMarkdownEditorImages,
+  foldMarkdownInlineImages,
+  locateTextRangeInTextarea,
+  removeMarkdownImageRange,
+  unfoldMarkdownInlineImages,
+  type MarkdownEditorImageItem
+} from "../utils/markdownImageCodec.js";
 import { getCachedNotes, recordRecentVisit, setCachedNotes } from "../utils/workbenchSwrStore.js";
+import MarkdownImageBar from "./common/MarkdownImageBar.vue";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 import type { NoteDraftSeed } from "./VaultView.vue";
@@ -376,6 +396,28 @@ const form = reactive({
   relatedBricksText: "",
   content: ""
 });
+
+const noteEditorRef = ref<HTMLTextAreaElement | null>(null);
+const mdImageVault = createMarkdownImageVault();
+
+const foldedNoteDraft = computed(() => foldMarkdownInlineImages(form.content || "", mdImageVault));
+const noteEditorImages = computed(() =>
+  extractMarkdownEditorImages(foldedNoteDraft.value, mdImageVault)
+);
+
+function onNoteTextareaInput(e: Event) {
+  const el = e.target as HTMLTextAreaElement;
+  form.content = unfoldMarkdownInlineImages(el.value, mdImageVault);
+}
+
+function locateNoteImage(item: MarkdownEditorImageItem) {
+  locateTextRangeInTextarea(noteEditorRef.value, foldedNoteDraft.value, item.startOffset, item.endOffset);
+}
+
+function removeNoteImage(item: MarkdownEditorImageItem) {
+  const nextFolded = removeMarkdownImageRange(foldedNoteDraft.value, item.startOffset, item.endOffset);
+  form.content = unfoldMarkdownInlineImages(nextFolded, mdImageVault);
+}
 
 const noteHtml = computed(() => renderMarkdown(detail.value?.content || ""));
 const draftNoteHtml = computed(() => renderMarkdown(form.content || ""));

@@ -35,6 +35,8 @@ export function ensureBrowserBridge(): void {
     getPathForFile: () => "",
     getAssetStreamUrl: (id: string, mtimeMs = 0) =>
       `/__myvibe_file/${encodeURIComponent(id)}?v=${mtimeMs}`,
+    getVaultRelativeImageUrl: (id: string, relPath: string, mtimeMs = 0) =>
+      `/__myvibe_file/vault-rel/${encodeURIComponent(id)}?rel=${encodeURIComponent(relPath)}&v=${mtimeMs}`,
     getPersonaAttachmentUrl: (fileName: string) =>
       `/__myvibe_file/persona-attachment/${encodeURIComponent(fileName)}`,
     getStatus: () => postBridge(IPC_CHANNELS.STATUS_GET),

@@ -9,6 +9,8 @@ import {
   ensureDataRepoGitignore,
   getBrick,
   getBrickOriginStatus,
+  getVaultRelativeImageAsset,
+  ingestVaultFile,
   listAgentGlobalRuleFiles,
   listAllDiscoveredProjectRuleFiles,
   listRuleFileBackups,
@@ -315,5 +317,53 @@ describe("polish iteration: brick origin tracking", () => {
     assert.equal(pulled.version, "1.0.1");
     const after = getBrick(root, "ui/legacy-widget", { includeFiles: true });
     assert.equal(after.files?.[0].content, "export const v = 2;\n");
+  });
+});
+
+describe("polish iteration: relative image asset resolution", () => {
+  it("resolves sibling/parent relative images while blocking traversal and non-image files", async () => {
+    const parent = makeTempDir("myvibe-rel-img-");
+    const root = path.join(parent, "data");
+    fs.mkdirSync(root, { recursive: true });
+
+    const projectDir = path.join(parent, "notes-bundle");
+    const docsDir = path.join(projectDir, "docs");
+    const assetsDir = path.join(docsDir, "assets");
+    const imagesDir = path.join(projectDir, "images");
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.mkdirSync(imagesDir, { recursive: true });
+
+    const mdPath = path.join(docsDir, "guide.md");
+    const chartPng = path.join(assetsDir, "chart.png");
+    const samplePng = path.join(imagesDir, "sample.png");
+    const siblingJson = path.join(docsDir, "secret.json");
+
+    fs.writeFileSync(mdPath, "# Guide\n\n![chart](./assets/chart.png)\n", "utf8");
+    fs.writeFileSync(chartPng, Buffer.from("PNG_FAKE_1"));
+    fs.writeFileSync(samplePng, Buffer.from("PNG_FAKE_2"));
+    fs.writeFileSync(siblingJson, '{"secret":true}\n', "utf8");
+
+    const asset = await ingestVaultFile(root, {
+      sourcePath: mdPath,
+      sourceMode: "linked"
+    });
+
+    const hitSameDir = getVaultRelativeImageAsset(root, asset.id, "./assets/chart.png?v=1#top");
+    assert.equal(hitSameDir.exists, true);
+    assert.equal(hitSameDir.resolvedPath, chartPng);
+    assert.equal(hitSameDir.mimeType, "image/png");
+
+    const hitParentDir = getVaultRelativeImageAsset(root, asset.id, "../images/sample.png");
+    assert.equal(hitParentDir.exists, true);
+    assert.equal(hitParentDir.resolvedPath, samplePng);
+
+    const blockedTraversal = getVaultRelativeImageAsset(root, asset.id, "../../../../etc/passwd.png");
+    assert.equal(blockedTraversal.exists, false);
+
+    const blockedNonImage = getVaultRelativeImageAsset(root, asset.id, "./secret.json");
+    assert.equal(blockedNonImage.exists, false);
+
+    const blockedScheme = getVaultRelativeImageAsset(root, asset.id, "file:///C:/secret.png");
+    assert.equal(blockedScheme.exists, false);
   });
 });
