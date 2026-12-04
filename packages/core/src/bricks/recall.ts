@@ -11,8 +11,9 @@ import {
   getPersonaObservationsPath,
   parseObservationsMarkdown
 } from "../persona/personaFiles.js";
-import type { BrickMeta, CompiledPersonaContext, NoteMeta } from "../schemas/index.js";
+import type { BrickMeta, CompiledPersonaContext, NoteDomain, NoteMeta } from "../schemas/index.js";
 import { readAllBricks } from "./bricksStore.js";
+import { formatNoteDomainLabel, normalizeNoteDomain } from "./noteTaxonomy.js";
 import { readAllNotes } from "./notesStore.js";
 
 const CJK_WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
@@ -24,7 +25,7 @@ const ECHO_PATTERNS = [
   /mcp__myvibe__/i,
   /\bbricks_status\b/i
 ];
-const BADGE_LINE_RE = /^\s*(?:[-*]\s*)?\[(?:Brick|Preference|Pitfall|Pattern|Reference|Note)\]/i;
+const BADGE_LINE_RE = /^\s*(?:[-*]\s*)?\[(?:Brick|Preference|Pitfall|Pattern|Reference|Note)(?:·[^\]]+)?\]/i;
 
 const UNIVERSAL_STOPWORDS = new Set([
   "ai", "app", "web", "h5", "ui", "ux", "ts", "js", "vue", "vue3", "react", "css",
@@ -43,10 +44,20 @@ const UNIVERSAL_STOPWORDS = new Set([
 const ASCII_TOKEN_RE = /^[a-z0-9][a-z0-9_.-]*$/;
 const CJK_RE = /[\u4e00-\u9fff]/;
 
-/** 识别并探测当前工作区目录的技术栈信号，仅作为平分/接近场景的轻量加权依据 */
-export function detectWorkspaceStack(cwd?: string): string[] {
-  if (!cwd || typeof cwd !== "string") return [];
+/** 探测工作区所属项目名、工程端层倾向与技术栈信号，作为精排上下文加权/跨专项防串台依据 */
+export function detectWorkspaceContext(cwd?: string): {
+  projectName?: string;
+  domains: NoteDomain[];
+  stack: string[];
+} {
+  if (!cwd || typeof cwd !== "string") {
+    return { domains: [], stack: [] };
+  }
   const signals = new Set<string>();
+  const domainSet = new Set<NoteDomain>();
+  const resolved = path.resolve(cwd);
+  const baseName = path.basename(resolved).trim().toLowerCase();
+  const projectName = baseName && baseName !== path.parse(resolved).root.toLowerCase() ? baseName : undefined;
 
   const exists = (rel: string) => {
     try {
@@ -56,12 +67,24 @@ export function detectWorkspaceStack(cwd?: string): string[] {
     }
   };
 
+  let hasUiFramework = false;
+  let hasServerFramework = false;
+
   if (exists("pages.json") || exists("manifest.json")) {
     signals.add("uniapp");
     signals.add("微信小程序");
+    domainSet.add("mobile");
   }
   if (exists("project.config.json")) {
     signals.add("微信小程序");
+    domainSet.add("mobile");
+  }
+  if (exists("pubspec.yaml")) {
+    signals.add("flutter");
+    domainSet.add("mobile");
+  }
+  if (exists("pom.xml") || exists("build.gradle") || exists("go.mod")) {
+    hasServerFramework = true;
   }
 
   try {
@@ -78,19 +101,27 @@ export function detectWorkspaceStack(cwd?: string): string[] {
       if (hasDep("@dcloudio/uni-app")) {
         signals.add("uniapp");
         signals.add("微信小程序");
+        domainSet.add("mobile");
+      }
+      if (hasDep("electron")) {
+        signals.add("electron");
+        domainSet.add("desktop");
       }
       if (hasDep("vue") || hasDep("nuxt") || hasDep("element-plus") || hasDep("ant-design-vue")) {
         signals.add("vue");
         signals.add("vue-ui");
+        hasUiFramework = true;
       }
       if (hasDep("react") || hasDep("next")) {
         signals.add("react");
         signals.add("react-ui");
+        hasUiFramework = true;
       }
       if (hasDep("tailwindcss")) signals.add("tailwind");
       if (hasDep("typescript") || depNames.some((d) => d.startsWith("@types/"))) signals.add("typescript");
       if (hasDep("express") || hasDep("fastify") || hasDep("koa") || hasDep("@nestjs/core")) {
         signals.add("node-backend");
+        hasServerFramework = true;
       }
     }
   } catch {
@@ -106,16 +137,37 @@ export function detectWorkspaceStack(cwd?: string): string[] {
         signals.add("python");
         signals.add("database");
         signals.add("mysql");
+        hasServerFramework = true;
       }
       if (text.includes("fastapi") || text.includes("flask") || text.includes("django")) {
         signals.add("python");
+        hasServerFramework = true;
       }
     }
   } catch {
     // Ignore
   }
 
-  return [...signals];
+  if (hasUiFramework && hasServerFramework) {
+    domainSet.add("fullstack");
+    domainSet.add("frontend");
+    domainSet.add("backend");
+  } else if (hasUiFramework) {
+    domainSet.add("frontend");
+  } else if (hasServerFramework) {
+    domainSet.add("backend");
+  }
+
+  return {
+    ...(projectName ? { projectName } : {}),
+    domains: [...domainSet],
+    stack: [...signals]
+  };
+}
+
+/** 识别并探测当前工作区目录的技术栈信号，仅作为平分/接近场景的轻量加权依据 */
+export function detectWorkspaceStack(cwd?: string): string[] {
+  return detectWorkspaceContext(cwd).stack;
 }
 
 function shorten(text: string, maxLen = 60): string {
@@ -124,12 +176,26 @@ function shorten(text: string, maxLen = 60): string {
   return `${clean.slice(0, maxLen - 1)}…`;
 }
 
-function getNoteBadge(id: string): string {
-  if (id.startsWith("prefs/")) return "[Preference]";
-  if (id.startsWith("pitfalls/")) return "[Pitfall]";
-  if (id.startsWith("patterns/")) return "[Pattern]";
-  if (id.startsWith("refs/")) return "[Reference]";
-  return "[Note]";
+function getNoteBadge(note: string | { id: string; domain?: NoteDomain | string; projects?: string[] }): string {
+  const id = typeof note === "string" ? note : note.id;
+  let topicTag = "Note";
+  if (id.startsWith("prefs/")) topicTag = "Preference";
+  else if (id.startsWith("pitfalls/")) topicTag = "Pitfall";
+  else if (id.startsWith("patterns/")) topicTag = "Pattern";
+  else if (id.startsWith("refs/")) topicTag = "Reference";
+
+  if (typeof note === "string") {
+    return `[${topicTag}]`;
+  }
+
+  const parts = [topicTag];
+  if (note.domain) {
+    parts.push(formatNoteDomainLabel(note.domain));
+  }
+  if (Array.isArray(note.projects) && note.projects.length > 0) {
+    parts.push(note.projects[0]);
+  }
+  return `[${parts.join("·")}]`;
 }
 
 /**
@@ -170,7 +236,7 @@ export function buildProgressiveIndex(
       lines.push(`- [Brick] \`${b.id}\` (v${b.version || "1.0.0"}) | ${b.title || b.name}`);
     }
     for (const n of notes) {
-      lines.push(`- ${getNoteBadge(n.id)} \`${n.id}\` | ${n.title || n.slug}`);
+      lines.push(`- ${getNoteBadge(n)} \`${n.id}\` | ${n.title || n.slug}`);
     }
   } else {
     const countBy = <T>(items: T[], keyFn: (x: T) => string) => {
@@ -371,7 +437,14 @@ function computeStackTieBreaker(
 export interface RecallContextResult {
   detectedStack: string[];
   bricks: Array<{ id: string; title: string; version: string; summary: string; score: number }>;
-  notes: Array<{ id: string; title: string; summary: string; score: number }>;
+  notes: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    domain?: NoteDomain;
+    projects?: string[];
+    score: number;
+  }>;
   personaContext?: CompiledPersonaContext;
   compactText: string;
 }
@@ -395,7 +468,8 @@ export function recallContext(
     excludeKeys?: string[];
   }
 ): RecallContextResult {
-  const detectedStack = detectWorkspaceStack(cwd);
+  const wsContext = detectWorkspaceContext(cwd);
+  const detectedStack = wsContext.stack;
   const activeStack = [
     ...new Set([...detectedStack, ...stack.map((s) => String(s).trim().toLowerCase())].filter(Boolean))
   ];
@@ -524,7 +598,33 @@ export function recallContext(
     } else {
       const meta = asset.meta as NoteMeta;
       const stackBoost = computeStackTieBreaker(meta, meta.topic, activeStackSet);
-      scoredNotes.push({ meta, queryScore, score: Number((queryScore + stackBoost).toFixed(3)) });
+      const noteProjects = Array.isArray(meta.projects) ? meta.projects : [];
+      let projectAdj = 0;
+      if (noteProjects.length > 0) {
+        const matchesWs = Boolean(
+          wsContext.projectName && noteProjects.some((p) => p.toLowerCase() === wsContext.projectName)
+        );
+        const mentionedInQuery = noteProjects.some((p) =>
+          queryMatchesAnchor(sanitizedLower, p.toLowerCase())
+        );
+        if (matchesWs || mentionedInQuery) {
+          projectAdj = 1.2;
+        } else if (wsContext.projectName) {
+          projectAdj = -1.4;
+        }
+      }
+      const noteDomain = normalizeNoteDomain(meta.domain);
+      let domainAdj = 0;
+      if (
+        noteDomain &&
+        (wsContext.domains.includes(noteDomain) ||
+          (noteDomain === "fullstack" &&
+            (wsContext.domains.includes("frontend") || wsContext.domains.includes("backend"))))
+      ) {
+        domainAdj = 0.4;
+      }
+      const totalScore = Number(Math.max(0, queryScore + stackBoost + projectAdj + domainAdj).toFixed(3));
+      scoredNotes.push({ meta, queryScore, score: totalScore });
     }
   }
 
@@ -555,6 +655,8 @@ export function recallContext(
       id: x.meta.id,
       title: x.meta.title || x.meta.slug,
       summary: x.meta.summary,
+      ...(x.meta.domain ? { domain: x.meta.domain } : {}),
+      ...(x.meta.projects && x.meta.projects.length > 0 ? { projects: x.meta.projects } : {}),
       score: x.score
     }));
 
@@ -563,7 +665,7 @@ export function recallContext(
     lines.push(`- [Brick] \`${b.id}\` (v${b.version}) | ${b.title} — ${shorten(b.summary)}`);
   }
   for (const n of topNotes) {
-    lines.push(`- ${getNoteBadge(n.id)} \`${n.id}\` | ${n.title} — ${shorten(n.summary)}`);
+    lines.push(`- ${getNoteBadge(n)} \`${n.id}\` | ${n.title} — ${shorten(n.summary)}`);
   }
 
   // 分层动态路由开发者画像（L1 任务域/技术栈定向匹配 + 候选轻提示）

@@ -10,3 +10,12 @@ export {
   type StatisticalChartSpec
 } from "./extractors/chartSvgRenderer.js";
 export { convertLatexToMathMl } from "./extractors/latexToMathMl.js";
+export {
+  NOTE_DOMAINS,
+  NOTE_DOMAIN_LABELS,
+  formatNoteDomainLabel,
+  inferNoteDomain,
+  normalizeNoteDomain,
+  normalizeNoteProjects,
+  sanitizeNoteTags
+} from "./bricks/noteTaxonomy.js";

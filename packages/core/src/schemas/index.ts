@@ -3,6 +3,16 @@
  */
 export type AssetKind = "brick" | "note" | "file";
 export type NoteTopic = "prefs" | "pitfalls" | "patterns" | "refs";
+/** 经验笔记所属工程端层/领域，用于跨项目区分前端、后端、全栈等维度的受控单选分类 */
+export type NoteDomain =
+  | "frontend"
+  | "backend"
+  | "fullstack"
+  | "mobile"
+  | "desktop"
+  | "ai"
+  | "engineering"
+  | "personal";
 /** 文件双源模式：managed 拷贝原件至本地 blobs；linked 仅原地引用外部绝对路径 */
 export type SourceMode = "managed" | "linked";
 /** 分级打开策略：轻文本内嵌读写；重格式原件交由操作系统程序启动 */
@@ -114,6 +124,10 @@ export interface NoteMeta {
   aliases: string[];
   topic: string;
   topicLabel: string;
+  /** 工程端层/领域（受控单选） */
+  domain?: NoteDomain;
+  /** 关联专项项目短名列表；为空或未配置表示跨项目通用经验 */
+  projects?: string[];
   slug: string;
   summary: string;
   stack: string[];

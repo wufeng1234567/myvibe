@@ -6,6 +6,13 @@ import path from "node:path";
 import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
 import type { NoteMeta, SensitiveWarning } from "../schemas/index.js";
 import { scanCouplingWarnings, scanSensitivePatterns } from "../security/scanner.js";
+import {
+  formatNoteDomainLabel,
+  inferNoteDomain,
+  normalizeNoteDomain,
+  normalizeNoteProjects,
+  sanitizeNoteTags
+} from "./noteTaxonomy.js";
 import { rankByQuery } from "./queryUtils.js";
 import {
   ensureDataRepoGitignore,
@@ -42,8 +49,16 @@ function resolveNoteDir(root: string, id: string): { noteDir: string; topic: str
   return { noteDir: dir, topic: first, slug: second };
 }
 
+function hydrateNoteMeta(meta: NoteMeta): NoteMeta {
+  return {
+    ...meta,
+    domain: normalizeNoteDomain(meta.domain) || inferNoteDomain(meta),
+    projects: normalizeNoteProjects(meta.projects)
+  };
+}
+
 export function readAllNotes(root: string): NoteMeta[] {
-  return scanTwoLevelMeta<NoteMeta>(getNotesRoot(root), "note.meta.json");
+  return scanTwoLevelMeta<NoteMeta>(getNotesRoot(root), "note.meta.json").map(hydrateNoteMeta);
 }
 
 export function ensureNotesInitialized(root: string): void {
@@ -62,6 +77,9 @@ export function scoreNoteToken(meta: NoteMeta, bodyLower: string, token: string)
   const tagsLower = (Array.isArray(meta.tags) ? meta.tags : []).map((t) => String(t).toLowerCase());
   const stackLower = (Array.isArray(meta.stack) ? meta.stack : []).map((s) => String(s).toLowerCase());
   const relatedLower = (Array.isArray(meta.relatedBricks) ? meta.relatedBricks : []).map((r) => String(r).toLowerCase());
+  const domainLower = String(meta.domain || "").toLowerCase();
+  const domainLabelLower = formatNoteDomainLabel(meta.domain).toLowerCase();
+  const projectsLower = (Array.isArray(meta.projects) ? meta.projects : []).map((p) => String(p).toLowerCase());
   const topicLabelLower = String(meta.topicLabel || "").toLowerCase();
   const topicLower = String(meta.topic || "").toLowerCase();
   const slugLower = String(meta.slug || "").toLowerCase();
@@ -77,6 +95,19 @@ export function scoreNoteToken(meta: NoteMeta, bodyLower: string, token: string)
     symptomsLower.some((s) => s.includes(token))
   ) {
     score += 35;
+  }
+
+  if (
+    projectsLower.some((p) => p === token) ||
+    domainLabelLower === token ||
+    domainLower === token
+  ) {
+    score += 22;
+  } else if (
+    projectsLower.some((p) => p.includes(token)) ||
+    domainLabelLower.includes(token)
+  ) {
+    score += 14;
   }
 
   if (
@@ -104,25 +135,65 @@ export function scoreNoteToken(meta: NoteMeta, bodyLower: string, token: string)
   return score;
 }
 
-export function listNotes(root: string, { query, topic }: { query?: string; topic?: string } = {}): NoteMeta[] {
+export function listNotes(
+  root: string,
+  {
+    query,
+    topic,
+    domain,
+    project
+  }: { query?: string; topic?: string; domain?: string; project?: string } = {}
+): NoteMeta[] {
   const all = readAllNotes(root);
   const topicFilter = topic ? topic.trim().toLowerCase() : "";
+  const rawDomain = domain ? domain.trim() : "";
+  const normalizedDomain = normalizeNoteDomain(rawDomain);
+  const domainFilterLower = rawDomain.toLowerCase();
+  const projectFilter = project ? project.trim().toLowerCase() : "";
 
-  const topicFiltered = topicFilter
-    ? all.filter((meta) => {
-        const t = String(meta.topic || "").toLowerCase();
-        const tLabel = String(meta.topicLabel || "").toLowerCase();
-        return t === topicFilter || tLabel === topicFilter || t.includes(topicFilter) || tLabel.includes(topicFilter);
-      })
-    : all;
+  const filtered = all.filter((meta) => {
+    if (topicFilter) {
+      const t = String(meta.topic || "").toLowerCase();
+      const tLabel = String(meta.topicLabel || "").toLowerCase();
+      const matchedTopic =
+        t === topicFilter || tLabel === topicFilter || t.includes(topicFilter) || tLabel.includes(topicFilter);
+      if (!matchedTopic) return false;
+    }
+
+    if (domainFilterLower) {
+      if (normalizedDomain) {
+        if (meta.domain !== normalizedDomain) return false;
+      } else {
+        const d = String(meta.domain || "").toLowerCase();
+        const dLabel = formatNoteDomainLabel(meta.domain).toLowerCase();
+        if (!d.includes(domainFilterLower) && !dLabel.includes(domainFilterLower)) return false;
+      }
+    }
+
+    if (projectFilter) {
+      const projs = Array.isArray(meta.projects) ? meta.projects : [];
+      if (
+        projectFilter === "__global__" ||
+        projectFilter === "global" ||
+        projectFilter === "通用" ||
+        projectFilter === "跨项目通用"
+      ) {
+        if (projs.length > 0) return false;
+      } else if (!projs.some((p) => p.toLowerCase() === projectFilter)) {
+        return false;
+      }
+    }
+
+    return true;
+  });
 
   const rawQuery = query ? query.trim() : "";
   if (!rawQuery) {
-    return topicFiltered;
+    return filtered;
   }
 
   const notesRoot = getNotesRoot(root);
-  const candidates = topicFiltered.map((meta) => {
+  const candidates = filtered.map((meta) => {
     const noteMdPath = path.join(notesRoot, meta.topic, meta.slug, "NOTE.md");
     const bodyLower = fs.existsSync(noteMdPath) ? fs.readFileSync(noteMdPath, "utf8").toLowerCase() : "";
     return { id: meta.id, meta, bodyLower };
@@ -155,13 +226,15 @@ export function regenerateNotesCatalog(root: string): void {
     "",
     `> 共沉淀 **${notes.length}** 篇踩坑与经验文档（最后更新: ${now}）`,
     "",
-    "| 标题 | 专题 | ID | 技术栈 | 典型症状/关键词 | 关联轮子 | 更新时间 |",
-    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+    "| 标题 | 专题 | 端层 | 项目 | ID | 技术栈 | 典型症状/关键词 | 关联轮子 | 更新时间 |",
+    "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
   ];
 
   for (const n of notes) {
     const displayTitle = n.title || n.slug || n.id;
     const displayTopic = n.topicLabel || n.topic || "-";
+    const displayDomain = formatNoteDomainLabel(n.domain);
+    const displayProjects = Array.isArray(n.projects) && n.projects.length > 0 ? n.projects.join(", ") : "通用";
     const stack = Array.isArray(n.stack) && n.stack.length > 0 ? n.stack.join(", ") : "-";
     const symptomAndTags = normalizeStringArray([
       ...(Array.isArray(n.symptoms) ? n.symptoms : []),
@@ -176,7 +249,7 @@ export function regenerateNotesCatalog(root: string): void {
     const updatedDate = n.updatedAt ? String(n.updatedAt).slice(0, 10) : "-";
 
     lines.push(
-      `| ${escapeTableCell(displayTitle)} | ${escapeTableCell(displayTopic)} | \`${escapeTableCell(n.id)}\` | ${escapeTableCell(stack)} | ${escapeTableCell(kwText)} | ${escapeTableCell(related)} | ${escapeTableCell(updatedDate)} |`
+      `| ${escapeTableCell(displayTitle)} | ${escapeTableCell(displayTopic)} | ${escapeTableCell(displayDomain)} | ${escapeTableCell(displayProjects)} | \`${escapeTableCell(n.id)}\` | ${escapeTableCell(stack)} | ${escapeTableCell(kwText)} | ${escapeTableCell(related)} | ${escapeTableCell(updatedDate)} |`
     );
   }
 
@@ -196,23 +269,26 @@ export function getNote(root: string, idOrName: string): { meta: NoteMeta; conte
   }
 
   const content = fs.existsSync(noteMdPath) ? fs.readFileSync(noteMdPath, "utf8") : "";
-  return { meta, content, filePath: noteMdPath };
+  return { meta: hydrateNoteMeta(meta), content, filePath: noteMdPath };
 }
 
 export function syncNoteToDb(root: string, meta: NoteMeta, bodyText: string): void {
+  const hydrated = hydrateNoteMeta(meta);
   const db = getDatabase(root);
-  const assetId = `note:${meta.id}`;
-  const relPath = `notes/${meta.topic}/${meta.slug}/NOTE.md`;
+  const assetId = `note:${hydrated.id}`;
+  const relPath = `notes/${hydrated.topic}/${hydrated.slug}/NOTE.md`;
   const tags = normalizeStringArray([
-    ...(meta.tags || []),
-    ...(meta.aliases || []),
-    ...(meta.stack || []),
-    ...(meta.symptoms || [])
+    formatNoteDomainLabel(hydrated.domain),
+    ...(hydrated.projects || []),
+    ...(hydrated.tags || []),
+    ...(hydrated.aliases || []),
+    ...(hydrated.stack || []),
+    ...(hydrated.symptoms || [])
   ]);
   const existing = db.prepare("SELECT created_at FROM assets WHERE id = ?").get(assetId) as
     | { created_at: string }
     | undefined;
-  const now = meta.updatedAt || new Date().toISOString();
+  const now = hydrated.updatedAt || new Date().toISOString();
 
   db.prepare(
     `INSERT INTO assets (
@@ -252,6 +328,10 @@ export interface SaveNotePayload {
   title?: string;
   aliases?: string[];
   topicLabel?: string;
+  /** 受控工程端层（支持英文键或中文别名，未传时自动推断或继承旧值） */
+  domain?: string;
+  /** 关联专项项目短名列表；传空数组 [] 表示设为跨项目通用，未传则继承旧值 */
+  projects?: string[];
   summary?: string;
   stack?: string[];
   tags?: string[];
@@ -282,6 +362,8 @@ export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult
     title,
     aliases = [],
     topicLabel,
+    domain,
+    projects,
     summary,
     stack = [],
     tags = [],
@@ -346,6 +428,36 @@ export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult
     finalContent = `${content.trimEnd()}\n`;
   }
 
+  const resolvedStack = mergeOrReplace(stack, prevMeta?.stack);
+  const rawMergedTags = mergeOrReplace(tags, prevMeta?.tags);
+  const resolvedProjects =
+    projects !== undefined
+      ? isAppend
+        ? normalizeNoteProjects([...(Array.isArray(prevMeta?.projects) ? prevMeta.projects : []), ...projects])
+        : normalizeNoteProjects(projects)
+      : normalizeNoteProjects(prevMeta?.projects);
+  const resolvedDomain =
+    normalizeNoteDomain(domain) ||
+    normalizeNoteDomain(prevMeta?.domain) ||
+    inferNoteDomain({
+      id,
+      topic,
+      title: resolvedTitle,
+      summary: resolvedSummary,
+      stack: resolvedStack,
+      tags: rawMergedTags
+    });
+  const sanitizedTags = sanitizeNoteTags(rawMergedTags, {
+    topic,
+    domain: resolvedDomain,
+    stack: resolvedStack,
+    projects: resolvedProjects
+  });
+  const finalTags =
+    sanitizedTags.length > 0
+      ? sanitizedTags
+      : sanitizeNoteTags(rawMergedTags, { topic, domain: resolvedDomain, projects: resolvedProjects });
+
   const mergedTriggers = mergeOrReplace(triggers, prevMeta?.triggers);
   const meta: NoteMeta = {
     id,
@@ -353,10 +465,12 @@ export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult
     aliases: mergeOrReplace(aliases, prevMeta?.aliases),
     topic,
     topicLabel: resolvedTopicLabel,
+    domain: resolvedDomain,
+    projects: resolvedProjects,
     slug,
     summary: resolvedSummary,
-    stack: mergeOrReplace(stack, prevMeta?.stack),
-    tags: mergeOrReplace(tags, prevMeta?.tags),
+    stack: resolvedStack,
+    tags: finalTags,
     symptoms: mergeOrReplace(symptoms, prevMeta?.symptoms),
     ...(mergedTriggers.length > 0 ? { triggers: mergedTriggers } : {}),
     relatedBricks: mergeOrReplace(relatedBricks, prevMeta?.relatedBricks),

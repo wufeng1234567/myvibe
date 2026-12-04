@@ -41,6 +41,15 @@ export {
   type PublishBrickResult
 } from "./bricks/bricksStore.js";
 export {
+  NOTE_DOMAINS,
+  NOTE_DOMAIN_LABELS,
+  formatNoteDomainLabel,
+  inferNoteDomain,
+  normalizeNoteDomain,
+  normalizeNoteProjects,
+  sanitizeNoteTags
+} from "./bricks/noteTaxonomy.js";
+export {
   deleteNote,
   ensureNotesInitialized,
   getNote,
@@ -58,6 +67,7 @@ export {
 export { reconcileDiskAssetsToDb } from "./bricks/reconcile.js";
 export {
   buildProgressiveIndex,
+  detectWorkspaceContext,
   detectWorkspaceStack,
   recallContext,
   type RecallContextResult

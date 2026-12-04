@@ -17,25 +17,31 @@ import {
   getSchemaVersion,
   getVaultFileDetail,
   getVaultRelativeImageAsset,
+  inferNoteDomain,
   ingestVaultFile,
   inspectSyncedRuleFiles,
   listAgentGlobalRuleFiles,
   listAllDiscoveredProjectRuleFiles,
+  listNotes,
   listRuleFileBackups,
   listVaultFiles,
+  normalizeNoteDomain,
   previewPersonaSyncForRule,
   publishBrick,
   pullBrickUpdateFromOrigin,
   readRepoSourceFiles,
   readRuleFileBackup,
+  recallContext,
   refreshVaultHealth,
   registerAllowedLocalProjectDir,
   relocateVaultFileSmart,
+  sanitizeNoteTags,
   PERSONA_SYNC_BEGIN,
   PERSONA_SYNC_END,
   saveAgentGlobalRuleFile,
   saveCompanionNote,
   saveLightTextContent,
+  saveNote,
   savePersonaConfig,
   savePersonaMarkdown,
   searchVault,
@@ -644,5 +650,191 @@ describe("polish iteration: pinned & deleted source file lifecycle", () => {
     const remaining = listVaultFiles(root).items;
     assert.equal(remaining.some((x) => x.id === linkedMain.id), false);
     assert.equal(remaining.filter((x) => x.pinned).length, 1);
+  });
+});
+
+describe("polish iteration: note orthogonal taxonomy and project-scoped recall", () => {
+  it("infers orthogonal note domains accurately and strips redundant tags", () => {
+    assert.equal(normalizeNoteDomain("前端"), "frontend");
+    assert.equal(normalizeNoteDomain("小程序"), "mobile");
+    assert.equal(normalizeNoteDomain("桌面端"), "desktop");
+
+    assert.equal(
+      inferNoteDomain({
+        id: "prefs/laptop-responsive-qa",
+        title: "前端 UI 测试与笔记本响应式规范",
+        summary: "小型常规 UI 调整时 Agent 不启动浏览器自动化测试。",
+        stack: ["Vue 3", "Element Plus", "CSS", "Electron"],
+        tags: ["前端UI测试", "Responsive QA"]
+      }),
+      "frontend"
+    );
+    assert.equal(
+      inferNoteDomain({
+        id: "patterns/miniapp-lan-auto-discovery",
+        title: "小程序与 FastAPI 局域网自愈架构",
+        stack: ["UniApp", "Vue 3", "FastAPI"],
+        tags: ["局域网寻址"]
+      }),
+      "fullstack"
+    );
+    assert.equal(
+      inferNoteDomain({
+        id: "pitfalls/omml-export",
+        title: "Node 解析 Word OMML 与 PDFKit 中文乱码",
+        stack: ["Node.js", "Mammoth", "PDFKit"],
+        tags: ["omml"]
+      }),
+      "backend"
+    );
+    assert.equal(
+      inferNoteDomain({
+        id: "pitfalls/win-clip",
+        title: "Electron 剪贴板读取资源管理器文件避坑",
+        stack: ["Electron", "Windows", "PowerShell"],
+        tags: ["clipboard"]
+      }),
+      "desktop"
+    );
+    assert.equal(
+      inferNoteDomain({
+        id: "prefs/flash-first",
+        title: "大模型网关 Flash 模型优先策略",
+        stack: ["Magpie"],
+        tags: ["llm", "model-selection"]
+      }),
+      "ai"
+    );
+    assert.equal(
+      inferNoteDomain({
+        id: "prefs/git-flow",
+        title: "Git 小步提交规范",
+        stack: ["Git"],
+        tags: ["小步提交"]
+      }),
+      "engineering"
+    );
+    assert.equal(
+      inferNoteDomain({
+        id: "refs/resume-base",
+        title: "个人简历与求职档案",
+        stack: ["Resume", "DOCX"],
+        tags: ["求职"]
+      }),
+      "personal"
+    );
+
+    const cleaned = sanitizeNoteTags(["避坑", "设计偏好", "uniapp", "Uni-App", "全栈", "切网自愈"], {
+      topic: "pitfalls",
+      domain: "fullstack",
+      stack: ["UniApp", "FastAPI"],
+      projects: ["my-app"]
+    });
+    assert.deepEqual(cleaned, ["切网自愈"]);
+  });
+
+  it("persists domain and projects in saveNote, supports clearing back to universal, and filters via listNotes", () => {
+    const root = makeTempDir("myvibe-note-taxonomy-store-");
+
+    const savedFrontend = saveNote(root, {
+      id: "prefs/sticky-header",
+      title: "吸顶折叠头规范",
+      summary: "列表滚动容器取消顶边距以免吸顶头悬空。",
+      domain: "前端",
+      projects: ["通用", "myvibe"],
+      stack: ["Vue 3", "CSS"],
+      tags: ["设计偏好", "css", "吸顶贴合"],
+      content: "# 吸顶规范\n\n- 容器 padding-top: 0\n"
+    });
+    assert.equal(savedFrontend.domain, "frontend");
+    assert.deepEqual(savedFrontend.projects, ["myvibe"]);
+    assert.deepEqual(savedFrontend.tags, ["吸顶贴合"]);
+
+    saveNote(root, {
+      id: "pitfalls/pay-item-replace",
+      title: "Google Play 多项目订阅替换",
+      summary: "item 级替换在下一周期生效。",
+      domain: "mobile",
+      projects: ["play-billing"],
+      stack: ["Android", "Play Billing"],
+      tags: ["避坑", "换购"],
+      content: "# 订阅替换\n\n- KEEP_EXISTING\n"
+    });
+
+    assert.equal(listNotes(root, { domain: "前端" }).length, 1);
+    assert.equal(listNotes(root, { project: "play-billing" })[0]?.id, "pitfalls/pay-item-replace");
+    assert.equal(listNotes(root, { project: "__global__" }).length, 0);
+
+    // 显式传入 projects: [] 将专项笔记改为跨项目通用
+    const updatedUniversal = saveNote(root, {
+      id: "prefs/sticky-header",
+      projects: [],
+      content: "# 吸顶规范\n\n- 全项目通用\n"
+    });
+    assert.deepEqual(updatedUniversal.projects, []);
+    assert.deepEqual(
+      listNotes(root, { project: "__global__" }).map((n) => n.id),
+      ["prefs/sticky-header"]
+    );
+  });
+
+  it("boosts matching-project notes and demotes unrelated dedicated-project notes in recallContext", () => {
+    const parent = makeTempDir("myvibe-note-recall-scope-");
+    const root = path.join(parent, "data");
+    const wsAlpha = path.join(parent, "alpha-app");
+    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(wsAlpha, { recursive: true });
+    fs.writeFileSync(
+      path.join(wsAlpha, "package.json"),
+      JSON.stringify({ name: "alpha-app", dependencies: { vue: "^3.5.0" } }),
+      "utf8"
+    );
+
+    // 三篇共享相同症状词，仅所属项目与端层不同
+    saveNote(root, {
+      id: "pitfalls/beta-only-token",
+      title: "Beta 专属支付凭证缓存超时处理",
+      summary: "仅 beta-app 使用的多租户 token 缓存刷新方案。",
+      domain: "backend",
+      projects: ["beta-app"],
+      tags: ["token刷新", "缓存超时"],
+      symptoms: ["多租户支付凭证缓存超时报错"],
+      content: "# Beta 专属\n"
+    });
+    saveNote(root, {
+      id: "pitfalls/universal-token",
+      title: "通用支付凭证缓存超时处理",
+      summary: "跨项目通用的 token 缓存刷新方案。",
+      domain: "backend",
+      projects: [],
+      tags: ["token刷新", "缓存超时"],
+      symptoms: ["多租户支付凭证缓存超时报错"],
+      content: "# 通用方案\n"
+    });
+    saveNote(root, {
+      id: "pitfalls/alpha-only-token",
+      title: "Alpha 前端支付凭证缓存超时处理",
+      summary: "alpha-app 前端的 token 缓存刷新方案。",
+      domain: "frontend",
+      projects: ["alpha-app"],
+      tags: ["token刷新", "缓存超时"],
+      symptoms: ["多租户支付凭证缓存超时报错"],
+      content: "# Alpha 专属\n"
+    });
+
+    const recalled = recallContext(root, {
+      query: "多租户支付凭证缓存超时报错",
+      cwd: wsAlpha,
+      maxNotes: 3,
+      maxBricks: 0
+    });
+
+    assert.equal(recalled.notes.length, 3);
+    assert.equal(recalled.notes[0].id, "pitfalls/alpha-only-token");
+    assert.equal(recalled.notes[1].id, "pitfalls/universal-token");
+    assert.equal(recalled.notes[2].id, "pitfalls/beta-only-token");
+    assert.ok(recalled.notes[0].score > recalled.notes[1].score);
+    assert.ok(recalled.notes[1].score > recalled.notes[2].score);
+    assert.ok(recalled.compactText.includes("[Pitfall·前端·alpha-app]"));
   });
 });

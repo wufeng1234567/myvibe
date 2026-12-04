@@ -32,8 +32,12 @@ This skill pairs with the global `myvibe` MCP server (`call_mcp_tool` with `Serv
 ## 3. Workflow B: Record Knowledge Base Notes (`save_note`)
 
 1. Classify into `prefs/<slug>`, `pitfalls/<slug>`, `patterns/<slug>`, or `refs/<slug>`.
-2. Call `list_notes` first; pass `append: true` when extending an existing note instead of fragmenting duplicates.
-3. Follow the category template:
+2. Set orthogonal taxonomy metadata when calling `save_note`:
+   - `domain`: primary layer (`frontend` | `backend` | `fullstack` | `mobile` | `desktop` | `ai` | `engineering` | `personal`)
+   - `projects`: leave `[]` for cross-project reusable knowledge; pass specific project short names (e.g., `["myvibe"]`) only when scoped to a dedicated project.
+   - Keep `stack` strictly for frameworks/languages and `tags` for concrete scenario keywords without repeating `topic`/`domain`/`stack`.
+3. Call `list_notes` first; pass `append: true` when extending an existing note instead of fragmenting duplicates.
+4. Follow the category template:
    - `prefs/`: Core Principles / Don't / Do / Scope & Exceptions
    - `pitfalls/`: Symptom / Common LLM Mistake / Root Cause / Verified Fix / Checklist
    - `patterns/`: Scenario / Core Design / Model or State Machine / Constraints

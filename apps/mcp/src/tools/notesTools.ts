@@ -20,16 +20,26 @@ export function registerNotesTools(server: McpServer, root: string): void {
     {
       title: "List Knowledge Base Notes",
       description:
-        "Search or list knowledge notes across prefs, pitfalls, patterns, and refs (metadata only).",
+        "Search or list knowledge notes across prefs, pitfalls, patterns, and refs with optional engineering domain and project scope filtering (metadata only).",
       inputSchema: {
         query: z.string().optional().describe("Search keywords or error symptoms"),
-        topic: z.string().optional().describe("Filter by topic ('prefs', 'pitfalls', 'patterns', 'refs') or label")
+        topic: z.string().optional().describe("Filter by topic ('prefs', 'pitfalls', 'patterns', 'refs') or label"),
+        domain: z
+          .string()
+          .optional()
+          .describe(
+            "Filter by engineering domain ('frontend', 'backend', 'fullstack', 'mobile', 'desktop', 'ai', 'engineering', 'personal')"
+          ),
+        project: z
+          .string()
+          .optional()
+          .describe("Filter by dedicated project slug, or '__global__' for cross-project general notes")
       }
     },
-    async ({ query, topic }) => {
+    async ({ query, topic, domain, project }) => {
       try {
         ensureNotesInitialized(root);
-        const notes = listNotes(root, { query, topic });
+        const notes = listNotes(root, { query, topic, domain, project });
         return okJson({ root, count: notes.length, notes });
       } catch (err) {
         return errText(err);
@@ -66,6 +76,16 @@ export function registerNotesTools(server: McpServer, root: string): void {
         title: z.string().optional().describe("Human-readable title"),
         aliases: z.array(z.string()).optional().default([]).describe("Alternative search aliases"),
         topicLabel: z.string().optional().describe("Localized topic label"),
+        domain: z
+          .string()
+          .optional()
+          .describe(
+            "Primary engineering domain: frontend, backend, fullstack, mobile, desktop, ai, engineering, or personal"
+          ),
+        projects: z
+          .array(z.string())
+          .optional()
+          .describe("Project slugs this note belongs to; pass empty array [] for cross-project universal notes"),
         summary: z.string().optional().describe("One-sentence summary (required for new notes)"),
         stack: z.array(z.string()).optional().default([]).describe("Relevant tech stack"),
         tags: z.array(z.string()).optional().default([]).describe("Search tags"),
