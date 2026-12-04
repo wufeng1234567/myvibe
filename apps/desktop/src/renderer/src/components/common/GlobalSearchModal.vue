@@ -74,6 +74,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { getBuiltinAgentIconDataUrl } from "../../utils/agentBrandMarks.js";
+import { getCachedAgentEntries, warmAgentRulesStore } from "../../utils/agentRulesStore.js";
 import { formatNoteTopic, getFileCategoryIcon, type LineIconName } from "../../utils/i18nLabels.js";
 import LineIcon from "../icons/LineIcon.vue";
 
@@ -152,36 +153,41 @@ async function runSearch() {
     agentItems.value = [];
   }
 
-  // 独立非阻塞查询本机 Agent 规则清单
+  // 独立非阻塞查询本机 Agent 规则清单（先用内存/SWR缓存 0ms 响应，后台静默更新）
   if (q) {
-    void window.myvibe
-      .listAgentRuleFiles()
-      .then((list) => {
-        if (seq !== searchSeq || query.value.trim() !== q) return;
-        const lowerQ = q.toLowerCase();
-        agentItems.value = list
-          .filter((a) =>
-            `${a.name} ${a.fileName} ${a.filePath} ${(a.detectedForms || []).join(" ")} agent agents.md`
-              .toLowerCase()
-              .includes(lowerQ)
-          )
-          .slice(0, 4)
-          .map((a) => ({
-            uid: `agent:${a.id}`,
-            kind: "agent" as const,
-            id: a.id,
-            title: a.name,
-            sub: a.filePath,
-            badge: a.syncEnabled ? "已同步" : a.fileExists ? a.fileName : a.clientInstalled ? "待创建" : "未安装",
-            icon: "terminal" as const,
-            iconUrl: a.iconDataUrl || getBuiltinAgentIconDataUrl(a.id, a.name)
-          }));
-        if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
-          activeUid.value = flatResults.value[0].uid;
-        }
-      })
+    const applyAgentMatches = (list: ReturnType<typeof getCachedAgentEntries>) => {
+      if (seq !== searchSeq || query.value.trim() !== q) return;
+      const lowerQ = q.toLowerCase();
+      agentItems.value = list
+        .filter((a) =>
+          `${a.name} ${a.fileName} ${a.filePath} ${(a.detectedForms || []).join(" ")} agent agents.md`
+            .toLowerCase()
+            .includes(lowerQ)
+        )
+        .slice(0, 4)
+        .map((a) => ({
+          uid: `agent:${a.id}`,
+          kind: "agent" as const,
+          id: a.id,
+          title: a.name,
+          sub: a.filePath,
+          badge: a.syncEnabled ? "已同步" : a.fileExists ? a.fileName : a.clientInstalled ? "待创建" : "未安装",
+          icon: "terminal" as const,
+          iconUrl: a.iconDataUrl || getBuiltinAgentIconDataUrl(a.id, a.name)
+        }));
+      if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
+        activeUid.value = flatResults.value[0].uid;
+      }
+    };
+
+    const cachedAgents = getCachedAgentEntries();
+    if (cachedAgents.length > 0) {
+      applyAgentMatches(cachedAgents);
+    }
+    void warmAgentRulesStore()
+      .then((list) => applyAgentMatches(list))
       .catch(() => {
-        if (seq === searchSeq) agentItems.value = [];
+        if (seq === searchSeq && cachedAgents.length === 0) agentItems.value = [];
       });
   }
 

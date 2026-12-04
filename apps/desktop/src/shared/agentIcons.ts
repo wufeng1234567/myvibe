@@ -14,10 +14,12 @@ import { getBuiltinAgentIconDataUrl } from "../renderer/src/utils/agentBrandMark
 
 const execFileAsync = promisify(execFile);
 
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const HIT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MISS_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_EXTENSION_ICON_BYTES = 512 * 1024;
 
 interface CachedIconRecord {
+  status?: "hit" | "miss";
   dataUrl: string;
   sourcePath?: string;
   ts: number;
@@ -27,6 +29,7 @@ type DiskIconCache = Record<string, CachedIconRecord>;
 
 const memIconCache = new Map<string, CachedIconRecord>();
 let diskCacheLoadedRoot = "";
+let inflightUninstallPromise: Promise<UninstallItem[]> | null = null;
 
 const EXTENSION_PREFIX_MAP: Record<string, string[]> = {
   "claude-code": ["anthropic.claude-code-"],
@@ -139,15 +142,20 @@ function loadDiskCache(root: string): void {
     if (!parsed || typeof parsed !== "object") return;
     const now = Date.now();
     for (const [id, rec] of Object.entries(parsed as DiskIconCache)) {
+      if (!rec || typeof rec.ts !== "number") continue;
+      if (rec.status === "miss") {
+        if (now - rec.ts < MISS_TTL_MS) {
+          memIconCache.set(id, rec);
+        }
+        continue;
+      }
       if (
-        rec &&
         typeof rec.dataUrl === "string" &&
         rec.dataUrl.startsWith("data:image/") &&
-        typeof rec.ts === "number" &&
-        now - rec.ts < CACHE_TTL_MS &&
+        now - rec.ts < HIT_TTL_MS &&
         (!rec.sourcePath || fs.existsSync(rec.sourcePath))
       ) {
-        memIconCache.set(id, rec);
+        memIconCache.set(id, { ...rec, status: "hit" });
       }
     }
   } catch {
@@ -272,19 +280,25 @@ interface UninstallItem {
 
 async function queryWindowsUninstallEntries(): Promise<UninstallItem[]> {
   if (process.platform !== "win32") return [];
-  try {
-    const { stdout } = await execFileAsync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-EncodedCommand", ENCODED_UNINSTALL_CMD],
-      { encoding: "utf8", windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 }
-    );
-    const raw = String(stdout || "").trim();
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as UninstallItem[]) : [parsed as UninstallItem];
-  } catch {
-    return [];
-  }
+  if (inflightUninstallPromise) return inflightUninstallPromise;
+  inflightUninstallPromise = (async () => {
+    try {
+      const { stdout } = await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-EncodedCommand", ENCODED_UNINSTALL_CMD],
+        { encoding: "utf8", windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const raw = String(stdout || "").trim();
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? (parsed as UninstallItem[]) : [parsed as UninstallItem];
+    } catch {
+      return [];
+    } finally {
+      inflightUninstallPromise = null;
+    }
+  })();
+  return inflightUninstallPromise;
 }
 
 function cleanRegistryPath(raw: string | undefined): string {
@@ -421,6 +435,7 @@ export async function enrichAgentEntriesWithIcons(
     const extArt = findExtensionArtwork(entry.id, home);
     if (extArt) {
       memIconCache.set(entry.id, {
+        status: "hit",
         dataUrl: extArt.dataUrl,
         sourcePath: extArt.sourcePath,
         ts: now
@@ -431,6 +446,10 @@ export async function enrichAgentEntriesWithIcons(
 
     if (DESKTOP_EXE_RULES[entry.id]) {
       missingForExe.push(entry);
+    } else {
+      // 记录纯 CLI/无本地图标客户端的负向缓存，避免后续每次重扫扩展目录
+      memIconCache.set(entry.id, { status: "miss", dataUrl: "", ts: now });
+      cacheDirty = true;
     }
   }
 
@@ -451,7 +470,7 @@ export async function enrichAgentEntriesWithIcons(
         Array.from(resolvedExes.entries()).map(async ([agentId, exePath]) => {
           const dataUrl = await opts.getNativeExeIcon!(exePath).catch(() => undefined);
           if (dataUrl) {
-            memIconCache.set(agentId, { dataUrl, sourcePath: exePath, ts: now });
+            memIconCache.set(agentId, { status: "hit", dataUrl, sourcePath: exePath, ts: now });
             cacheDirty = true;
           } else {
             needPsFallback.push({ agentId, exePath });
@@ -470,9 +489,17 @@ export async function enrichAgentEntriesWithIcons(
       for (const { agentId, exePath } of needPsFallback) {
         const dataUrl = extracted.get(exePath.toLowerCase());
         if (dataUrl) {
-          memIconCache.set(agentId, { dataUrl, sourcePath: exePath, ts: now });
+          memIconCache.set(agentId, { status: "hit", dataUrl, sourcePath: exePath, ts: now });
           cacheDirty = true;
         }
+      }
+    }
+
+    // 为未安装或未提取到原生图标的桌面规则写入负向缓存，杜绝每次进入重复唤起 powershell 扫注册表
+    for (const entry of missingForExe) {
+      if (!memIconCache.has(entry.id)) {
+        memIconCache.set(entry.id, { status: "miss", dataUrl: "", ts: now });
+        cacheDirty = true;
       }
     }
   }
@@ -482,10 +509,14 @@ export async function enrichAgentEntriesWithIcons(
   }
 
   // Tier 3：未提取到原生图标的客户端（纯 CLI / 未安装 / 自动发现）使用精细品牌 SVG 兜底
-  return entries.map((entry) => ({
-    ...entry,
-    iconDataUrl: memIconCache.get(entry.id)?.dataUrl || getBuiltinAgentIconDataUrl(entry.id, entry.name)
-  }));
+  return entries.map((entry) => {
+    const rec = memIconCache.get(entry.id);
+    const iconDataUrl =
+      rec && rec.status !== "miss" && rec.dataUrl
+        ? rec.dataUrl
+        : getBuiltinAgentIconDataUrl(entry.id, entry.name);
+    return { ...entry, iconDataUrl };
+  });
 }
 
 /**

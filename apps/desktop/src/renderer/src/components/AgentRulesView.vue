@@ -25,7 +25,7 @@
             data-tip="重新扫描本机安装的客户端"
             @click="rescanAgents"
           >
-            <LineIcon name="refresh" :size="15" />
+            <LineIcon name="refresh" :size="15" :class="{ 'is-spinning': scanning }" />
           </button>
         </div>
 
@@ -37,7 +37,7 @@
             data-tip="仅显示本机已安装或已有规则文件的客户端"
             @click="filterMode = 'installed'"
           >
-            已安装 ({{ installedCount }})
+            已安装{{ listLoading && entries.length === 0 ? '' : ` (${installedCount})` }}
           </button>
           <button
             type="button"
@@ -46,7 +46,7 @@
             data-tip="仅显示已有实际规则内容的客户端"
             @click="filterMode = 'configured'"
           >
-            已有规则 ({{ configuredCount }})
+            已有规则{{ listLoading && entries.length === 0 ? '' : ` (${configuredCount})` }}
           </button>
           <button
             type="button"
@@ -55,7 +55,7 @@
             data-tip="仅显示已开启常驻画像热同步的客户端"
             @click="filterMode = 'synced'"
           >
-            已同步 ({{ syncedCount }})
+            已同步{{ listLoading && entries.length === 0 ? '' : ` (${syncedCount})` }}
           </button>
           <button
             type="button"
@@ -64,17 +64,37 @@
             data-tip="查看全部内置与自动发现客户端"
             @click="filterMode = 'all'"
           >
-            全部 ({{ sortedEntries.length }})
+            全部{{ listLoading && entries.length === 0 ? '' : ` (${sortedEntries.length})` }}
           </button>
         </div>
       </div>
 
       <div class="list-scroll">
-        <div v-if="filteredEntries.length === 0" class="empty-state">
+        <template v-if="listLoading && entries.length === 0">
+          <div
+            v-for="n in 7"
+            :key="`sk-${n}`"
+            class="item-card agent-list-card agent-skeleton-card"
+            aria-hidden="true"
+          >
+            <div class="agent-card-row">
+              <div class="mv-sk mv-sk-icon" />
+              <div class="agent-card-body">
+                <div class="agent-card-top">
+                  <div class="mv-sk mv-sk-title" :style="{ width: n % 2 === 0 ? '48%' : '62%' }" />
+                  <div class="mv-sk mv-sk-pill" />
+                </div>
+                <div class="mv-sk mv-sk-path" :style="{ width: n % 3 === 0 ? '82%' : '70%' }" />
+              </div>
+            </div>
+          </div>
+        </template>
+        <div v-else-if="filteredEntries.length === 0" class="empty-state">
           <div class="empty-icon-well"><LineIcon name="terminal" :size="22" /></div>
           <div>{{ query.trim() ? '暂无匹配的客户端或规则路径' : '当前筛选下暂无客户端' }}</div>
         </div>
         <div
+          v-else
           v-for="entry in filteredEntries"
           :id="`agent-card-${entry.id}`"
           :key="entry.id"
@@ -259,6 +279,17 @@
             />
           </div>
 
+          <div v-else-if="detailLoading" class="detail-scroll" aria-hidden="true">
+            <div class="agent-prose-wrap agent-doc-skeleton" :class="{ 'is-wide': immersive }">
+              <div class="mv-sk mv-sk-line" style="width: 36%; height: 22px; margin-bottom: 18px" />
+              <div class="mv-sk mv-sk-line" style="width: 92%" />
+              <div class="mv-sk mv-sk-line" style="width: 86%" />
+              <div class="mv-sk mv-sk-line" style="width: 74%" />
+              <div class="mv-sk mv-sk-line" style="width: 88%; margin-top: 16px" />
+              <div class="mv-sk mv-sk-line" style="width: 54%" />
+            </div>
+          </div>
+
           <div v-else-if="!selectedEntry.editable" class="detail-scroll">
             <div class="agent-prose-wrap" :class="{ 'is-wide': immersive }">
               <div class="persona-agent-readonly">
@@ -330,6 +361,35 @@
         </div>
       </template>
 
+      <template v-else-if="listLoading">
+        <div class="detail-header" aria-hidden="true">
+          <div class="detail-header-left">
+            <div class="mv-sk mv-sk-icon-lg" />
+            <div class="detail-header-main">
+              <div class="mv-sk mv-sk-title" style="width: 160px; height: 16px" />
+              <div class="mv-sk mv-sk-path" style="width: 280px; margin-top: 6px" />
+            </div>
+          </div>
+          <div class="detail-header-actions">
+            <div class="mv-sk mv-sk-pill" style="width: 76px; height: 30px; border-radius: 8px" />
+            <div class="mv-sk mv-sk-pill" style="width: 68px; height: 30px; border-radius: 8px" />
+          </div>
+        </div>
+        <div class="agent-path-bar" aria-hidden="true">
+          <div class="mv-sk mv-sk-path" style="width: 340px; margin-top: 0" />
+        </div>
+        <div class="detail-scroll" aria-hidden="true">
+          <div class="agent-prose-wrap agent-doc-skeleton">
+            <div class="mv-sk mv-sk-line" style="width: 34%; height: 22px; margin-bottom: 18px" />
+            <div class="mv-sk mv-sk-line" style="width: 90%" />
+            <div class="mv-sk mv-sk-line" style="width: 84%" />
+            <div class="mv-sk mv-sk-line" style="width: 68%" />
+            <div class="mv-sk mv-sk-line" style="width: 82%; margin-top: 16px" />
+            <div class="mv-sk mv-sk-line" style="width: 52%" />
+          </div>
+        </div>
+      </template>
+
       <div v-else class="empty-state">
         <div class="empty-icon-well"><LineIcon name="terminal" :size="22" /></div>
         <div>从左侧选择一款 AI 客户端查看或编辑全局规则</div>
@@ -347,6 +407,14 @@
 import type { AgentGlobalRuleEntry } from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getBuiltinAgentIconDataUrl } from "../utils/agentBrandMarks.js";
+import {
+  getCachedAgentContent,
+  getCachedAgentEntries,
+  setCachedAgentContent,
+  sortAgentRuleEntries,
+  updateCachedAgentEntry,
+  warmAgentRulesStore
+} from "../utils/agentRulesStore.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatFileSize } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
@@ -370,10 +438,22 @@ const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
 type AgentFilterMode = "installed" | "configured" | "synced" | "all";
 
-const entries = ref<AgentGlobalRuleEntry[]>([]);
-const selectedId = ref("");
-const content = ref("");
-const editBuffer = ref("");
+const cachedInitEntries = getCachedAgentEntries();
+const sortedInitEntries = sortAgentRuleEntries(cachedInitEntries);
+const installedInitPool = sortedInitEntries.filter((e) => e.clientInstalled || e.fileExists);
+const defaultInitEntry =
+  (props.focusAgentId && cachedInitEntries.find((e) => e.id === props.focusAgentId)) ||
+  installedInitPool[0] ||
+  sortedInitEntries[0] ||
+  null;
+const initialCachedText = defaultInitEntry ? getCachedAgentContent(defaultInitEntry.id) : undefined;
+
+const entries = ref<AgentGlobalRuleEntry[]>(cachedInitEntries);
+const selectedId = ref(defaultInitEntry?.id || "");
+const content = ref(initialCachedText ?? "");
+const editBuffer = ref(initialCachedText ?? "");
+const listLoading = ref(cachedInitEntries.length === 0);
+const detailLoading = ref(Boolean(defaultInitEntry && initialCachedText === undefined));
 const editing = ref(false);
 const viewMode = ref<"rendered" | "raw">("rendered");
 const filterMode = ref<AgentFilterMode>("installed");
@@ -390,16 +470,8 @@ let pathCopyTimer: number | undefined;
 let contentCopyTimer: number | undefined;
 let stopPersonaWatch: (() => void) | undefined;
 
-// 与核心层保持一致的展示排序，确保有实际规则内容的客户端优先展示（即便主进程尚未重启也能生效）
-const sortedEntries = computed(() =>
-  [...entries.value].sort(
-    (a, b) =>
-      Number(b.syncEnabled) - Number(a.syncEnabled) ||
-      Number(b.fileExists && b.sizeBytes > 0) - Number(a.fileExists && a.sizeBytes > 0) ||
-      Number(b.fileExists) - Number(a.fileExists) ||
-      Number(b.clientInstalled) - Number(a.clientInstalled)
-  )
-);
+// 与核心层保持一致的展示排序，确保有实际规则内容的客户端优先展示
+const sortedEntries = computed(() => sortAgentRuleEntries(entries.value));
 
 const installedCount = computed(
   () => sortedEntries.value.filter((e) => e.clientInstalled || e.fileExists).length
@@ -484,22 +556,26 @@ function onCompositionEnd(val: string) {
 }
 
 async function loadEntries(preserveSelected = true, forceRefresh = false) {
-  const list = await runWithErrorToast(notify, () =>
-    window.myvibe.listAgentRuleFiles(
-      forceRefresh ? toIpcPlain({ forceRefresh: true }) : undefined
-    )
-  );
-  if (!list) return;
-  entries.value = list;
-  emit("catalog-updated", installedCount.value);
+  if (entries.value.length === 0) {
+    listLoading.value = true;
+  }
+  try {
+    const list = await runWithErrorToast(notify, () => warmAgentRulesStore({ forceRefresh }));
+    if (!list) return;
+    entries.value = list;
+    emit("catalog-updated", installedCount.value);
+    listLoading.value = false;
 
-  const visible = filteredEntries.value.length > 0 ? filteredEntries.value : sortedEntries.value;
-  const nextId =
-    preserveSelected && selectedId.value && list.some((e) => e.id === selectedId.value)
-      ? selectedId.value
-      : visible[0]?.id || "";
-  if (nextId) {
-    await selectAgent(nextId);
+    const visible = filteredEntries.value.length > 0 ? filteredEntries.value : sortedEntries.value;
+    const nextId =
+      preserveSelected && selectedId.value && list.some((e) => e.id === selectedId.value)
+        ? selectedId.value
+        : visible[0]?.id || "";
+    if (nextId) {
+      await selectAgent(nextId, forceRefresh);
+    }
+  } finally {
+    listLoading.value = false;
   }
 }
 
@@ -514,14 +590,36 @@ async function rescanAgents() {
   }
 }
 
-async function selectAgent(agentId: string) {
+async function selectAgent(agentId: string, forceRead = false) {
   editing.value = false;
   selectedId.value = agentId;
-  const detail = await runWithErrorToast(notify, () => window.myvibe.readAgentRuleFile(agentId));
-  if (!detail) return;
-  entries.value = entries.value.map((e) => (e.id === detail.entry.id ? detail.entry : e));
-  content.value = detail.content;
-  editBuffer.value = detail.content;
+
+  const cachedText = getCachedAgentContent(agentId);
+  const hasWarmContent = cachedText !== undefined && !forceRead;
+  if (hasWarmContent) {
+    content.value = cachedText;
+    editBuffer.value = cachedText;
+    detailLoading.value = false;
+  } else {
+    if (cachedText === undefined) content.value = "";
+    detailLoading.value = true;
+  }
+
+  try {
+    const detail = await runWithErrorToast(notify, () => window.myvibe.readAgentRuleFile(agentId));
+    if (!detail) return;
+    updateCachedAgentEntry(detail.entry);
+    setCachedAgentContent(detail.entry.id, detail.content);
+    entries.value = entries.value.map((e) => (e.id === detail.entry.id ? detail.entry : e));
+    if (selectedId.value === agentId && !editing.value) {
+      content.value = detail.content;
+      editBuffer.value = detail.content;
+    }
+  } finally {
+    if (selectedId.value === agentId) {
+      detailLoading.value = false;
+    }
+  }
 }
 
 function startEdit() {
@@ -555,6 +653,8 @@ async function saveRule() {
     content.value = detail.content;
     editBuffer.value = detail.content;
     editing.value = false;
+    updateCachedAgentEntry(detail.entry);
+    setCachedAgentContent(detail.entry.id, detail.content);
     entries.value = entries.value.map((e) => (e.id === detail.entry.id ? detail.entry : e));
     emit("catalog-updated", installedCount.value);
     emit("refresh-status");
@@ -582,6 +682,8 @@ async function toggleSync() {
     entries.value = res.entries;
     content.value = res.detail.content;
     editBuffer.value = res.detail.content;
+    updateCachedAgentEntry(res.detail.entry);
+    setCachedAgentContent(res.detail.entry.id, res.detail.content);
     emit("catalog-updated", installedCount.value);
     emit("refresh-status");
     notify(nextEnabled ? `已开启 ${target.name} 画像同步` : `已关闭 ${target.name} 画像同步`);

@@ -4338,3 +4338,75 @@ mark.hl-mark.is-current {
   background: var(--bg-canvas);
   border: 1px solid var(--border);
 }
+
+@keyframes mv-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes mv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.is-spinning {
+  animation: mv-spin 0.85s linear infinite;
+}
+
+.mv-sk {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #eef0f4 25%, #f7f8fa 50%, #eef0f4 75%);
+  background-size: 200% 100%;
+  animation: mv-shimmer 1.35s ease-in-out infinite;
+}
+
+.mv-sk-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  flex: none;
+}
+
+.mv-sk-icon-lg {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  flex: none;
+}
+
+.mv-sk-title {
+  height: 14px;
+}
+
+.mv-sk-pill {
+  width: 44px;
+  height: 18px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.mv-sk-path {
+  height: 11px;
+  margin-top: 7px;
+}
+
+.agent-skeleton-card {
+  pointer-events: none;
+}
+
+.agent-doc-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-top: 4px;
+}
+
+.mv-sk-line {
+  height: 14px;
+  border-radius: 6px;
+}

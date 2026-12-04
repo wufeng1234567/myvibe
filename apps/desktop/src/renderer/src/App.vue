@@ -211,6 +211,7 @@ import NotesView from "./components/NotesView.vue";
 import PersonaView from "./components/PersonaView.vue";
 import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
 import { useResizableSidebar } from "./composables/useResizableSidebar.js";
+import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
 import { mountGlobalMicroTip } from "./utils/microTip.js";
@@ -243,9 +244,14 @@ const agentTargetId = ref<string | null>(null);
 const agentJumpSeq = ref(0);
 const aiTargetModelId = ref<string | null>(null);
 const aiJumpSeq = ref(0);
+const initialCachedAgents = getCachedAgentEntries();
 const gatewayModelCount = ref<number | null>(null);
 const personaBadgeCount = ref<number | null>(null);
-const agentInstalledCount = ref<number | null>(null);
+const agentInstalledCount = ref<number | null>(
+  initialCachedAgents.length > 0
+    ? initialCachedAgents.filter((e) => e.clientInstalled || e.fileExists).length
+    : null
+);
 const personaErrorActive = ref(false);
 let jumpSeq = 0;
 let toastTimer: number | undefined;
@@ -308,8 +314,7 @@ async function refreshStatus() {
         pending > 0 ? pending : ov.coreBulletCount > 0 ? ov.coreBulletCount : null;
     })
     .catch(() => {});
-  void window.myvibe
-    .listAgentRuleFiles()
+  void warmAgentRulesStore()
     .then((list) => {
       agentInstalledCount.value = list.filter((e) => e.clientInstalled || e.fileExists).length;
     })
