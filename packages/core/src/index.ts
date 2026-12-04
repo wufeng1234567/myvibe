@@ -172,11 +172,22 @@ export {
   getPersonaRuntimeState,
   isWorkspaceExcluded,
   redactObservationText,
+  registerPersonaConfigSyncHook,
+  registerPersonaProfileSyncHooks,
   resetPersonaCircuit,
   savePersonaConfig,
   savePersonaRuntimeState,
   withPersonaLock
 } from "./persona/personaConfig.js";
+export {
+  PERSONA_SYNC_BEGIN,
+  PERSONA_SYNC_END,
+  buildPersonaSyncedRuleBlock,
+  inspectSyncedRuleFiles,
+  resolveDefaultSyncRuleTargets,
+  syncPersonaBlockIntoMarkdown,
+  syncPersonaToRuleFiles
+} from "./persona/personaSync.js";
 export {
   cleanUserQueryForTransport,
   clearAllPendingDialogueTurns,
@@ -205,7 +216,9 @@ export {
   computeProfileImportance,
   deletePersonaCandidate,
   deletePersonaInboxItem,
+  deletePersonaProfileRule,
   detectIntentDomains,
+  detectIntentStacks,
   ensurePersonaInitialized,
   estimatePersonaTokens,
   getPersonaDir,
@@ -221,6 +234,7 @@ export {
   readPersonaInbox,
   readPersonaLastTrace,
   savePersonaMarkdown,
+  selectL0CharterBuckets,
   togglePersonaRulePin,
   writePersonaLastTrace
 } from "./persona/personaFiles.js";

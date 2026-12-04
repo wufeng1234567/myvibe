@@ -535,6 +535,19 @@ export type PersonaGatewayErrorCode =
   | "PARSE_ERROR"
   | "UNKNOWN_ERROR";
 
+export interface PersonaRuleSyncTargetStatus {
+  path: string;
+  label: string;
+  synced: boolean;
+  changed: boolean;
+}
+
+export interface PersonaRuleSyncReport {
+  enabled: boolean;
+  blockTokens: number;
+  targets: PersonaRuleSyncTargetStatus[];
+}
+
 export interface PersonaConfig {
   enabled: boolean;
   mode: PersonaCaptureMode;
@@ -544,6 +557,8 @@ export interface PersonaConfig {
   autoReflectThreshold: number;
   /** 不记录用户画像的排除项目目录前缀 */
   excludedWorkspaces: string[];
+  /** 自定义同步 L0 常驻画像的全局规则文件路径列表；留空时自动同步已存在的宿主规则文件 */
+  syncRuleTargets?: string[];
   updatedAt: string;
 }
 
@@ -651,6 +666,7 @@ export interface PersonaOverview {
   profilePath: string;
   observationsPath: string;
   lastTrace?: PersonaReflectionTrace | null;
+  syncedRuleFiles?: PersonaRuleSyncTargetStatus[];
 }
 
 export interface PersonaReflectionResult {

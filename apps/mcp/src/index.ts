@@ -11,7 +11,8 @@ import {
   CORE_VERSION,
   ensureNotesInitialized,
   ensureRepoInitialized,
-  reconcileDiskAssetsToDb
+  reconcileDiskAssetsToDb,
+  syncPersonaToRuleFiles
 } from "@myvibe/core";
 import { registerAiTools } from "./tools/aiTools.js";
 import { registerBricksTools } from "./tools/bricksTools.js";
@@ -31,6 +32,7 @@ try {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
   reconcileDiskAssetsToDb(MYVIBE_HOME);
+  syncPersonaToRuleFiles(MYVIBE_HOME);
 } catch (err) {
   console.error("[myvibe-mcp] init/reconcile warning:", err instanceof Error ? err.message : String(err));
 }

@@ -26,6 +26,8 @@ import {
 import {
   getPersonaConfig,
   getPersonaRuntimeState,
+  notifyPersonaProfileWritten,
+  runPersonaInspectTargetsHook,
   savePersonaRuntimeState,
   withPersonaLock
 } from "./personaConfig.js";
@@ -478,6 +480,7 @@ export function writeProfileEntries(root: string, entries: ProfileEntry[]): stri
   ensurePersonaInitialized(root);
   const md = serializeProfileEntries(entries);
   fs.writeFileSync(getPersonaProfilePath(root), md, "utf8");
+  notifyPersonaProfileWritten(root);
   return md;
 }
 
@@ -528,6 +531,77 @@ function itemMatchesContext(
 }
 
 /**
+ * 按置顶、维度与命中重要度筛选并递增装桶 L0 常驻底线层，返回格式化分组行与入选规则 ID 集合。
+ */
+export function selectL0CharterBuckets(
+  allEntries: PersonaProfileItem[],
+  maxTokens = 360
+): {
+  headerLine: string;
+  bucketLines: string[];
+  l0Candidates: PersonaProfileItem[];
+  keptIds: Set<string>;
+  estimatedTokens: number;
+} {
+  const sortedAll = [...allEntries].sort(
+    (a, b) => computeProfileImportance(b) - computeProfileImportance(a)
+  );
+  const l0Candidates = sortedAll
+    .filter((e) => e.pinned || !e.scope || e.scope === "global")
+    .slice(0, MAX_CORE_PROFILE_BULLETS);
+
+  const headerLine = "[Developer Persona — Core Charter]";
+  const bucketLines: string[] = [];
+  const keptIds = new Set<string>();
+  let usedTokens = estimatePersonaTokens(headerLine);
+
+  const addBucket = (label: string, bucket: PersonaProfileItem[]) => {
+    if (bucket.length === 0) return;
+    const picked: string[] = [];
+    const pickedItems: PersonaProfileItem[] = [];
+    for (const item of bucket) {
+      const directive = formatRuleDirective(item, true);
+      const candidate = [...picked, directive];
+      const candidateLine = `- ${label}: ${candidate.join(" | ")}`;
+      const candidateTok = estimatePersonaTokens(candidateLine);
+      if (usedTokens + candidateTok > maxTokens && (bucketLines.length > 0 || picked.length > 0)) {
+        break;
+      }
+      picked.push(directive);
+      pickedItems.push(item);
+    }
+    if (picked.length === 0) return;
+    const finalLine = `- ${label}: ${picked.join(" | ")}`;
+    bucketLines.push(finalLine);
+    usedTokens += estimatePersonaTokens(finalLine);
+    for (const item of pickedItems) {
+      keptIds.add(item.id);
+    }
+  };
+
+  addBucket(
+    "NEVER (Hard Red Lines)",
+    l0Candidates.filter((e) => e.dimension === "anti_patterns")
+  );
+  addBucket(
+    "Communication & UX",
+    l0Candidates.filter((e) => e.dimension === "communication")
+  );
+  addBucket(
+    "Workflow & Stack",
+    l0Candidates.filter((e) => e.dimension === "workflow" || e.dimension === "stack")
+  );
+
+  return {
+    headerLine,
+    bucketLines,
+    l0Candidates,
+    keptIds,
+    estimatedTokens: usedTokens
+  };
+}
+
+/**
  * 分层编译开发者画像上下文（Persona 2.0）：
  * - `l0`：全局常驻底线（按置顶 > 维度 > 命中重要度筛选 ≤ 12 条），反例红线置顶提升遵从率
  * - `contextual`：L0 核心 + 按 `cwd` 技术栈与 `intent` 任务域精准动态路由的 L1 规则 + L2 笔记指针
@@ -574,43 +648,12 @@ export function compilePersonaPrompt(
   const sortedAll = [...allEntries].sort(
     (a, b) => computeProfileImportance(b) - computeProfileImportance(a)
   );
-  const l0Candidates = sortedAll
-    .filter((e) => e.pinned || !e.scope || e.scope === "global")
-    .slice(0, MAX_CORE_PROFILE_BULLETS);
+  const l0Selection = selectL0CharterBuckets(allEntries, maxTokens);
+  const l0Candidates = l0Selection.l0Candidates;
 
   if (mode === "l0") {
-    const lines: string[] = ["[Developer Persona — Core Charter]"];
-    let usedTokens = estimatePersonaTokens(lines[0]);
-    let keptCount = 0;
-
-    const addBucket = (label: string, bucket: PersonaProfileItem[]) => {
-      if (bucket.length === 0) return;
-      const picked: string[] = [];
-      for (const item of bucket) {
-        const candidate = [...picked, formatRuleDirective(item, true)];
-        const candidateLine = `- ${label}: ${candidate.join(" | ")}`;
-        const candidateTok = estimatePersonaTokens(candidateLine);
-        if (usedTokens + candidateTok > maxTokens && (lines.length > 1 || picked.length > 0)) {
-          break;
-        }
-        picked.push(formatRuleDirective(item, true));
-      }
-      if (picked.length === 0) return;
-      const finalLine = `- ${label}: ${picked.join(" | ")}`;
-      lines.push(finalLine);
-      usedTokens += estimatePersonaTokens(finalLine);
-      keptCount += picked.length;
-    };
-
-    const redLines = l0Candidates.filter((e) => e.dimension === "anti_patterns");
-    const commLines = l0Candidates.filter((e) => e.dimension === "communication");
-    const workflowStackLines = l0Candidates.filter(
-      (e) => e.dimension === "workflow" || e.dimension === "stack"
-    );
-
-    addBucket("NEVER (Hard Red Lines)", redLines);
-    addBucket("Communication & UX", commLines);
-    addBucket("Workflow & Stack", workflowStackLines);
+    const lines: string[] = [l0Selection.headerLine, ...l0Selection.bucketLines];
+    const keptCount = l0Selection.keptIds.size;
 
     const hiddenFacetCount = Math.max(0, allEntries.length - keptCount);
     if (hiddenFacetCount > 0) {
@@ -730,8 +773,22 @@ export function getPersonaOverview(root: string): PersonaOverview {
     estimatedTokens: l0Compiled.estimatedTokens,
     profilePath,
     observationsPath,
-    lastTrace: readPersonaLastTrace(root)
+    lastTrace: readPersonaLastTrace(root),
+    syncedRuleFiles: runPersonaInspectTargetsHook(root)
   };
+}
+
+export function deletePersonaProfileRule(root: string, itemId: string): PersonaOverview {
+  return withPersonaLock(root, () => {
+    ensurePersonaInitialized(root);
+    const entries = parseProfileEntries(fs.readFileSync(getPersonaProfilePath(root), "utf8"));
+    const next = entries.filter((e) => e.id !== itemId);
+    if (next.length !== entries.length) {
+      writeProfileEntries(root, next);
+      tryAutoCommit(root, `persona(delete): 移除单条核心画像规则`);
+    }
+    return getPersonaOverview(root);
+  });
 }
 
 export function togglePersonaRulePin(root: string, itemId: string): PersonaOverview {
@@ -764,6 +821,9 @@ export function savePersonaMarkdown(
     target === "profile" ? getPersonaProfilePath(root) : getPersonaObservationsPath(root);
   const normalized = markdown.endsWith("\n") ? markdown : `${markdown}\n`;
   fs.writeFileSync(filePath, normalized, "utf8");
+  if (target === "profile") {
+    notifyPersonaProfileWritten(root);
+  }
   tryAutoCommit(
     root,
     target === "profile"

@@ -8,9 +8,42 @@ import type {
   PersonaCaptureMode,
   PersonaConfig,
   PersonaGatewayErrorCode,
+  PersonaRuleSyncTargetStatus,
   PersonaRuntimeState
 } from "../schemas/index.js";
 import { scanSensitivePatterns } from "../security/scanner.js";
+
+const configSyncHooks: Array<(root: string) => void> = [];
+let profileSyncHook: ((root: string) => void) | null = null;
+let profileInspectHook: ((root: string) => PersonaRuleSyncTargetStatus[]) | null = null;
+
+export function registerPersonaConfigSyncHook(fn: (root: string) => void): void {
+  if (!configSyncHooks.includes(fn)) configSyncHooks.push(fn);
+}
+
+export function registerPersonaProfileSyncHooks(hooks: {
+  onProfileWrite?: (root: string) => void;
+  onInspectTargets?: (root: string) => PersonaRuleSyncTargetStatus[];
+}): void {
+  if (hooks.onProfileWrite) profileSyncHook = hooks.onProfileWrite;
+  if (hooks.onInspectTargets) profileInspectHook = hooks.onInspectTargets;
+}
+
+export function notifyPersonaProfileWritten(root: string): void {
+  try {
+    profileSyncHook?.(root);
+  } catch {
+    // 规则文件同步异常绝不阻断核心画像写入
+  }
+}
+
+export function runPersonaInspectTargetsHook(root: string): PersonaRuleSyncTargetStatus[] {
+  try {
+    return profileInspectHook ? profileInspectHook(root) : [];
+  } catch {
+    return [];
+  }
+}
 
 const PERSONA_CONFIG_FILE = "persona-config.json";
 const PERSONA_RUNTIME_FILE = "persona-runtime.json";
@@ -139,6 +172,9 @@ export function getPersonaConfig(root: string): PersonaConfig {
     const excluded = Array.isArray(parsed.excludedWorkspaces)
       ? [...new Set(parsed.excludedWorkspaces.map(normalizeWorkspacePrefix).filter(Boolean))]
       : [];
+    const syncRuleTargets = Array.isArray(parsed.syncRuleTargets)
+      ? [...new Set(parsed.syncRuleTargets.map(normalizeWorkspacePrefix).filter(Boolean))]
+      : undefined;
 
     return {
       enabled,
@@ -146,6 +182,7 @@ export function getPersonaConfig(root: string): PersonaConfig {
       reflectionModel: String(parsed.reflectionModel || "").trim(),
       autoReflectThreshold: threshold,
       excludedWorkspaces: excluded,
+      ...(syncRuleTargets && syncRuleTargets.length > 0 ? { syncRuleTargets } : {}),
       updatedAt: String(parsed.updatedAt || defaults.updatedAt)
     };
   } catch {
@@ -181,6 +218,11 @@ export function savePersonaConfig(root: string, patch: Partial<PersonaConfig>): 
       ? [...new Set(patch.excludedWorkspaces.map(normalizeWorkspacePrefix).filter(Boolean))]
       : current.excludedWorkspaces;
 
+  const nextSyncTargets =
+    patch.syncRuleTargets !== undefined
+      ? [...new Set(patch.syncRuleTargets.map(normalizeWorkspacePrefix).filter(Boolean))]
+      : current.syncRuleTargets;
+
   const next: PersonaConfig = {
     enabled: nextEnabled,
     mode: nextMode,
@@ -190,10 +232,18 @@ export function savePersonaConfig(root: string, patch: Partial<PersonaConfig>): 
         : current.reflectionModel,
     autoReflectThreshold: nextThreshold,
     excludedWorkspaces: nextExcluded,
+    ...(nextSyncTargets && nextSyncTargets.length > 0 ? { syncRuleTargets: nextSyncTargets } : {}),
     updatedAt: new Date().toISOString()
   };
 
   fs.writeFileSync(getPersonaConfigPath(root), `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  for (const hook of configSyncHooks) {
+    try {
+      hook(root);
+    } catch {
+      // 忽略热同步回调异常，确保配置持久化不受影响
+    }
+  }
   return next;
 }
 

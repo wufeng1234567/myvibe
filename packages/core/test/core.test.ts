@@ -48,6 +48,7 @@ import {
   buildCompactPersonaPromptBlock,
   compilePersonaPrompt,
   deletePendingDialogueTurn,
+  deletePersonaProfileRule,
   discoverLocalGitRepos,
   extractLatestTurnFromHookPayload,
   extractTurnsFromTranscriptTail,
@@ -58,6 +59,8 @@ import {
   listPendingDialogueBatches,
   logPersonaEditDiff,
   logPersonaObservation,
+  PERSONA_SYNC_BEGIN,
+  PERSONA_SYNC_END,
   promoteCandidateToProfile,
   resolvePersonaAttachmentFile,
   runPersonaReflection,
@@ -72,6 +75,7 @@ import {
   scanGitRepoHabits,
   searchVault,
   summarizeVaultFileWithAi,
+  syncPersonaToRuleFiles,
   togglePersonaRulePin
 } from "../src/index.js";
 
@@ -1905,5 +1909,76 @@ describe("@myvibe/core v0.1.0", () => {
     assert.ok(l1Arch.matchedDomains.includes("arch"));
     assert.ok(l1Arch.matchedDomains.includes("test"));
     assert.ok(l1Arch.promptBlock.includes("flash 模型控本"));
+  });
+
+  it("idempotently hot-syncs L0 persona charter to AGENTS.md, respects test isolation, supports single-rule deletion & toggle cleanup", () => {
+    const root = makeTempDir("myvibe-persona-sync-");
+    savePersonaConfig(root, { enabled: true, mode: "auto" });
+    savePersonaMarkdown(
+      root,
+      "profile",
+      [
+        "# 开发者核心画像（PROFILE）",
+        "",
+        "## 沟通与输出风格",
+        '<!-- persona-rule:{"id":"rule-ui-short","hits":6,"pinned":true} -->',
+        "- 界面文案删繁就简",
+        "",
+        "## 技术与工具栈",
+        '<!-- persona-rule:{"id":"rule-uniapp-tab","hits":4} -->',
+        "- `[stack:uniapp]` 小程序使用 switchTab 消除卡顿",
+        "",
+        "## 工作流与工程习惯",
+        '<!-- persona-rule:{"id":"rule-git-atomic","hits":5,"pinned":true} -->',
+        "- `[domain:git]` 小步原子提交并推送"
+      ].join("\n")
+    );
+
+    // 1. 测试隔离守卫：未显式传入 targetFiles 时，临时目录 / --test 环境绝不触碰宿主真实规则文件
+    const isolatedReport = syncPersonaToRuleFiles(root);
+    assert.equal(isolatedReport.targets.length, 0);
+
+    // 2. 显式传入临时 AGENTS.md：应精确插入在 <!-- END myvibe-rule --> 之前，且附带扩展作用域索引
+    const tmpAgentsDir = makeTempDir("myvibe-agents-target-");
+    const tmpAgentsPath = path.join(tmpAgentsDir, "AGENTS.md");
+    const surroundingHead = "<!-- BEGIN myvibe-rule -->\n## Header\n- Base instruction\n";
+    const surroundingTail = "<!-- END myvibe-rule -->\n";
+    fs.writeFileSync(tmpAgentsPath, `${surroundingHead}${surroundingTail}`, "utf8");
+
+    const firstSync = syncPersonaToRuleFiles(root, { targetFiles: [tmpAgentsPath] });
+    assert.equal(firstSync.enabled, true);
+    assert.equal(firstSync.targets.length, 1);
+    assert.equal(firstSync.targets[0].synced, true);
+    assert.equal(firstSync.targets[0].changed, true);
+
+    const syncedContent = fs.readFileSync(tmpAgentsPath, "utf8");
+    assert.ok(syncedContent.includes(PERSONA_SYNC_BEGIN));
+    assert.ok(syncedContent.includes(PERSONA_SYNC_END));
+    assert.ok(syncedContent.includes("界面文案删繁就简"));
+    assert.ok(syncedContent.includes("stack:uniapp"));
+    assert.ok(syncedContent.includes("get_developer_persona"));
+    assert.ok(syncedContent.indexOf(PERSONA_SYNC_END) < syncedContent.indexOf("<!-- END myvibe-rule -->"));
+
+    // 3. 幂等校验：无变更二次同步返回 changed=false 且不改写文件 mtime
+    const mtimeBefore = fs.statSync(tmpAgentsPath).mtimeMs;
+    const secondSync = syncPersonaToRuleFiles(root, { targetFiles: [tmpAgentsPath] });
+    assert.equal(secondSync.targets[0].changed, false);
+    assert.equal(fs.statSync(tmpAgentsPath).mtimeMs, mtimeBefore);
+
+    // 4. 单条规则删除验证
+    const ovAfterDel = deletePersonaProfileRule(root, "rule-uniapp-tab");
+    assert.ok(!ovAfterDel.profileItems.some((item) => item.id === "rule-uniapp-tab"));
+    assert.equal(ovAfterDel.coreBulletCount, 2);
+
+    // 5. 关闭开关后自动清空同步区内部规则，并严格保留外围 AGENTS.md 原有文本
+    savePersonaConfig(root, { enabled: false });
+    const offSync = syncPersonaToRuleFiles(root, { targetFiles: [tmpAgentsPath] });
+    assert.equal(offSync.enabled, false);
+    assert.equal(offSync.targets[0].changed, true);
+    const clearedContent = fs.readFileSync(tmpAgentsPath, "utf8");
+    assert.equal(
+      clearedContent,
+      `${surroundingHead}${PERSONA_SYNC_BEGIN}\n${PERSONA_SYNC_END}\n${surroundingTail}`
+    );
   });
 });
