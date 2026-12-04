@@ -489,6 +489,9 @@
               :after-text="diffOverlay.afterText"
               before-label="当前磁盘内容"
               :after-label="diffAfterLabel"
+              :removed-label="diffRemovedLabel"
+              :added-label="diffAddedLabel"
+              :full-view-label="diffFullViewLabel"
               max-height="calc(100vh - 340px)"
             >
               <template #actions>
@@ -830,6 +833,27 @@ const diffAfterLabel = computed(() => {
   if (!o) return "";
   if (o.mode === "backup") return "历史快照";
   return o.syncEnabledNext === false ? "移除后内容" : "同步后内容";
+});
+
+const diffRemovedLabel = computed(() => {
+  const o = diffOverlay.value;
+  if (!o) return "将被移除";
+  if (o.mode === "backup") return "恢复后移除";
+  return o.syncEnabledNext === false ? "将被移除" : "将被替换";
+});
+
+const diffAddedLabel = computed(() => {
+  const o = diffOverlay.value;
+  if (!o) return "将被新增";
+  if (o.mode === "backup") return "恢复后补回";
+  return o.syncEnabledNext === false ? "保留内容" : "将写入新内容";
+});
+
+const diffFullViewLabel = computed(() => {
+  const o = diffOverlay.value;
+  if (!o) return "目标全文";
+  if (o.mode === "backup") return "快照全文";
+  return o.syncEnabledNext === false ? "移除后全文" : "同步后全文";
 });
 
 const diffConfirmLabel = computed(() => {

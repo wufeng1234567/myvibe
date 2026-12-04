@@ -458,6 +458,9 @@
               :after-text="f.repoContent"
               before-label="当前轮子"
               after-label="源项目最新"
+              removed-label="旧版将被替换"
+              added-label="源项目新内容"
+              full-view-label="源项目全文"
               max-height="320px"
             />
             <div v-if="originStatus.missingRepoFiles.length > 0" class="alert-box warn origin-missing">
