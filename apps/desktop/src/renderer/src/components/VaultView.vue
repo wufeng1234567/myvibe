@@ -8,6 +8,7 @@
       :items="items"
       :selected-id="selectedId"
       :folders-version="foldersVersion"
+      :loading="listLoading"
       @update:search-query="searchQuery = $event"
       @reload="reloadList"
       @refresh-health="runHealthCheck"
@@ -53,6 +54,7 @@
       :companion-tags-text="companionTagsText"
       :active-chunk-index="activeChunkIndex"
       :active-chunk-text="activeChunkText"
+      :gallery-images="galleryImages"
       @back="clearSelection"
       @toggle-fullscreen="stageFullscreen = !stageFullscreen"
       @update:inline-draft="onInlineDraftUpdate"
@@ -145,8 +147,17 @@ import type {
   VaultAsset,
   VaultFileDetail
 } from "@myvibe/core";
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
+import type { LightboxImageItem } from "../utils/lightboxBus.js";
+import {
+  getCachedGatewayCatalog,
+  getCachedVaultItems,
+  recordRecentVisit,
+  setCachedVaultItems,
+  warmGatewayCatalog
+} from "../utils/workbenchSwrStore.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import VaultDetailPane from "./vault/VaultDetailPane.vue";
 import VaultIngestModal from "./vault/VaultIngestModal.vue";
@@ -176,9 +187,14 @@ const emit = defineEmits<{
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
+const cachedVault = getCachedVaultItems();
+const cachedCatalog = getCachedGatewayCatalog();
+
 const searchQuery = ref("");
 const activeMatchedLocator = ref("");
-const items = ref<VaultDisplayItem[]>([]);
+const allItems = ref<VaultAsset[]>(cachedVault?.items ?? []);
+const items = ref<VaultDisplayItem[]>(cachedVault?.items ?? []);
+const listLoading = ref(!cachedVault || cachedVault.items.length === 0);
 const selectedId = ref<string | null>(null);
 const detail = ref<VaultFileDetail | null>(null);
 
@@ -195,9 +211,41 @@ const analyzingMultimodal = ref(false);
 const multimodalDoneSeq = ref(0);
 const aiSummarizing = ref(false);
 const aiDistilling = ref(false);
-const visionModels = ref<GatewayModelInfo[]>([]);
+const visionModels = ref<GatewayModelInfo[]>(
+  cachedCatalog?.ok ? cachedCatalog.models.filter((m) => m.isMultimodal && m.supportsImage) : []
+);
 const defaultVisionModel = ref("");
 let inlineAutoSaveTimer: number | undefined;
+
+function getLogicalFolderKey(asset: Pick<VaultAsset, "sourceMode" | "title" | "resolvedPath">): string {
+  if (asset.sourceMode === "managed") {
+    const slashIdx = asset.title.lastIndexOf("/");
+    return slashIdx > 0 ? `managed:${asset.title.slice(0, slashIdx).toLowerCase()}` : "managed:__root";
+  }
+  const normalized = (asset.resolvedPath || "").replace(/\\/g, "/");
+  const lastSlash = normalized.lastIndexOf("/");
+  const parentDir = lastSlash > 0 ? normalized.slice(0, lastSlash) : normalized;
+  return `linked:${parentDir.toLowerCase()}`;
+}
+
+const galleryImages = computed<LightboxImageItem[]>(() => {
+  const current = detail.value?.asset;
+  if (!current || current.category !== "image") return [];
+  const folderKey = getLogicalFolderKey(current);
+  const sourceList = allItems.value.length > 0 ? allItems.value : items.value;
+  const siblings = sourceList.filter(
+    (a) =>
+      a.category === "image" &&
+      a.indexStatus !== "missing_source" &&
+      getLogicalFolderKey(a) === folderKey
+  );
+  const list = siblings.some((a) => a.id === current.id) ? siblings : [current, ...siblings];
+  return list.map((a) => ({
+    src: window.myvibe.getAssetStreamUrl(a.id, a.fileMtimeMs),
+    title: a.title,
+    sub: a.formatLabel || a.ext
+  }));
+});
 
 function isDirectEditableAsset(asset: VaultAsset): boolean {
   return (
@@ -258,15 +306,26 @@ function clearPendingIngest() {
 async function reloadList() {
   const seq = ++reloadSeq;
   const q = searchQuery.value.trim();
-  if (q) {
-    const hits = await runWithErrorToast(notify, () => window.myvibe.searchVault({ query: q, limit: 50 }));
-    if (seq === reloadSeq && hits) items.value = hits;
-    return;
+  if (items.value.length === 0) {
+    listLoading.value = true;
   }
+  try {
+    if (q) {
+      const hits = await runWithErrorToast(notify, () => window.myvibe.searchVault({ query: q, limit: 50 }));
+      if (seq === reloadSeq && hits) items.value = hits;
+      return;
+    }
 
-  const res = await runWithErrorToast(notify, () => window.myvibe.listVaultFiles());
-  if (seq === reloadSeq && res) {
-    items.value = res.items;
+    const res = await runWithErrorToast(notify, () => window.myvibe.listVaultFiles());
+    if (seq === reloadSeq && res) {
+      items.value = res.items;
+      allItems.value = res.items;
+      setCachedVaultItems({ allTotal: res.allTotal, items: res.items });
+    }
+  } finally {
+    if (seq === reloadSeq) {
+      listLoading.value = false;
+    }
   }
 }
 
@@ -282,7 +341,7 @@ async function selectItem(id: string, matchedLocator?: string) {
   activeChunkText.value = "";
   aiSummaryBaseline = "";
   const res = await runWithErrorToast(notify, () => window.myvibe.getVaultDetail(id));
-  if (!res) return;
+  if (!res || selectedId.value !== id) return;
   detail.value = res;
   inlineDraft.value = res.inlineContent ?? "";
   savedInlineBaseline.value = inlineDraft.value;
@@ -291,6 +350,14 @@ async function selectItem(id: string, matchedLocator?: string) {
   if (isDirectEditableAsset(res.asset) && !searchQuery.value.trim()) {
     editingInline.value = true;
   }
+  recordRecentVisit({
+    uid: `vault:${res.asset.id}`,
+    kind: "vault",
+    id: res.asset.id,
+    title: res.asset.title,
+    sub: res.asset.resolvedPath,
+    badge: res.asset.formatLabel
+  });
 }
 
 watch(searchQuery, (q) => {
@@ -652,7 +719,7 @@ async function loadVisionModels() {
   try {
     const [cfg, cat] = await Promise.all([
       window.myvibe.getAiConfig(),
-      window.myvibe.listGatewayModels({ forceRefresh: false })
+      warmGatewayCatalog()
     ]);
     if (cfg?.defaultVisionModel) defaultVisionModel.value = cfg.defaultVisionModel;
     if (cat?.ok) {
@@ -825,7 +892,7 @@ async function removeEmptyFolder(key: string) {
 
 function onWindowKeyDown(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
-  if (document.querySelector(".modal-mask")) return;
+  if (document.querySelector(".modal-mask, .mv-lightbox-backdrop")) return;
   if (stageFullscreen.value) {
     stageFullscreen.value = false;
   }
@@ -845,9 +912,19 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => {
+useActiveDomListeners(() => {
   window.addEventListener("paste", onWindowPaste);
   window.addEventListener("keydown", onWindowKeyDown);
+  return () => {
+    window.removeEventListener("paste", onWindowPaste);
+    window.removeEventListener("keydown", onWindowKeyDown);
+  };
+});
+
+let mountedJustNow = false;
+
+onMounted(() => {
+  mountedJustNow = true;
   stopAutoSyncListener = window.myvibe.onVaultAutoSynced((report) => {
     void reloadList();
     emit("refresh-status");
@@ -859,10 +936,21 @@ onMounted(() => {
   void loadVisionModels();
 });
 
+onActivated(() => {
+  if (mountedJustNow) {
+    mountedJustNow = false;
+    return;
+  }
+  void reloadList();
+  void loadVisionModels();
+});
+
+onDeactivated(() => {
+  flushPendingInlineSave();
+});
+
 onBeforeUnmount(() => {
   flushPendingInlineSave();
-  window.removeEventListener("paste", onWindowPaste);
-  window.removeEventListener("keydown", onWindowKeyDown);
   stopAutoSyncListener?.();
 });
 </script>

@@ -168,6 +168,13 @@ const api = {
   restoreRuleBackup: (
     payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP>>[1]
   ) => invokeIpc(IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP, payload),
+  readRuleBackup: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_READ_RULE_BACKUP>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_READ_RULE_BACKUP, payload),
+  previewRuleSync: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_PREVIEW_RULE_SYNC>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_PREVIEW_RULE_SYNC, payload),
+  listAllProjectRuleFiles: () => invokeIpc(IPC_CHANNELS.PERSONA_LIST_ALL_PROJECT_RULES),
   listProjectRuleFiles: (repoPath: string) =>
     invokeIpc(IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES, repoPath),
   readProjectRuleFile: (
@@ -203,6 +210,10 @@ const api = {
   publishBrick: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_PUBLISH]["args"]) =>
     invokeIpc(IPC_CHANNELS.BRICKS_PUBLISH, ...args),
   deleteBrick: (id: string) => invokeIpc(IPC_CHANNELS.BRICKS_DELETE, id),
+  getBrickOriginStatus: (brickId: string) => invokeIpc(IPC_CHANNELS.BRICKS_ORIGIN_STATUS, brickId),
+  pullBrickFromOrigin: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.BRICKS_PULL_FROM_ORIGIN>>[1]
+  ) => invokeIpc(IPC_CHANNELS.BRICKS_PULL_FROM_ORIGIN, payload),
   applyBrickToDir: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_APPLY_TO_DIR]["args"]) =>
     invokeIpc(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, ...args),
   listRepoFiles: (

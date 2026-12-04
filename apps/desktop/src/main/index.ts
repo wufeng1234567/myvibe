@@ -49,6 +49,7 @@ import {
   fetchGatewayModels,
   getAiGatewayConfig,
   getBrick,
+  getBrickOriginStatus,
   getCompanionNote,
   getDataRepoGitStatus,
   getNote,
@@ -67,6 +68,7 @@ import {
   listAgentGlobalRuleFiles,
   listBricks,
   listCustomOpeners,
+  listAllDiscoveredProjectRuleFiles,
   listNotes,
   listProjectAgentRuleFiles,
   listRepoSourceFiles,
@@ -77,9 +79,12 @@ import {
   logPersonaEditDiff,
   promoteCandidateToProfile,
   publishBrick,
+  previewPersonaSyncForRule,
+  pullBrickUpdateFromOrigin,
   readAgentGlobalRuleFile,
   readFileChunk,
   readProjectAgentRuleFile,
+  readRuleFileBackup,
   readRepoSourceFiles,
   reconcileDiskAssetsToDb,
   refreshVaultHealth,
@@ -692,6 +697,15 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP, (payload) =>
     restoreRuleFileBackup(MYVIBE_HOME, payload)
   );
+  handleIpc(IPC_CHANNELS.PERSONA_READ_RULE_BACKUP, (payload) =>
+    readRuleFileBackup(MYVIBE_HOME, payload)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_PREVIEW_RULE_SYNC, (payload) =>
+    previewPersonaSyncForRule(MYVIBE_HOME, payload)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_LIST_ALL_PROJECT_RULES, () =>
+    listAllDiscoveredProjectRuleFiles(MYVIBE_HOME)
+  );
   handleIpc(IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES, (repoPath) =>
     listProjectAgentRuleFiles(MYVIBE_HOME, repoPath)
   );
@@ -878,6 +892,12 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.BRICKS_LIST, (opts) => listBricks(MYVIBE_HOME, opts || {}));
   handleIpc(IPC_CHANNELS.BRICKS_GET, (id, includeFiles = true) => getBrick(MYVIBE_HOME, id, { includeFiles }));
   handleIpc(IPC_CHANNELS.BRICKS_PUBLISH, (payload) => publishBrick(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.BRICKS_ORIGIN_STATUS, (brickId) =>
+    getBrickOriginStatus(MYVIBE_HOME, brickId)
+  );
+  handleIpc(IPC_CHANNELS.BRICKS_PULL_FROM_ORIGIN, (payload) =>
+    pullBrickUpdateFromOrigin(MYVIBE_HOME, payload)
+  );
   handleIpc(IPC_CHANNELS.BRICKS_DELETE, (id) => deleteBrick(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, (payload) => applyBrickToDirectory(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.BRICKS_LIST_REPO_FILES, (payload) =>

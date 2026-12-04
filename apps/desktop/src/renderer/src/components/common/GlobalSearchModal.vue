@@ -1,14 +1,14 @@
 <template>
   <Teleport to="body">
     <div v-if="visible" class="modal-mask global-search-mask" @mousedown.self="$emit('close')">
-      <div class="global-search-card" role="dialog" aria-modal="true" aria-label="全局跨核搜索">
+      <div class="global-search-card" role="dialog" aria-modal="true" aria-label="全局搜索">
         <div class="global-search-head">
           <LineIcon name="search" :size="15" />
           <input
             ref="inputRef"
             :value="query"
             class="global-search-input"
-            placeholder="全局搜索文件台文档、经验笔记、代码轮子、开发画像或模型..."
+            placeholder="搜索文件、笔记、代码轮子、画像、Agent 规则或模型..."
             @compositionstart="composing = true"
             @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onInput(($event.target as HTMLInputElement).value)"
@@ -17,18 +17,17 @@
             @keydown.enter.prevent="confirmActive"
             @keydown.escape.prevent="$emit('close')"
           />
-          <button v-if="query" type="button" class="stage-find-nav" title="清空" @click="clearInput">
+          <button v-if="query" type="button" class="stage-find-nav" data-tip="清空" @click="clearInput">
             <LineIcon name="x" :size="13" />
           </button>
           <kbd class="global-search-esc">ESC</kbd>
         </div>
 
         <div class="global-search-body">
-          <div v-if="loading && flatResults.length === 0" class="global-search-empty">
-            正在跨核检索...
-          </div>
-          <div v-else-if="flatResults.length === 0" class="global-search-empty">
-            未找到与「{{ query }}」匹配的文档、经验笔记或代码轮子
+          <div v-if="flatResults.length === 0" class="global-search-empty">
+            <template v-if="loading">正在检索...</template>
+            <template v-else-if="query.trim()">未找到与「{{ query.trim() }}」相关的内容</template>
+            <template v-else>输入关键词开始搜索</template>
           </div>
           <template v-else>
             <div v-for="group in groupedSections" :key="group.key" class="global-search-group">
@@ -69,24 +68,58 @@
 
 <script setup lang="ts">
 /**
- * Ctrl+K 跨核全局快速检索与跳转面板：
- * 同时查询文件台全文索引、四层经验笔记与代码轮子仓库，一键跳转定位直达具体文件/页码/笔记/代码组件。
+ * Ctrl+K 全局快速检索与跳转面板：
+ * - 空查询 0ms 直出「最近访问」+ 常驻画像规则 + 缓存笔记/轮子/文件
+ * - 有查询时先用 SWR 缓存本地匹配首帧直出，再后台全文检索替换结果
+ * - 覆盖文件台、经验笔记、代码轮子、开发画像、Agent 全局/项目级规则与网关模型
  */
+import type {
+  AgentGlobalRuleEntry,
+  BrickMeta,
+  GatewayCatalogResult,
+  NoteMeta,
+  PersonaOverview,
+  ProjectAgentRuleEntry,
+  ProjectRuleFileKey,
+  VaultAsset,
+  VaultSearchHit
+} from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { getBuiltinAgentIconDataUrl } from "../../utils/agentBrandMarks.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "../../utils/agentRulesStore.js";
 import { formatNoteTopic, getFileCategoryIcon, type LineIconName } from "../../utils/i18nLabels.js";
+import {
+  getCachedAllProjectRules,
+  getCachedBricks,
+  getCachedGatewayCatalog,
+  getCachedNotes,
+  getCachedPersonaOverview,
+  getCachedVaultItems,
+  getRecentVisits,
+  recordRecentVisit,
+  warmAllProjectRules,
+  warmBricks,
+  warmGatewayCatalog,
+  warmNotes,
+  warmPersonaOverview,
+  warmVaultItems,
+  type RecentVisitItem
+} from "../../utils/workbenchSwrStore.js";
 import LineIcon from "../icons/LineIcon.vue";
+
+type SearchKind = "vault" | "note" | "brick" | "persona" | "agent" | "project-rule" | "ai";
 
 interface SearchEntryItem {
   uid: string;
-  kind: "vault" | "note" | "brick" | "persona" | "agent" | "ai";
+  kind: SearchKind;
   id: string;
   title: string;
   sub: string;
   badge?: string;
   locator?: string;
   personaTab?: "rules" | "candidates";
+  repoPath?: string;
+  fileKey?: ProjectRuleFileKey;
   icon: LineIconName;
   iconUrl?: string;
 }
@@ -102,238 +135,341 @@ const emit = defineEmits<{
   (e: "jump-brick", id: string): void;
   (e: "jump-persona", payload: { itemId: string; tab: "rules" | "candidates" }): void;
   (e: "jump-agent", agentId: string): void;
+  (e: "jump-project-rule", payload: { repoPath: string; fileKey: ProjectRuleFileKey }): void;
   (e: "jump-ai", modelId: string): void;
 }>();
+
+const RECENT_UID_PREFIX = "recent:";
 
 const inputRef = ref<HTMLInputElement | null>(null);
 const query = ref("");
 const composing = ref(false);
 const loading = ref(false);
+const recentItems = ref<SearchEntryItem[]>([]);
 const vaultItems = ref<SearchEntryItem[]>([]);
 const noteItems = ref<SearchEntryItem[]>([]);
 const brickItems = ref<SearchEntryItem[]>([]);
 const personaItems = ref<SearchEntryItem[]>([]);
 const agentItems = ref<SearchEntryItem[]>([]);
+const projectRuleItems = ref<SearchEntryItem[]>([]);
 const aiItems = ref<SearchEntryItem[]>([]);
 const activeUid = ref("");
 let debounceTimer: number | undefined;
 let searchSeq = 0;
 
 const groupedSections = computed(() => {
-  const sections: Array<{ key: string; label: string; items: SearchEntryItem[] }> = [];
-  if (vaultItems.value.length > 0) {
-    sections.push({ key: "vault", label: "文件台", items: vaultItems.value });
-  }
-  if (noteItems.value.length > 0) {
-    sections.push({ key: "notes", label: "经验笔记", items: noteItems.value });
-  }
-  if (brickItems.value.length > 0) {
-    sections.push({ key: "bricks", label: "代码轮子", items: brickItems.value });
-  }
-  if (personaItems.value.length > 0) {
-    sections.push({ key: "persona", label: "开发画像", items: personaItems.value });
-  }
-  if (agentItems.value.length > 0) {
-    sections.push({ key: "agents", label: "Agent 规则", items: agentItems.value });
-  }
-  if (aiItems.value.length > 0) {
-    sections.push({ key: "ai", label: "模型网关", items: aiItems.value });
-  }
-  return sections;
+  const defs: Array<{ key: string; label: string; items: SearchEntryItem[] }> = [
+    { key: "recent", label: "最近访问", items: recentItems.value },
+    { key: "persona-pinned", label: "开发画像", items: query.value.trim() ? [] : personaItems.value },
+    { key: "vault", label: "文件台", items: vaultItems.value },
+    { key: "notes", label: "经验笔记", items: noteItems.value },
+    { key: "bricks", label: "代码轮子", items: brickItems.value },
+    { key: "persona", label: "开发画像", items: query.value.trim() ? personaItems.value : [] },
+    { key: "agents", label: "Agent 规则", items: agentItems.value },
+    { key: "project-rules", label: "项目规则", items: projectRuleItems.value },
+    { key: "ai", label: "模型网关", items: aiItems.value }
+  ];
+  return defs.filter((s) => s.items.length > 0);
 });
 
 const flatResults = computed<SearchEntryItem[]>(() => groupedSections.value.flatMap((s) => s.items));
 
+function ensureActive() {
+  const list = flatResults.value;
+  if (list.length > 0 && !list.some((i) => i.uid === activeUid.value)) {
+    activeUid.value = list[0].uid;
+  }
+}
+
+function includesQ(hay: string, lowerQ: string): boolean {
+  return hay.toLowerCase().includes(lowerQ);
+}
+
+// ───────── 条目映射 ─────────
+function mapVault(v: VaultAsset | VaultSearchHit): SearchEntryItem {
+  const locator = "matchedLocator" in v ? v.matchedLocator : undefined;
+  const snippet = "snippet" in v && v.snippet ? v.snippet : v.resolvedPath;
+  return {
+    uid: `vault:${v.id}`,
+    kind: "vault",
+    id: v.id,
+    title: v.title,
+    sub: snippet,
+    badge: locator || v.formatLabel,
+    locator,
+    icon: getFileCategoryIcon(v.category)
+  };
+}
+
+function mapNote(n: NoteMeta): SearchEntryItem {
+  return {
+    uid: `note:${n.id}`,
+    kind: "note",
+    id: n.id,
+    title: n.title,
+    sub: n.summary || n.id,
+    badge: formatNoteTopic(n.topic),
+    icon: "book"
+  };
+}
+
+function mapBrick(b: BrickMeta): SearchEntryItem {
+  return {
+    uid: `brick:${b.id}`,
+    kind: "brick",
+    id: b.id,
+    title: b.title || b.name,
+    sub: b.summary || b.id,
+    badge: `v${b.version}`,
+    icon: "blocks"
+  };
+}
+
+function mapAgent(a: AgentGlobalRuleEntry): SearchEntryItem {
+  return {
+    uid: `agent:${a.id}`,
+    kind: "agent",
+    id: a.id,
+    title: a.name,
+    sub: a.filePath,
+    badge: a.syncEnabled ? "已同步" : a.fileExists ? a.fileName : a.clientInstalled ? "待创建" : "未安装",
+    icon: "terminal",
+    iconUrl: a.iconDataUrl || getBuiltinAgentIconDataUrl(a.id, a.name)
+  };
+}
+
+function mapProjectRule(r: ProjectAgentRuleEntry): SearchEntryItem {
+  return {
+    uid: `project-rule:${r.repoPath}|${r.fileKey}`,
+    kind: "project-rule",
+    id: `${r.repoPath}|${r.fileKey}`,
+    title: r.fileName,
+    sub: r.filePath,
+    badge: `项目 · ${r.repoName}`,
+    repoPath: r.repoPath,
+    fileKey: r.fileKey,
+    icon: "terminal"
+  };
+}
+
+function mapRecent(v: RecentVisitItem): SearchEntryItem {
+  let icon: LineIconName = "history";
+  let iconUrl: string | undefined;
+  if (v.kind === "vault") {
+    const asset = getCachedVaultItems()?.items.find((a) => a.id === v.id);
+    icon = asset ? getFileCategoryIcon(asset.category) : "folder";
+  } else if (v.kind === "note") {
+    icon = "book";
+  } else if (v.kind === "brick") {
+    icon = "blocks";
+  } else if (v.kind === "agent") {
+    icon = "terminal";
+    const agent = getCachedAgentEntries().find((a) => a.id === v.id);
+    iconUrl = agent?.iconDataUrl || getBuiltinAgentIconDataUrl(v.id, v.title);
+  } else {
+    icon = "terminal";
+  }
+  return {
+    uid: `${RECENT_UID_PREFIX}${v.uid}`,
+    kind: v.kind,
+    id: v.id,
+    title: v.title,
+    sub: v.sub,
+    badge: v.badge,
+    repoPath: v.repoPath,
+    fileKey: v.fileKey,
+    icon,
+    iconUrl
+  };
+}
+
+// ───────── 本地缓存匹配（0ms 首帧） ─────────
+function applyPersonaMatches(pOv: PersonaOverview | null, q: string) {
+  if (!pOv) {
+    personaItems.value = [];
+    return;
+  }
+  const lowerQ = q.toLowerCase();
+  const matched: SearchEntryItem[] = [];
+  const pinned = pOv.profileItems.filter((p) => p.pinned);
+  const rulesPool = q
+    ? pOv.profileItems.filter((p) =>
+        includesQ(`${p.rule} ${p.when || ""} ${p.dont || ""} ${p.scope || ""} ${p.noteRef || ""}`, lowerQ)
+      )
+    : (pinned.length > 0 ? pinned : pOv.profileItems).slice(0, 3);
+
+  for (const p of rulesPool) {
+    matched.push({
+      uid: `persona-rule:${p.id}`,
+      kind: "persona",
+      id: p.id,
+      personaTab: "rules",
+      title: p.rule,
+      sub:
+        [p.when ? `场景：${p.when}` : "", p.dont ? `禁：${p.dont}` : "", p.noteRef || ""]
+          .filter(Boolean)
+          .join(" · ") || p.scope,
+      badge: p.pinned ? "常驻置顶" : p.scope || "global",
+      icon: "user"
+    });
+  }
+
+  if (q) {
+    for (const c of pOv.candidates) {
+      if (includesQ(`${c.rule} ${c.evidence || ""} ${c.scope || ""}`, lowerQ)) {
+        matched.push({
+          uid: `persona-cand:${c.id}`,
+          kind: "persona",
+          id: c.id,
+          personaTab: "candidates",
+          title: c.rule,
+          sub: c.evidence || c.scope,
+          badge: "待确认习惯",
+          icon: "user"
+        });
+      }
+    }
+  }
+  personaItems.value = matched.slice(0, 5);
+}
+
+function applyAgentMatches(list: AgentGlobalRuleEntry[], q: string) {
+  if (!q) {
+    agentItems.value = [];
+    return;
+  }
+  const lowerQ = q.toLowerCase();
+  agentItems.value = list
+    .filter((a) =>
+      includesQ(`${a.name} ${a.fileName} ${a.filePath} ${(a.detectedForms || []).join(" ")} agent agents.md`, lowerQ)
+    )
+    .slice(0, 4)
+    .map(mapAgent);
+}
+
+function applyProjectRuleMatches(list: ProjectAgentRuleEntry[] | null, q: string) {
+  if (!q || !list) {
+    projectRuleItems.value = [];
+    return;
+  }
+  const lowerQ = q.toLowerCase();
+  projectRuleItems.value = list
+    .filter((r) => includesQ(`${r.repoName} ${r.fileName} ${r.filePath} ${r.clientHint}`, lowerQ))
+    .sort((a, b) => Number(b.fileExists) - Number(a.fileExists))
+    .slice(0, 4)
+    .map(mapProjectRule);
+}
+
+function applyAiMatches(cat: GatewayCatalogResult | null, q: string) {
+  if (!q || !cat?.ok) {
+    aiItems.value = [];
+    return;
+  }
+  const lowerQ = q.toLowerCase();
+  aiItems.value = cat.models
+    .filter((m) => includesQ(`${m.id} ${m.displayName} ${m.magpieLabel || ""} ${m.inputModalities.join(" ")}`, lowerQ))
+    .slice(0, 4)
+    .map((m) => ({
+      uid: `ai:${m.id}`,
+      kind: "ai" as const,
+      id: m.id,
+      title: m.displayName,
+      sub: `${m.id} · 输入模态: ${m.inputModalities.join("/")}`,
+      badge: m.isMultimodal ? "多模态" : "纯文本",
+      icon: "sparkles" as const
+    }));
+}
+
+/** 用 SWR 缓存同步绘制当前查询的全部分组（不发起任何 IPC） */
+function paintFromCache(q: string) {
+  const lowerQ = q.toLowerCase();
+  recentItems.value = q ? [] : getRecentVisits(6).map(mapRecent);
+
+  const vaultCache = getCachedVaultItems()?.items || [];
+  vaultItems.value = (q
+    ? vaultCache.filter((v) => includesQ(`${v.title} ${v.resolvedPath} ${(v.tags || []).join(" ")}`, lowerQ))
+    : vaultCache
+  )
+    .slice(0, q ? 6 : 5)
+    .map(mapVault);
+
+  const notesCache = getCachedNotes() || [];
+  noteItems.value = (q
+    ? notesCache.filter((n) => includesQ(`${n.title} ${n.summary || ""} ${n.id} ${n.topic}`, lowerQ))
+    : notesCache
+  )
+    .slice(0, 5)
+    .map(mapNote);
+
+  const bricksCache = getCachedBricks() || [];
+  brickItems.value = (q
+    ? bricksCache.filter((b) => includesQ(`${b.title || ""} ${b.name} ${b.summary || ""} ${b.id}`, lowerQ))
+    : bricksCache
+  )
+    .slice(0, 5)
+    .map(mapBrick);
+
+  applyPersonaMatches(getCachedPersonaOverview(), q);
+  applyAgentMatches(getCachedAgentEntries(), q);
+  applyProjectRuleMatches(getCachedAllProjectRules(), q);
+  applyAiMatches(getCachedGatewayCatalog(), q);
+  ensureActive();
+}
+
+/** 打开面板时静默预热辅助数据源，完成后按当时的查询重新匹配 */
+function warmAuxSources() {
+  const reapply = (fn: (q: string) => void) => {
+    if (!props.visible) return;
+    fn(query.value.trim());
+    ensureActive();
+  };
+  void warmAgentRulesStore()
+    .then((list) => reapply((q) => applyAgentMatches(list, q)))
+    .catch(() => {});
+  void warmAllProjectRules()
+    .then((list) => reapply((q) => applyProjectRuleMatches(list, q)))
+    .catch(() => {});
+  void warmGatewayCatalog()
+    .then((cat) => reapply((q) => applyAiMatches(cat, q)))
+    .catch(() => {});
+  void warmPersonaOverview()
+    .then((ov) => reapply((q) => applyPersonaMatches(ov, q)))
+    .catch(() => {});
+}
+
+// ───────── 后台实时检索（替换缓存首帧） ─────────
 async function runSearch() {
   const seq = ++searchSeq;
   const q = query.value.trim();
   loading.value = true;
-  if (!q) {
-    aiItems.value = [];
-    agentItems.value = [];
-  }
-
-  // 独立非阻塞查询本机 Agent 规则清单（先用内存/SWR缓存 0ms 响应，后台静默更新）
-  if (q) {
-    const applyAgentMatches = (list: ReturnType<typeof getCachedAgentEntries>) => {
-      if (seq !== searchSeq || query.value.trim() !== q) return;
-      const lowerQ = q.toLowerCase();
-      agentItems.value = list
-        .filter((a) =>
-          `${a.name} ${a.fileName} ${a.filePath} ${(a.detectedForms || []).join(" ")} agent agents.md`
-            .toLowerCase()
-            .includes(lowerQ)
-        )
-        .slice(0, 4)
-        .map((a) => ({
-          uid: `agent:${a.id}`,
-          kind: "agent" as const,
-          id: a.id,
-          title: a.name,
-          sub: a.filePath,
-          badge: a.syncEnabled ? "已同步" : a.fileExists ? a.fileName : a.clientInstalled ? "待创建" : "未安装",
-          icon: "terminal" as const,
-          iconUrl: a.iconDataUrl || getBuiltinAgentIconDataUrl(a.id, a.name)
-        }));
-      if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
-        activeUid.value = flatResults.value[0].uid;
-      }
-    };
-
-    const cachedAgents = getCachedAgentEntries();
-    if (cachedAgents.length > 0) {
-      applyAgentMatches(cachedAgents);
-    }
-    void warmAgentRulesStore()
-      .then((list) => applyAgentMatches(list))
-      .catch(() => {
-        if (seq === searchSeq && cachedAgents.length === 0) agentItems.value = [];
-      });
-  }
-
-  // 独立非阻塞查询网关模型目录：网关离线时绝不卡死文件/笔记/轮子首屏呈现
-  if (q) {
-    void window.myvibe
-      .listGatewayModels({ forceRefresh: false, timeoutMs: 1200 })
-      .then((aiCat) => {
-        if (seq !== searchSeq || query.value.trim() !== q) return;
-        if (!aiCat?.ok) {
-          aiItems.value = [];
-          return;
-        }
-        const lowerQ = q.toLowerCase();
-        aiItems.value = aiCat.models
-          .filter((m) =>
-            `${m.id} ${m.displayName} ${m.magpieLabel || ""} ${m.inputModalities.join(" ")}`
-              .toLowerCase()
-              .includes(lowerQ)
-          )
-          .slice(0, 4)
-          .map((m) => ({
-            uid: `ai:${m.id}`,
-            kind: "ai" as const,
-            id: m.id,
-            title: m.displayName,
-            sub: `${m.id} · 输入模态: ${m.inputModalities.join("/")}`,
-            badge: m.isMultimodal ? "多模态" : "纯文本",
-            icon: "sparkles" as const
-          }));
-        if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
-          activeUid.value = flatResults.value[0].uid;
-        }
-      })
-      .catch(() => {
-        if (seq === searchSeq) aiItems.value = [];
-      });
-  }
-
   try {
-    const [vRes, nRes, bRes, pOv] = await Promise.all([
+    const [vRes, nRes, bRes] = await Promise.all([
       q
-        ? window.myvibe.searchVault({ query: q, limit: 6 })
-        : window.myvibe.listVaultFiles().then((r) => r.items.slice(0, 5)),
-      window.myvibe.listNotes({ query: q || undefined }).then((list) => list.slice(0, 5)),
-      window.myvibe.listBricks({ query: q || undefined }).then((list) => list.slice(0, 5)),
-      window.myvibe.getPersonaOverview().catch(() => null)
+        ? window.myvibe.searchVault({ query: q, limit: 6 }).catch(() => null)
+        : warmVaultItems()
+            .then((r) => r.items.slice(0, 5))
+            .catch(() => null),
+      (q ? window.myvibe.listNotes({ query: q }) : warmNotes())
+        .then((list) => list.slice(0, 5))
+        .catch(() => null),
+      (q ? window.myvibe.listBricks({ query: q }) : warmBricks())
+        .then((list) => list.slice(0, 5))
+        .catch(() => null)
     ]);
 
-    if (seq !== searchSeq) return;
+    if (seq !== searchSeq || query.value.trim() !== q) return;
 
-    vaultItems.value = vRes.map((v) => {
-      const locator = "matchedLocator" in v ? v.matchedLocator : undefined;
-      const snippet = "snippet" in v && v.snippet ? v.snippet : v.resolvedPath;
-      return {
-        uid: `vault:${v.id}`,
-        kind: "vault",
-        id: v.id,
-        title: v.title,
-        sub: snippet,
-        badge: locator || v.formatLabel,
-        locator,
-        icon: getFileCategoryIcon(v.category)
-      };
-    });
-
-    noteItems.value = nRes.map((n) => ({
-      uid: `note:${n.id}`,
-      kind: "note",
-      id: n.id,
-      title: n.title,
-      sub: n.summary || n.id,
-      badge: formatNoteTopic(n.topic),
-      icon: "book"
-    }));
-
-    brickItems.value = bRes.map((b) => ({
-      uid: `brick:${b.id}`,
-      kind: "brick",
-      id: b.id,
-      title: b.title || b.name,
-      sub: b.summary || b.id,
-      badge: `v${b.version}`,
-      icon: "blocks"
-    }));
-
-    if (pOv) {
-      const lowerQ = q.toLowerCase();
-      const matchedRules: SearchEntryItem[] = [];
-      const rulesPool = q
-        ? pOv.profileItems.filter((p) =>
-            `${p.rule} ${p.when || ""} ${p.dont || ""} ${p.scope || ""} ${p.noteRef || ""}`
-              .toLowerCase()
-              .includes(lowerQ)
-          )
-        : (pOv.profileItems.filter((p) => p.pinned).length > 0
-            ? pOv.profileItems.filter((p) => p.pinned)
-            : pOv.profileItems
-          ).slice(0, 3);
-
-      for (const p of rulesPool) {
-        matchedRules.push({
-          uid: `persona-rule:${p.id}`,
-          kind: "persona",
-          id: p.id,
-          personaTab: "rules",
-          title: p.rule,
-          sub: [p.when ? `场景：${p.when}` : "", p.dont ? `禁：${p.dont}` : "", p.noteRef || ""]
-            .filter(Boolean)
-            .join(" · ") || p.scope,
-          badge: p.pinned ? "常驻置顶" : p.scope || "global",
-          icon: "user"
-        });
-      }
-
-      if (q) {
-        for (const c of pOv.candidates) {
-          if (`${c.rule} ${c.evidence || ""} ${c.scope || ""}`.toLowerCase().includes(lowerQ)) {
-            matchedRules.push({
-              uid: `persona-cand:${c.id}`,
-              kind: "persona",
-              id: c.id,
-              personaTab: "candidates",
-              title: c.rule,
-              sub: c.evidence || c.scope,
-              badge: "待确认习惯",
-              icon: "user"
-            });
-          }
-        }
-      }
-
-      personaItems.value = matchedRules.slice(0, 5);
-    } else {
-      personaItems.value = [];
-    }
-
-    if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
-      activeUid.value = flatResults.value[0].uid;
-    }
+    if (vRes) vaultItems.value = vRes.map(mapVault);
+    if (nRes) noteItems.value = nRes.map(mapNote);
+    if (bRes) brickItems.value = bRes.map(mapBrick);
+    ensureActive();
   } finally {
     if (seq === searchSeq) loading.value = false;
   }
 }
 
 function scheduleSearch() {
+  paintFromCache(query.value.trim());
   if (debounceTimer) window.clearTimeout(debounceTimer);
   debounceTimer = window.setTimeout(() => {
     void runSearch();
@@ -355,6 +491,7 @@ function onCompositionEnd(val: string) {
 
 function clearInput() {
   query.value = "";
+  paintFromCache("");
   void runSearch();
   void nextTick(() => inputRef.value?.focus());
 }
@@ -367,8 +504,24 @@ function moveActive(delta: number) {
   activeUid.value = list[nextIdx].uid;
 }
 
+function rememberVisit(item: SearchEntryItem) {
+  if (item.kind === "persona" || item.kind === "ai") return;
+  const baseUid = item.uid.startsWith(RECENT_UID_PREFIX) ? item.uid.slice(RECENT_UID_PREFIX.length) : item.uid;
+  recordRecentVisit({
+    uid: baseUid,
+    kind: item.kind,
+    id: item.id,
+    title: item.title,
+    sub: item.sub,
+    badge: item.badge,
+    repoPath: item.repoPath,
+    fileKey: item.fileKey
+  });
+}
+
 function selectEntry(item: SearchEntryItem) {
   const q = query.value.trim();
+  rememberVisit(item);
   emit("close");
   if (item.kind === "vault") {
     emit("jump-vault", { id: item.id, query: q, locator: item.locator });
@@ -378,6 +531,10 @@ function selectEntry(item: SearchEntryItem) {
     emit("jump-persona", { itemId: item.id, tab: item.personaTab || "rules" });
   } else if (item.kind === "agent") {
     emit("jump-agent", item.id);
+  } else if (item.kind === "project-rule") {
+    if (item.repoPath && item.fileKey) {
+      emit("jump-project-rule", { repoPath: item.repoPath, fileKey: item.fileKey });
+    }
   } else if (item.kind === "ai") {
     emit("jump-ai", item.id);
   } else {
@@ -394,6 +551,9 @@ watch(
   () => props.visible,
   (open) => {
     if (!open) return;
+    activeUid.value = "";
+    paintFromCache(query.value.trim());
+    warmAuxSources();
     void runSearch();
     void nextTick(() => {
       inputRef.value?.focus();

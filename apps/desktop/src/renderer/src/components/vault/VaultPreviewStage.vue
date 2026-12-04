@@ -455,7 +455,13 @@
 
     <!-- 11. 图片与 SVG 矢量图全高预览 -->
     <div v-else-if="previewKind === 'image'" class="image-stage-box">
-      <img :src="imagePreviewSrc" :alt="detail.asset.title" class="image-stage-img" />
+      <img
+        :src="imagePreviewSrc"
+        :alt="detail.asset.title"
+        class="image-stage-img"
+        data-tip="点击放大查看原图"
+        @click="openImageLightbox"
+      />
     </div>
 
     <!-- 12. 兜底空预览提示 -->
@@ -473,7 +479,8 @@
  * - 对多工作表 Excel 自动切至命中 Sheet，对超长代码自动展开至命中行，对 PDF 提供高亮原文分段直达
  */
 import type { GatewayModelInfo, VaultFileDetail } from "@myvibe/core";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import {
   applyDomTextHighlights,
   buildSearchRegex,
@@ -481,6 +488,7 @@ import {
   extractSearchTerms
 } from "../../utils/highlight.js";
 import { formatFileSize } from "../../utils/i18nLabels.js";
+import { openGlobalLightbox, type LightboxImageItem } from "../../utils/lightboxBus.js";
 import { renderMarkdown } from "../../utils/markdown.js";
 import LineIcon from "../icons/LineIcon.vue";
 
@@ -508,6 +516,7 @@ const props = withDefaults(
     inlineDraft: string;
     activeChunkIndex: number | null;
     activeChunkText: string;
+    galleryImages?: LightboxImageItem[];
   }>(),
   {
     searchQuery: "",
@@ -518,7 +527,8 @@ const props = withDefaults(
     analyzingMultimodal: false,
     multimodalDoneSeq: 0,
     visionModels: () => [],
-    defaultVisionModel: ""
+    defaultVisionModel: "",
+    galleryImages: () => []
   }
 );
 
@@ -996,6 +1006,25 @@ watch([viewMode, activeSheetIdx, visibleLineLimit, () => props.activeChunkText, 
   void refreshStageHighlights(false);
 });
 
+function openImageLightbox() {
+  const currentUrl = streamUrl.value;
+  const baseList = props.galleryImages || [];
+  const foundIdx = baseList.findIndex((item) => item.src === currentUrl);
+  if (foundIdx >= 0) {
+    const list = isSvgAsset.value
+      ? baseList.map((item, i) => (i === foundIdx ? { ...item, src: imagePreviewSrc.value } : item))
+      : baseList;
+    openGlobalLightbox(list, foundIdx);
+    return;
+  }
+  const currentItem: LightboxImageItem = {
+    src: imagePreviewSrc.value,
+    title: props.detail.asset.title,
+    sub: props.detail.asset.formatLabel || props.detail.asset.ext
+  };
+  openGlobalLightbox([currentItem, ...baseList], 0);
+}
+
 function onWindowKeyDown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     if (canInlineEdit.value && (props.editingInline || showDirectEditor.value)) {
@@ -1013,12 +1042,14 @@ function onWindowKeyDown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+useActiveDomListeners(() => {
   window.addEventListener("keydown", onWindowKeyDown);
+  return () => {
+    window.removeEventListener("keydown", onWindowKeyDown);
+  };
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onWindowKeyDown);
   if (chunkCopyTimer) window.clearTimeout(chunkCopyTimer);
 });
 

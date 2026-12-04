@@ -133,6 +133,7 @@
           :inline-draft="inlineDraft"
           :active-chunk-index="activeChunkIndex"
           :active-chunk-text="activeChunkText"
+          :gallery-images="galleryImages"
           @toggle-editing="$emit('toggle-editing')"
           @save-inline="$emit('save-inline')"
           @load-chunk="$emit('load-chunk', $event)"
@@ -204,8 +205,10 @@
  * - 向下透传 `searchQuery` 以支持文档正文实时关键词高亮与上下处定位跳转
  */
 import type { GatewayModelInfo, VaultFileDetail } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
+import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { getFileCategoryIcon } from "../../utils/i18nLabels.js";
+import type { LightboxImageItem } from "../../utils/lightboxBus.js";
 import LineIcon from "../icons/LineIcon.vue";
 import VaultOpenSplitButton from "./VaultOpenSplitButton.vue";
 import VaultPreviewStage from "./VaultPreviewStage.vue";
@@ -231,10 +234,12 @@ const props = withDefaults(
     companionTagsText: string;
     activeChunkIndex: number | null;
     activeChunkText: string;
+    galleryImages?: LightboxImageItem[];
   }>(),
   {
     searchQuery: "",
-    matchedLocator: ""
+    matchedLocator: "",
+    galleryImages: () => []
   }
 );
 
@@ -291,6 +296,7 @@ function onDocMouseDown(e: MouseEvent) {
 
 function onKeyDown(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
+  if (document.querySelector(".mv-lightbox-backdrop")) return;
   if (moreMenuOpen.value) {
     e.stopImmediatePropagation();
     moreMenuOpen.value = false;
@@ -302,13 +308,12 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+useActiveDomListeners(() => {
   document.addEventListener("mousedown", onDocMouseDown);
   window.addEventListener("keydown", onKeyDown, true);
-});
-
-onBeforeUnmount(() => {
-  document.removeEventListener("mousedown", onDocMouseDown);
-  window.removeEventListener("keydown", onKeyDown, true);
+  return () => {
+    document.removeEventListener("mousedown", onDocMouseDown);
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
 });
 </script>

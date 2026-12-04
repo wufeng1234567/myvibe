@@ -420,7 +420,8 @@ import type {
   SourceMode,
   WatchedVaultFolder
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onActivated, onMounted, ref } from "vue";
+import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatAssetKind, formatSecurityReason } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
@@ -806,9 +807,20 @@ function handleKeyDown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+// 仅在本页活跃时监听全局键鼠：KeepAlive 后台页不再响应 Escape / 外部点击
+useActiveDomListeners(() => {
   document.addEventListener("mousedown", handleOutsidePopover, true);
   window.addEventListener("keydown", handleKeyDown);
+  return () => {
+    document.removeEventListener("mousedown", handleOutsidePopover, true);
+    window.removeEventListener("keydown", handleKeyDown);
+  };
+});
+
+// 首次挂载时 onActivated 紧随 onMounted 触发，跳过以免重复拉取
+let skipFirstActivation = true;
+
+onMounted(() => {
   void loadWatched();
   void loadDataRepoGitStatus(false);
   void window.myvibe
@@ -819,9 +831,14 @@ onMounted(() => {
     .catch(() => {});
 });
 
-onBeforeUnmount(() => {
-  document.removeEventListener("mousedown", handleOutsidePopover, true);
-  window.removeEventListener("keydown", handleKeyDown);
+// KeepAlive 回到本页：静默刷新数据仓 Git 状态与监听目录（其他页编辑后保持最新）
+onActivated(() => {
+  if (skipFirstActivation) {
+    skipFirstActivation = false;
+    return;
+  }
+  void loadDataRepoGitStatus(false);
+  void loadWatched();
 });
 </script>
 

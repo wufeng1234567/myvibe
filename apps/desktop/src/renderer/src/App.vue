@@ -19,11 +19,11 @@
         v-if="personaErrorActive"
         type="button"
         class="titlebar-persona-warn"
-        title="点击查看开发画像反刍异常详情"
+        data-tip="点击查看画像提炼异常原因"
         @click="activeTab = 'persona'"
       >
         <LineIcon name="alert" :size="12" />
-        <span>画像反刍异常</span>
+        <span>画像提炼异常</span>
       </button>
       <button
         type="button"
@@ -81,7 +81,7 @@
               <span class="brand-title">拾叶</span>
               <span class="brand-tag">MYVIBE</span>
             </div>
-            <div class="brand-sub">v{{ status?.version || '0.1.6' }}</div>
+            <div class="brand-sub">{{ status?.version ? `v${status.version}` : '' }}</div>
           </div>
         </div>
 
@@ -114,65 +114,76 @@
       />
 
       <main class="main-area">
-        <section class="workspace-body">
-          <VaultView
-            v-if="activeTab === 'vault'"
-            :external-jump="vaultJump"
-            @refresh-status="refreshStatus"
-            @notify="showToast"
-            @draft-note="onDraftNoteFromVault"
-          />
-          <BricksView
-            v-else-if="activeTab === 'bricks'"
-            :focus-target-id="brickTargetId"
-            :focus-seq="brickJumpSeq"
-            @refresh-status="refreshStatus"
-            @notify="showToast"
-            @jump-note="onJumpNote"
-          />
-          <NotesView
-            v-else-if="activeTab === 'notes'"
-            :focus-target-id="noteTargetId"
-            :focus-seq="noteJumpSeq"
-            :draft-seed="noteDraftSeed"
-            @refresh-status="refreshStatus"
-            @notify="showToast"
-            @jump-brick="onJumpBrick"
-          />
-          <PersonaView
-            v-else-if="activeTab === 'persona'"
-            :focus-jump="personaJump"
-            @refresh-status="refreshStatus"
-            @notify="showToast"
-            @jump-ai="activeTab = 'ai'"
-            @jump-note="onJumpNote"
-            @jump-agents="activeTab = 'agents'"
-          />
-          <AgentRulesView
-            v-else-if="activeTab === 'agents'"
-            :focus-agent-id="agentTargetId"
-            :focus-seq="agentJumpSeq"
-            @notify="showToast"
-            @refresh-status="refreshStatus"
-            @catalog-updated="agentInstalledCount = $event"
-          />
-          <AiGatewayView
-            v-else-if="activeTab === 'ai'"
-            :focus-model-id="aiTargetModelId"
-            :focus-seq="aiJumpSeq"
-            @notify="showToast"
-            @catalog-updated="gatewayModelCount = $event"
-          />
-          <ExportView
-            v-else
-            @refresh-status="refreshStatus"
-            @notify="showToast"
-            @jump-vault="onJumpVault"
-            @jump-brick="onJumpBrick"
-            @jump-note="onJumpNote"
-            @jump-persona="activeTab = 'persona'"
-            @jump-ai="activeTab = 'ai'"
-          />
+        <section class="workspace-body" @click="bindMarkdownImageLightbox">
+          <!-- 7 个主页面常驻缓存：切页保留滚动/筛选/编辑态，跳转仍经 props 的 seq 驱动 -->
+          <KeepAlive :max="7">
+            <VaultView
+              v-if="activeTab === 'vault'"
+              key="vault"
+              :external-jump="vaultJump"
+              @refresh-status="refreshStatus"
+              @notify="showToast"
+              @draft-note="onDraftNoteFromVault"
+            />
+            <BricksView
+              v-else-if="activeTab === 'bricks'"
+              key="bricks"
+              :focus-target-id="brickTargetId"
+              :focus-seq="brickJumpSeq"
+              @refresh-status="refreshStatus"
+              @notify="showToast"
+              @jump-note="onJumpNote"
+            />
+            <NotesView
+              v-else-if="activeTab === 'notes'"
+              key="notes"
+              :focus-target-id="noteTargetId"
+              :focus-seq="noteJumpSeq"
+              :draft-seed="noteDraftSeed"
+              @refresh-status="refreshStatus"
+              @notify="showToast"
+              @jump-brick="onJumpBrick"
+            />
+            <PersonaView
+              v-else-if="activeTab === 'persona'"
+              key="persona"
+              :focus-jump="personaJump"
+              @refresh-status="refreshStatus"
+              @notify="showToast"
+              @jump-ai="activeTab = 'ai'"
+              @jump-note="onJumpNote"
+              @jump-agents="activeTab = 'agents'"
+            />
+            <AgentRulesView
+              v-else-if="activeTab === 'agents'"
+              key="agents"
+              :focus-agent-id="agentTargetId"
+              :focus-seq="agentJumpSeq"
+              :focus-project-jump="agentProjectJump"
+              @notify="showToast"
+              @refresh-status="refreshStatus"
+              @catalog-updated="agentInstalledCount = $event"
+            />
+            <AiGatewayView
+              v-else-if="activeTab === 'ai'"
+              key="ai"
+              :focus-model-id="aiTargetModelId"
+              :focus-seq="aiJumpSeq"
+              @notify="showToast"
+              @catalog-updated="gatewayModelCount = $event"
+            />
+            <ExportView
+              v-else
+              key="export"
+              @refresh-status="refreshStatus"
+              @notify="showToast"
+              @jump-vault="onJumpVault"
+              @jump-brick="onJumpBrick"
+              @jump-note="onJumpNote"
+              @jump-persona="activeTab = 'persona'"
+              @jump-ai="activeTab = 'ai'"
+            />
+          </KeepAlive>
         </section>
       </main>
     </div>
@@ -185,8 +196,11 @@
       @jump-brick="onJumpBrick"
       @jump-persona="onJumpPersona"
       @jump-agent="onJumpAgent"
+      @jump-project-rule="onJumpProjectRule"
       @jump-ai="onJumpAi"
     />
+
+    <ImageLightbox />
 
     <div v-if="toast" class="toast" :class="{ 'is-error': toastIsError }">{{ toast }}</div>
   </div>
@@ -198,13 +212,14 @@
  * - 自适应桌面 Electron 标题栏与纯浏览器调试视图
  * - 侧边栏严格遵守 prefs/admin-sidebar（顶部 Logo 折叠、展开态 rAF 拉伸、收起态锁定禁拖）
  */
-import type { WorkbenchStatus } from "@myvibe/core";
+import type { GatewayCatalogResult, PersonaOverview, ProjectRuleFileKey, WorkbenchStatus } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { AppMenuKey } from "../../shared/ipcContract.js";
 import AiGatewayView from "./components/AiGatewayView.vue";
 import AgentRulesView from "./components/AgentRulesView.vue";
 import BricksView from "./components/BricksView.vue";
 import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
+import ImageLightbox from "./components/common/ImageLightbox.vue";
 import ExportView from "./components/ExportView.vue";
 import LineIcon from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
@@ -214,9 +229,33 @@ import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
 import type { LineIconName } from "./utils/i18nLabels.js";
+import { bindMarkdownImageLightbox } from "./utils/lightboxBus.js";
 import { mountGlobalMicroTip } from "./utils/microTip.js";
+import {
+  getCachedGatewayCatalog,
+  getCachedPersonaOverview,
+  getCachedStatus,
+  warmAllProjectRules,
+  warmGatewayCatalog,
+  warmPersonaOverview,
+  warmWorkbenchStatus
+} from "./utils/workbenchSwrStore.js";
 
 type TabId = "vault" | "bricks" | "notes" | "persona" | "agents" | "ai" | "export";
+
+function gatewayCountOf(cat: GatewayCatalogResult | null): number | null {
+  return cat?.ok ? cat.totalCount : null;
+}
+
+function personaBadgeOf(ov: PersonaOverview | null): number | null {
+  if (!ov) return null;
+  const pending = ov.totalPendingCount ?? ov.runtime.pendingCount;
+  return pending > 0 ? pending : ov.coreBulletCount > 0 ? ov.coreBulletCount : null;
+}
+
+function personaErrorOf(ov: PersonaOverview | null): boolean {
+  return Boolean(ov?.runtime.lastErrorCode && ov.runtime.lastErrorCode !== "NONE");
+}
 
 const isElectron = window.myvibe.isElectron !== false;
 const activeTab = ref<TabId>("vault");
@@ -229,7 +268,9 @@ const {
   onResizeStart,
   resetSidebarWidth
 } = useResizableSidebar();
-const status = ref<WorkbenchStatus | null>(null);
+// 冷启动先读 SWR 缓存首帧直出（版本号/计数），避免假版本号与空徽标闪烁
+const initialCachedPersona = getCachedPersonaOverview();
+const status = ref<WorkbenchStatus | null>(getCachedStatus());
 const toast = ref("");
 const toastIsError = ref(false);
 const globalSearchOpen = ref(false);
@@ -242,17 +283,18 @@ const brickJumpSeq = ref(0);
 const personaJump = ref<{ itemId: string; tab: "rules" | "candidates"; seq: number } | null>(null);
 const agentTargetId = ref<string | null>(null);
 const agentJumpSeq = ref(0);
+const agentProjectJump = ref<{ repoPath: string; fileKey: ProjectRuleFileKey; seq: number } | null>(null);
 const aiTargetModelId = ref<string | null>(null);
 const aiJumpSeq = ref(0);
 const initialCachedAgents = getCachedAgentEntries();
-const gatewayModelCount = ref<number | null>(null);
-const personaBadgeCount = ref<number | null>(null);
+const gatewayModelCount = ref<number | null>(gatewayCountOf(getCachedGatewayCatalog()));
+const personaBadgeCount = ref<number | null>(personaBadgeOf(initialCachedPersona));
 const agentInstalledCount = ref<number | null>(
   initialCachedAgents.length > 0
     ? initialCachedAgents.filter((e) => e.clientInstalled || e.fileExists).length
     : null
 );
-const personaErrorActive = ref(false);
+const personaErrorActive = ref(personaErrorOf(initialCachedPersona));
 let jumpSeq = 0;
 let toastTimer: number | undefined;
 let stopPersonaListener: (() => void) | undefined;
@@ -297,21 +339,18 @@ function showToast(msg: string, isError = false) {
 }
 
 async function refreshStatus() {
-  const res = await runWithErrorToast(showToast, () => window.myvibe.getStatus());
+  const res = await runWithErrorToast(showToast, () => warmWorkbenchStatus({ forceRefresh: true }));
   if (res) status.value = res;
-  void window.myvibe
-    .listGatewayModels({ forceRefresh: false })
+  void warmGatewayCatalog()
     .then((cat) => {
-      if (cat?.ok) gatewayModelCount.value = cat.totalCount;
+      const count = gatewayCountOf(cat);
+      if (count !== null) gatewayModelCount.value = count;
     })
     .catch(() => {});
-  void window.myvibe
-    .getPersonaOverview()
+  void warmPersonaOverview()
     .then((ov) => {
-      personaErrorActive.value = Boolean(ov.runtime.lastErrorCode && ov.runtime.lastErrorCode !== "NONE");
-      const pending = ov.totalPendingCount ?? ov.runtime.pendingCount;
-      personaBadgeCount.value =
-        pending > 0 ? pending : ov.coreBulletCount > 0 ? ov.coreBulletCount : null;
+      personaErrorActive.value = personaErrorOf(ov);
+      personaBadgeCount.value = personaBadgeOf(ov);
     })
     .catch(() => {});
   void warmAgentRulesStore()
@@ -319,6 +358,8 @@ async function refreshStatus() {
       agentInstalledCount.value = list.filter((e) => e.clientInstalled || e.fileExists).length;
     })
     .catch(() => {});
+  // 静默预热全部项目级规则，Ctrl+K 打开即可命中
+  void warmAllProjectRules().catch(() => {});
 }
 
 function onJumpVault(payload: { id: string; query?: string; locator?: string }) {
@@ -345,8 +386,15 @@ function onJumpPersona(payload: { itemId: string; tab: "rules" | "candidates" })
 }
 
 function onJumpAgent(agentId: string) {
+  agentProjectJump.value = null;
   agentTargetId.value = agentId;
   agentJumpSeq.value = ++jumpSeq;
+  activeTab.value = "agents";
+}
+
+function onJumpProjectRule(payload: { repoPath: string; fileKey: ProjectRuleFileKey }) {
+  agentTargetId.value = null;
+  agentProjectJump.value = { repoPath: payload.repoPath, fileKey: payload.fileKey, seq: ++jumpSeq };
   activeTab.value = "agents";
 }
 

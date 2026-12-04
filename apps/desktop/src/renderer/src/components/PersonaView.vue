@@ -397,7 +397,7 @@
             </div>
           </template>
 
-          <!-- Tab 2: 待反刍队列（持续对话问答流 + 独立行为切片） -->
+          <!-- Tab 2: 待提炼队列（持续对话问答流 + 独立行为切片） -->
           <template v-else-if="leftTab === 'inbox'">
             <div v-if="(overview?.totalPendingCount || 0) > 0" class="persona-card-list">
               <div v-for="turn in overview?.dialogueTurns || []" :key="turn.turnId" class="persona-item-card">
@@ -947,7 +947,7 @@
 /**
  * 双核白盒开发者画像控制中心：
  * - 管理学习总开关、自动/半自动模式、专属网关提炼模型与忽略项目名单
- * - 展示待反刍队列、网关报错排障告警与白盒 Markdown（PROFILE.md / OBSERVATIONS.md）直编
+ * - 展示待提炼队列、网关报错排障告警与白盒 Markdown（PROFILE.md / OBSERVATIONS.md）直编
  */
 import type {
   AiGatewayConfig,
@@ -962,7 +962,8 @@ import type {
   PersonaSignalKind,
   UpsertPersonaRulePayload
 } from "@myvibe/core";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import {
@@ -971,6 +972,13 @@ import {
   formatReasoningLevel,
   resolveEffectiveModelEffort
 } from "../utils/modelFormat.js";
+import {
+  getCachedGatewayCatalog,
+  getCachedPersonaOverview,
+  setCachedPersonaOverview,
+  warmGatewayCatalog,
+  warmPersonaOverview
+} from "../utils/workbenchSwrStore.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
@@ -990,9 +998,12 @@ const emit = defineEmits<{
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
-const overview = ref<PersonaOverview | null>(null);
+// SWR 首帧：画像总览与网关模型直接取缓存，顶部模型下拉不再闪空
+const initialOverview = getCachedPersonaOverview();
+const initialGatewayCatalog = getCachedGatewayCatalog();
+const overview = ref<PersonaOverview | null>(initialOverview);
 const aiConfig = ref<AiGatewayConfig | null>(null);
-const textModels = ref<GatewayModelInfo[]>([]);
+const textModels = ref<GatewayModelInfo[]>(initialGatewayCatalog?.ok ? initialGatewayCatalog.models : []);
 const localReflectionModel = ref("");
 const localPersonaEffort = ref("");
 
@@ -1016,8 +1027,8 @@ watch(
 const leftTab = ref<"candidates" | "inbox" | "excluded">("candidates");
 const rightViewMode = ref<"rules" | "ai" | "markdown">("rules");
 const obsRawEdit = ref(false);
-const profileMarkdownDraft = ref("");
-const obsMarkdownDraft = ref("");
+const profileMarkdownDraft = ref(initialOverview?.profileMarkdown ?? "");
+const obsMarkdownDraft = ref(initialOverview?.observationsMarkdown ?? "");
 const simIntent = ref("写一个向下展开的可折叠日志分组列表，并写测试脱敏密钥且提交 Git");
 const simCwd = ref("");
 const l0Preview = ref<CompiledPersonaContext | null>(null);
@@ -1430,6 +1441,7 @@ async function syncSessionsManual() {
 
 function syncDrafts(ov: PersonaOverview) {
   overview.value = ov;
+  setCachedPersonaOverview(ov);
   profileMarkdownDraft.value = ov.profileMarkdown;
   obsMarkdownDraft.value = ov.observationsMarkdown;
 }
@@ -1464,7 +1476,7 @@ function formatGatewayErrorCode(code: PersonaGatewayErrorCode): string {
     AUTH_INVALID: "API Key 鉴权失败",
     QUOTA_EXCEEDED: "模型额度不足/限流",
     MODEL_UNAVAILABLE: "模型离线/不可用",
-    PARSE_ERROR: "反刍格式解析失败",
+    PARSE_ERROR: "提炼结果格式解析失败",
     UNKNOWN_ERROR: "未知错误"
   };
   return map[code] || code;
@@ -1472,7 +1484,7 @@ function formatGatewayErrorCode(code: PersonaGatewayErrorCode): string {
 
 async function reload() {
   const [ov, cfg, repos] = await Promise.all([
-    runWithErrorToast(notify, () => window.myvibe.getPersonaOverview()),
+    runWithErrorToast(notify, () => warmPersonaOverview({ forceRefresh: true })),
     window.myvibe.getAiConfig().catch(() => null),
     window.myvibe.listLocalGitRepos().catch(() => [])
   ]);
@@ -1486,8 +1498,7 @@ async function reload() {
     }
   }
   void refreshAiSimPreview();
-  void window.myvibe
-    .listGatewayModels({ forceRefresh: false, timeoutMs: 8000 })
+  void warmGatewayCatalog()
     .then((cat) => {
       if (cat?.ok) textModels.value = cat.models;
     })
@@ -1752,7 +1763,7 @@ async function clearInboxAll() {
   if (ov) {
     syncDrafts(ov);
     emit("refresh-status");
-    notify("已清空待反刍队列");
+    notify("已清空待提炼队列");
   }
 }
 
@@ -1838,12 +1849,29 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => {
+/** 原文编辑中（PROFILE.md / OBSERVATIONS.md）时禁止后台刷新覆盖草稿 */
+function isEditingRawMarkdown(): boolean {
+  return rightViewMode.value === "markdown" || obsRawEdit.value;
+}
+
+// 仅在本页活跃时监听全局键鼠：KeepAlive 后台页不再吞掉 Escape / Ctrl+S
+useActiveDomListeners(() => {
   window.addEventListener("keydown", handleLightboxKeydown);
   window.addEventListener("keydown", onPersonaKeyDown);
   document.addEventListener("mousedown", handleOutsideRepoPopover, true);
+  return () => {
+    window.removeEventListener("keydown", handleLightboxKeydown);
+    window.removeEventListener("keydown", onPersonaKeyDown);
+    document.removeEventListener("mousedown", handleOutsideRepoPopover, true);
+  };
+});
+
+// 首次挂载时 onActivated 紧随 onMounted 触发，跳过以免重复拉取
+let skipFirstActivation = true;
+
+onMounted(() => {
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
-    if (rightViewMode.value !== "markdown" && !obsRawEdit.value) {
+    if (!isEditingRawMarkdown()) {
       void reload();
     }
   });
@@ -1854,13 +1882,29 @@ onMounted(() => {
   void syncSessionsSilent();
 });
 
+// KeepAlive 回到本页：静默刷新总览（原文编辑中跳过，避免覆盖草稿）
+onActivated(() => {
+  if (skipFirstActivation) {
+    skipFirstActivation = false;
+    return;
+  }
+  if (isEditingRawMarkdown()) return;
+  void warmPersonaOverview({ forceRefresh: true })
+    .then((ov) => {
+      if (!isEditingRawMarkdown()) syncDrafts(ov);
+    })
+    .catch(() => {});
+  void warmGatewayCatalog()
+    .then((cat) => {
+      if (cat?.ok) textModels.value = cat.models;
+    })
+    .catch(() => {});
+});
+
 onBeforeUnmount(() => {
   stopReflectTimer();
   if (simDebounceTimer) window.clearTimeout(simDebounceTimer);
   if (highlightTimer) window.clearTimeout(highlightTimer);
-  window.removeEventListener("keydown", handleLightboxKeydown);
-  window.removeEventListener("keydown", onPersonaKeyDown);
-  document.removeEventListener("mousedown", handleOutsideRepoPopover, true);
   stopPersonaWatch?.();
   stopReflectProgress?.();
 });

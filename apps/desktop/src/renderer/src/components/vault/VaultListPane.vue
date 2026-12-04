@@ -88,7 +88,28 @@
     </div>
 
     <div class="list-scroll" @contextmenu.prevent.self="openCtxRoot($event)">
-      <div v-if="filteredItems.length === 0" class="empty-state">
+      <template v-if="loading && items.length === 0">
+        <div
+          v-for="n in 7"
+          :key="`vault-sk-${n}`"
+          class="compact-file-row flat-row vault-skeleton-row"
+          aria-hidden="true"
+        >
+          <div class="mv-sk vault-sk-icon" />
+          <div class="compact-file-main">
+            <div class="compact-file-top">
+              <div class="mv-sk mv-sk-title" :style="{ width: n % 2 === 0 ? '54%' : '68%' }" />
+              <div class="mv-sk mv-sk-pill" style="width: 34px; height: 15px" />
+            </div>
+            <div
+              class="mv-sk mv-sk-path"
+              :style="{ width: n % 3 === 0 ? '52%' : '38%', marginTop: '5px' }"
+            />
+          </div>
+        </div>
+      </template>
+
+      <div v-else-if="filteredItems.length === 0" class="empty-state">
         <div class="empty-icon-well"><LineIcon name="folder" :size="22" /></div>
         <div>{{ items.length === 0 && !searchQuery.trim() ? '暂无文件' : '无匹配文件' }}</div>
         <button
@@ -341,6 +362,7 @@ const props = defineProps<{
   items: VaultDisplayItem[];
   selectedId: string | null;
   foldersVersion?: number;
+  loading?: boolean;
 }>();
 
 const emit = defineEmits<{

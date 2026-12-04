@@ -340,6 +340,12 @@ export function myvibeDevApiPlugin(): Plugin {
               core.listRuleFileBackups(root, target),
             [IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP]: (payload) =>
               core.restoreRuleFileBackup(root, payload),
+            [IPC_CHANNELS.PERSONA_READ_RULE_BACKUP]: (payload) =>
+              core.readRuleFileBackup(root, payload),
+            [IPC_CHANNELS.PERSONA_PREVIEW_RULE_SYNC]: (payload) =>
+              core.previewPersonaSyncForRule(root, payload),
+            [IPC_CHANNELS.PERSONA_LIST_ALL_PROJECT_RULES]: () =>
+              core.listAllDiscoveredProjectRuleFiles(root),
             [IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES]: (repoPath) =>
               core.listProjectAgentRuleFiles(root, repoPath),
             [IPC_CHANNELS.PERSONA_READ_PROJECT_RULE]: (repoPath, fileKey) =>
@@ -368,6 +374,10 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.BRICKS_GET]: (id, includeFiles = true) =>
               core.getBrick(root, id, { includeFiles }),
             [IPC_CHANNELS.BRICKS_PUBLISH]: (payload) => core.publishBrick(root, payload),
+            [IPC_CHANNELS.BRICKS_ORIGIN_STATUS]: (brickId) =>
+              core.getBrickOriginStatus(root, brickId),
+            [IPC_CHANNELS.BRICKS_PULL_FROM_ORIGIN]: (payload) =>
+              core.pullBrickUpdateFromOrigin(root, payload),
             [IPC_CHANNELS.BRICKS_DELETE]: (id) => core.deleteBrick(root, id),
             [IPC_CHANNELS.BRICKS_APPLY_TO_DIR]: (payload) => core.applyBrickToDirectory(root, payload),
             [IPC_CHANNELS.BRICKS_LIST_REPO_FILES]: (payload) =>

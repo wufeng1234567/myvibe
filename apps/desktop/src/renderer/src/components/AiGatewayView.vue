@@ -141,9 +141,18 @@
           <div style="font-weight: 600">网关连接失败</div>
           <div style="font-size: 11.5px; margin-top: 2px">{{ catalog.errorMessage }}</div>
         </div>
-        <div v-if="filteredModels.length === 0" class="empty-state">
+        <template v-if="loading && models.length === 0">
+          <div v-for="n in 6" :key="`sk-${n}`" class="item-card" aria-hidden="true">
+            <div class="card-top">
+              <div class="mv-sk mv-sk-title" />
+              <div class="mv-sk mv-sk-pill" />
+            </div>
+            <div class="mv-sk mv-sk-path" />
+          </div>
+        </template>
+        <div v-else-if="filteredModels.length === 0" class="empty-state">
           <div class="empty-icon-well"><LineIcon name="sparkles" :size="22" /></div>
-          <div>{{ loading ? '正在同步网关模型目录...' : '暂无匹配的模型' }}</div>
+          <div>暂无匹配的模型</div>
         </div>
         <div
           v-for="m in filteredModels"
@@ -475,7 +484,7 @@ import type {
   GatewayModelInfo,
   GatewayModelPricing
 } from "@myvibe/core";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRaw, watch } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRaw, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
@@ -486,6 +495,12 @@ import {
   formatReasoningLevel,
   resolveEffectiveModelEffort
 } from "../utils/modelFormat.js";
+import {
+  getCachedGatewayCatalog,
+  getCachedPersonaOverview,
+  invalidateGatewayCatalog,
+  warmGatewayCatalog
+} from "../utils/workbenchSwrStore.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
@@ -524,7 +539,7 @@ const config = ref<AiGatewayConfig>({
   timeoutMs: 90_000,
   updatedAt: ""
 });
-const personaReflectionModel = ref("");
+const personaReflectionModel = ref(getCachedPersonaOverview()?.config.reflectionModel || "");
 const effectivePersonaModelId = computed(
   () => personaReflectionModel.value || config.value.defaultTextModel
 );
@@ -536,8 +551,9 @@ const configExpanded = ref(false);
 const showApiKey = ref(false);
 const savingConfig = ref(false);
 
-const catalog = ref<GatewayCatalogResult | null>(null);
-const loading = ref(false);
+// SWR 首帧：切到「模型网关」直接用缓存目录绘制列表，后台再静默同步
+const catalog = ref<GatewayCatalogResult | null>(getCachedGatewayCatalog());
+const loading = ref(catalog.value === null);
 const query = ref("");
 const activeQuery = ref("");
 const isComposing = ref(false);
@@ -678,12 +694,16 @@ async function copyModelId(id: string) {
   }
 }
 
-async function loadConfig() {
-  const cfg = await runWithErrorToast(notify, () => window.myvibe.getAiConfig());
+async function loadConfig(silent = false) {
+  const cfg = silent
+    ? await window.myvibe.getAiConfig().catch(() => undefined)
+    : await runWithErrorToast(notify, () => window.myvibe.getAiConfig());
   if (cfg) {
     config.value = cfg;
-    configDraft.baseUrl = cfg.baseUrl;
-    configDraft.apiKey = cfg.apiKey;
+    if (!configExpanded.value) {
+      configDraft.baseUrl = cfg.baseUrl;
+      configDraft.apiKey = cfg.apiKey;
+    }
     syncReasoningEffortForModel(selectedModelId.value);
   }
   void window.myvibe
@@ -694,25 +714,32 @@ async function loadConfig() {
     .catch(() => {});
 }
 
-async function loadCatalog(forceRefresh = false) {
-  loading.value = true;
+/**
+ * 拉取网关目录（经共享 SWR 缓存，App 徽标 / 画像页 / 文件台同步受益）。
+ * silent：KeepAlive 回到本页时的后台刷新，不弹错误、不重放跳转聚焦，保留用户筛选与实测输入。
+ */
+async function loadCatalog(forceRefresh = false, silent = false) {
+  if (!silent || models.value.length === 0) loading.value = true;
   try {
-    const res = await runWithErrorToast(notify, () =>
-      window.myvibe.listGatewayModels({ forceRefresh })
-    );
+    const res = silent
+      ? await warmGatewayCatalog({ forceRefresh }).catch(() => undefined)
+      : await runWithErrorToast(notify, () => warmGatewayCatalog({ forceRefresh }));
     if (!res) return;
     catalog.value = res;
     emit("catalog-updated", res.totalCount);
-    await loadConfig();
-    if (props.focusModelId && res.models.some((m) => m.id === props.focusModelId)) {
+    await loadConfig(silent);
+    if (!silent && props.focusModelId && res.models.some((m) => m.id === props.focusModelId)) {
       applyFocusModelIfPresent(props.focusModelId);
-    } else if (!selectedModelId.value && res.models.length > 0) {
+    } else if (selectedModelId.value && !res.models.some((m) => m.id === selectedModelId.value)) {
+      selectedModelId.value = null;
+    }
+    if (!selectedModelId.value && res.models.length > 0) {
       const preferred =
         res.models.find((m) => m.id === config.value.defaultVisionModel) || res.models[0];
       selectedModelId.value = preferred.id;
       syncReasoningEffortForModel(preferred.id);
     }
-    if (forceRefresh && res.ok) {
+    if (forceRefresh && !silent && res.ok) {
       notify(`已同步 ${res.totalCount} 个模型（多模态 ${res.multimodalCount} · 纯文本 ${res.textOnlyCount}）`);
     }
   } finally {
@@ -729,15 +756,19 @@ async function saveAndSyncConfig() {
   savingConfig.value = true;
   try {
     const saved = await runWithErrorToast(notify, () =>
-      window.myvibe.saveAiConfig({
-        preset: configDraft.baseUrl.includes(":3425") ? "magpie" : "openai-compatible",
-        baseUrl: configDraft.baseUrl,
-        apiKey: configDraft.apiKey
-      })
+      window.myvibe.saveAiConfig(
+        toIpcPlain({
+          preset: configDraft.baseUrl.includes(":3425") ? ("magpie" as const) : ("openai-compatible" as const),
+          baseUrl: configDraft.baseUrl,
+          apiKey: configDraft.apiKey
+        })
+      )
     );
     if (!saved) return;
     config.value = saved;
     configExpanded.value = false;
+    // 端点变更后旧目录作废，强制重拉并写回共享缓存
+    invalidateGatewayCatalog();
     await loadCatalog(true);
   } finally {
     savingConfig.value = false;
@@ -1036,8 +1067,21 @@ watch(
   { immediate: true }
 );
 
+// 首次挂载时 onActivated 紧随 onMounted 触发，跳过以免重复拉取
+let skipFirstActivation = true;
+
 onMounted(() => {
   void loadCatalog(false);
+});
+
+// KeepAlive 回到本页：静默刷新配置与目录，不清空检索词 / 实测输入 / 对话
+onActivated(() => {
+  if (skipFirstActivation) {
+    skipFirstActivation = false;
+    return;
+  }
+  if (loading.value || savingConfig.value) return;
+  void loadCatalog(false, true);
 });
 
 onBeforeUnmount(() => {

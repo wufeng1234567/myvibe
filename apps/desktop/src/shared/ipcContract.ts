@@ -10,6 +10,7 @@ import type {
   ApplyBrickResult,
   BrickFileEntry,
   BrickMeta,
+  BrickOriginStatus,
   CompiledPersonaContext,
   CustomOpenerApp,
   DataRepoGitStatus,
@@ -35,6 +36,8 @@ import type {
   PublishBrickPayload,
   PublishBrickResult,
   RepoCandidateFileEntry,
+  RuleBackupDetail,
+  RuleSyncPreviewResult,
   SaveNotePayload,
   SaveNoteResult,
   SmartRelocateResult,
@@ -115,6 +118,9 @@ export const IPC_CHANNELS = {
   PERSONA_SAVE_PROJECT_RULE: "persona:saveProjectRule",
   PERSONA_TOGGLE_PROJECT_SYNC: "persona:toggleProjectSync",
   PERSONA_REVEAL_PROJECT_RULE: "persona:revealProjectRule",
+  PERSONA_READ_RULE_BACKUP: "persona:readRuleBackup",
+  PERSONA_PREVIEW_RULE_SYNC: "persona:previewRuleSync",
+  PERSONA_LIST_ALL_PROJECT_RULES: "persona:listAllProjectRules",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -129,6 +135,8 @@ export const IPC_CHANNELS = {
   BRICKS_APPLY_TO_DIR: "bricks:applyToDir",
   BRICKS_LIST_REPO_FILES: "bricks:listRepoFiles",
   BRICKS_READ_REPO_FILES: "bricks:readRepoFiles",
+  BRICKS_ORIGIN_STATUS: "bricks:originStatus",
+  BRICKS_PULL_FROM_ORIGIN: "bricks:pullFromOrigin",
   NOTES_LIST: "notes:list",
   NOTES_GET: "notes:get",
   NOTES_SAVE: "notes:save",
@@ -472,6 +480,18 @@ export interface IpcContract {
     args: [repoPath: string, fileKey: ProjectRuleFileKey];
     result: boolean;
   };
+  [IPC_CHANNELS.PERSONA_READ_RULE_BACKUP]: {
+    args: [payload: { backupId: string; agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey }];
+    result: RuleBackupDetail;
+  };
+  [IPC_CHANNELS.PERSONA_PREVIEW_RULE_SYNC]: {
+    args: [payload: { agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey; enabled: boolean }];
+    result: RuleSyncPreviewResult;
+  };
+  [IPC_CHANNELS.PERSONA_LIST_ALL_PROJECT_RULES]: {
+    args: [];
+    result: ProjectAgentRuleEntry[];
+  };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];
     result: string[];
@@ -527,6 +547,14 @@ export interface IpcContract {
   [IPC_CHANNELS.BRICKS_READ_REPO_FILES]: {
     args: [payload: { repoPath: string; relPaths: string[] }];
     result: BrickFileEntry[];
+  };
+  [IPC_CHANNELS.BRICKS_ORIGIN_STATUS]: {
+    args: [brickId: string];
+    result: BrickOriginStatus;
+  };
+  [IPC_CHANNELS.BRICKS_PULL_FROM_ORIGIN]: {
+    args: [payload: { brickId: string; allowSensitive?: boolean }];
+    result: PublishBrickResult;
   };
   [IPC_CHANNELS.NOTES_LIST]: {
     args: [opts?: { query?: string; topic?: string }];

@@ -186,8 +186,8 @@
             tabindex="0"
             class="item-card agent-list-card"
             :class="{ selected: selectedId === entry.id }"
-            @click="selectAgent(entry.id)"
-            @keydown.enter.prevent="selectAgent(entry.id)"
+            @click="selectAgent(entry.id, false, true)"
+            @keydown.enter.prevent="selectAgent(entry.id, false, true)"
           >
             <div class="agent-card-row">
               <div class="agent-icon-frame">
@@ -239,13 +239,14 @@
           <div
             v-else
             v-for="entry in filteredProjectEntries"
+            :id="`project-card-${entry.fileKey}`"
             :key="entry.fileKey"
             role="button"
             tabindex="0"
             class="item-card agent-list-card"
             :class="{ selected: selectedProjectFileKey === entry.fileKey }"
-            @click="selectProjectFile(entry.fileKey)"
-            @keydown.enter.prevent="selectProjectFile(entry.fileKey)"
+            @click="selectProjectFile(entry.fileKey, true)"
+            @keydown.enter.prevent="selectProjectFile(entry.fileKey, true)"
           >
             <div class="agent-card-row">
               <div class="agent-icon-frame">
@@ -369,14 +370,25 @@
                         {{ bk.previewSnippet || '(空内容)' }}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      class="history-restore-btn"
-                      :disabled="restoringBackupId === bk.backupId"
-                      @click="restoreBackup(bk.backupId)"
-                    >
-                      {{ restoringBackupId === bk.backupId ? '恢复中' : '恢复' }}
-                    </button>
+                    <div class="history-item-actions">
+                      <button
+                        type="button"
+                        class="history-restore-btn"
+                        :disabled="diffLoading || restoringBackupId === bk.backupId"
+                        data-tip="对比当前内容与该快照的差异"
+                        @click="openBackupDiff(bk)"
+                      >
+                        对比
+                      </button>
+                      <button
+                        type="button"
+                        class="history-restore-btn"
+                        :disabled="restoringBackupId === bk.backupId"
+                        @click="restoreBackup(bk.backupId)"
+                      >
+                        {{ restoringBackupId === bk.backupId ? '恢复中' : '恢复' }}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -397,10 +409,22 @@
                 :class="{ 'is-sync-active': activeMeta.syncEnabled }"
                 :disabled="togglingSync"
                 data-tip="自动将常驻画像热同步至该文件，保留原有内容"
-                @click="toggleSync"
+                @click="toggleSync()"
               >
                 <LineIcon v-if="activeMeta.syncEnabled" name="check" :size="13" />
                 <span>{{ activeMeta.syncEnabled ? '已同步画像' : '同步画像' }}</span>
+              </button>
+              <button
+                v-if="activeMeta.syncSupported"
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'is-history-open': diffOverlay?.mode === 'sync' }"
+                :disabled="diffLoading || togglingSync"
+                data-tip="对比同步画像前后的文件内容差异"
+                @click="openSyncPreview"
+              >
+                <LineIcon name="eye" :size="13" />
+                <span>变更预览</span>
               </button>
               <button
                 v-if="activeMeta.editable"
@@ -457,7 +481,31 @@
 
         <!-- 正文与编辑器全高舞台 -->
         <div class="agent-stage">
-          <div v-if="editing" class="agent-editor-wrap">
+          <div v-if="diffOverlay" class="detail-scroll agent-diff-stage">
+            <InlineDiffViewer
+              :title="diffOverlay.title"
+              :subtitle="diffOverlay.subtitle"
+              :before-text="diffOverlay.beforeText"
+              :after-text="diffOverlay.afterText"
+              before-label="当前磁盘内容"
+              :after-label="diffAfterLabel"
+              max-height="calc(100vh - 340px)"
+            >
+              <template #actions>
+                <button type="button" class="btn btn-sm" :disabled="diffApplying" @click="diffOverlay = null">取消</button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  :disabled="diffApplying"
+                  @click="confirmDiffOverlay"
+                >
+                  {{ diffApplying ? '处理中…' : diffConfirmLabel }}
+                </button>
+              </template>
+            </InlineDiffViewer>
+          </div>
+
+          <div v-else-if="editing" class="agent-editor-wrap">
             <textarea
               ref="editorRef"
               v-model="editBuffer"
@@ -511,7 +559,7 @@
                 type="button"
                 class="btn btn-sm"
                 :disabled="togglingSync"
-                @click="toggleSync"
+                @click="toggleSync()"
               >
                 <span>同步画像自动生成</span>
               </button>
@@ -531,7 +579,7 @@
                 type="button"
                 class="btn btn-sm"
                 :disabled="togglingSync"
-                @click="toggleSync"
+                @click="toggleSync()"
               >
                 <span>{{ activeMeta.syncEnabled ? '刷新画像同步' : '同步画像' }}</span>
               </button>
@@ -633,6 +681,7 @@ import type {
   ProjectRuleFileKey
 } from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { getBuiltinAgentIconDataUrl } from "../utils/agentBrandMarks.js";
 import {
   getCachedAgentContent,
@@ -646,6 +695,8 @@ import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatFileSize } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import { recordRecentVisit, warmAllProjectRules } from "../utils/workbenchSwrStore.js";
+import InlineDiffViewer from "./common/InlineDiffViewer.vue";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
@@ -696,6 +747,7 @@ function persistRepoPath(repoPath: string) {
 const props = defineProps<{
   focusAgentId?: string | null;
   focusSeq?: number;
+  focusProjectJump?: { repoPath: string; fileKey: ProjectRuleFileKey; seq: number } | null;
 }>();
 
 const emit = defineEmits<{
@@ -758,6 +810,34 @@ const backups = ref<AgentRuleBackupEntry[]>([]);
 const historyPopoverOpen = ref(false);
 const restoringBackupId = ref("");
 const historyWrapRef = ref<HTMLElement | null>(null);
+
+// 规则 Diff 预览（历史快照对比 / 同步画像变更预览）
+interface RuleDiffOverlay {
+  mode: "backup" | "sync";
+  title: string;
+  subtitle: string;
+  beforeText: string;
+  afterText: string;
+  backupId?: string;
+  syncEnabledNext?: boolean;
+}
+const diffOverlay = ref<RuleDiffOverlay | null>(null);
+const diffLoading = ref(false);
+const diffApplying = ref(false);
+
+const diffAfterLabel = computed(() => {
+  const o = diffOverlay.value;
+  if (!o) return "";
+  if (o.mode === "backup") return "历史快照";
+  return o.syncEnabledNext === false ? "移除后内容" : "同步后内容";
+});
+
+const diffConfirmLabel = computed(() => {
+  const o = diffOverlay.value;
+  if (!o) return "";
+  if (o.mode === "backup") return "确认恢复此版本";
+  return o.syncEnabledNext === false ? "确认移除同步块" : "确认应用同步";
+});
 
 let pathCopyTimer: number | undefined;
 let contentCopyTimer: number | undefined;
@@ -843,6 +923,7 @@ const activeMeta = computed(() => {
       fileExists: entry.fileExists,
       syncSupported: entry.syncSupported,
       syncEnabled: entry.syncEnabled,
+      hasSyncedBlock: entry.hasSyncedBlock,
       fileName: entry.fileName,
       filePath: entry.filePath,
       sizeBytes: entry.sizeBytes
@@ -859,6 +940,7 @@ const activeMeta = computed(() => {
     fileExists: entry.fileExists,
     syncSupported: true,
     syncEnabled: entry.syncEnabled,
+    hasSyncedBlock: entry.hasSyncedBlock,
     fileName: entry.fileName,
     filePath: entry.filePath,
     sizeBytes: entry.sizeBytes
@@ -1189,7 +1271,7 @@ async function submitWebRepoPath() {
   await selectRepo(dir);
 }
 
-async function selectAgent(agentId: string, forceRead = false) {
+async function selectAgent(agentId: string, forceRead = false, record = false) {
   editing.value = false;
   historyPopoverOpen.value = false;
   selectedId.value = agentId;
@@ -1217,6 +1299,16 @@ async function selectAgent(agentId: string, forceRead = false) {
       content.value = detail.content;
       editBuffer.value = detail.content;
     }
+    if (record && selectedId.value === agentId) {
+      recordRecentVisit({
+        uid: `agent:${detail.entry.id}`,
+        kind: "agent",
+        id: detail.entry.id,
+        title: detail.entry.name,
+        sub: detail.entry.filePath,
+        badge: detail.entry.syncEnabled ? "已同步" : detail.entry.fileName
+      });
+    }
   } finally {
     if (selectedId.value === agentId) {
       detailLoading.value = false;
@@ -1224,7 +1316,7 @@ async function selectAgent(agentId: string, forceRead = false) {
   }
 }
 
-async function selectProjectFile(fileKey: ProjectRuleFileKey) {
+async function selectProjectFile(fileKey: ProjectRuleFileKey, record = false) {
   const repoPath = selectedRepoPath.value;
   if (!repoPath) return;
   editing.value = false;
@@ -1252,6 +1344,9 @@ async function selectProjectFile(fileKey: ProjectRuleFileKey) {
       content.value = detail.content;
       editBuffer.value = detail.content;
     }
+    if (record && selectedRepoPath.value === repoPath && selectedProjectFileKey.value === fileKey) {
+      recordProjectRuleVisit(detail.entry);
+    }
   } finally {
     if (selectedProjectFileKey.value === fileKey) {
       detailLoading.value = false;
@@ -1259,9 +1354,28 @@ async function selectProjectFile(fileKey: ProjectRuleFileKey) {
   }
 }
 
+function recordProjectRuleVisit(entry: ProjectAgentRuleEntry) {
+  recordRecentVisit({
+    uid: `project-rule:${entry.repoPath}::${entry.fileKey}`,
+    kind: "project-rule",
+    id: entry.fileKey,
+    title: entry.fileKey,
+    sub: `${entry.repoName} · ${formatCompactPath(entry.filePath)}`,
+    badge: projectStatusLabel(entry),
+    repoPath: entry.repoPath,
+    fileKey: entry.fileKey
+  });
+}
+
+/** 项目规则变更后静默刷新全局项目规则索引，保证 Ctrl+K 检索不过期 */
+function refreshProjectRuleIndex() {
+  void warmAllProjectRules({ forceRefresh: true }).catch(() => {});
+}
+
 function startEdit() {
   if (!activeMeta.value?.editable) return;
   historyPopoverOpen.value = false;
+  diffOverlay.value = null;
   editBuffer.value = content.value;
   editing.value = true;
   void nextTick(() => {
@@ -1324,6 +1438,7 @@ async function saveRule() {
       e.fileKey === detail.entry.fileKey ? detail.entry : e
     );
     emit("refresh-status");
+    refreshProjectRuleIndex();
     void loadBackups();
     notify(`已保存：${detail.entry.fileKey}`);
   } finally {
@@ -1331,12 +1446,12 @@ async function saveRule() {
   }
 }
 
-async function toggleSync() {
+async function toggleSync(forceEnabled?: boolean) {
   const meta = activeMeta.value;
   if (!meta?.syncSupported || togglingSync.value) return;
   togglingSync.value = true;
   try {
-    const nextEnabled = !meta.syncEnabled;
+    const nextEnabled = typeof forceEnabled === "boolean" ? forceEnabled : !meta.syncEnabled;
     if (scopeMode.value === "global") {
       const target = selectedEntry.value;
       if (!target) return;
@@ -1352,6 +1467,7 @@ async function toggleSync() {
       entries.value = res.entries;
       content.value = res.detail.content;
       editBuffer.value = res.detail.content;
+      diffOverlay.value = null;
       updateCachedAgentEntry(res.detail.entry);
       setCachedAgentContent(res.detail.entry.id, res.detail.content);
       emit("catalog-updated", installedCount.value);
@@ -1376,7 +1492,9 @@ async function toggleSync() {
     projectEntries.value = res.entries;
     content.value = res.detail.content;
     editBuffer.value = res.detail.content;
+    diffOverlay.value = null;
     emit("refresh-status");
+    refreshProjectRuleIndex();
     void loadBackups();
     notify(
       nextEnabled
@@ -1408,6 +1526,7 @@ async function restoreBackup(backupId: string) {
       editBuffer.value = res.content;
       backups.value = res.backups;
       historyPopoverOpen.value = false;
+      diffOverlay.value = null;
       setCachedAgentContent(target.id, res.content);
       const list = await warmAgentRulesStore({ forceRefresh: true }).catch(() => null);
       if (list) {
@@ -1435,6 +1554,7 @@ async function restoreBackup(backupId: string) {
     editBuffer.value = res.content;
     backups.value = res.backups;
     historyPopoverOpen.value = false;
+    diffOverlay.value = null;
     const list = await window.myvibe
       .listProjectRuleFiles(selectedRepoPath.value)
       .catch(() => null);
@@ -1442,9 +1562,95 @@ async function restoreBackup(backupId: string) {
       projectEntries.value = list;
     }
     emit("refresh-status");
+    refreshProjectRuleIndex();
     notify("已恢复历史备份");
   } finally {
     restoringBackupId.value = "";
+  }
+}
+
+/** 当前选中规则文件的 IPC 目标（全局按 agentId，项目按 repoPath + fileKey） */
+function currentRuleTarget():
+  | { agentId: string }
+  | { repoPath: string; fileKey: ProjectRuleFileKey }
+  | null {
+  if (scopeMode.value === "global") {
+    return selectedEntry.value ? { agentId: selectedEntry.value.id } : null;
+  }
+  if (!selectedRepoPath.value || !selectedProjectEntry.value) return null;
+  return { repoPath: selectedRepoPath.value, fileKey: selectedProjectEntry.value.fileKey };
+}
+
+function ruleTargetKey(): string {
+  return scopeMode.value === "global"
+    ? `g:${selectedId.value}`
+    : `p:${selectedRepoPath.value}::${selectedProjectFileKey.value}`;
+}
+
+async function openBackupDiff(bk: AgentRuleBackupEntry) {
+  const target = currentRuleTarget();
+  if (!target || diffLoading.value) return;
+  const key = ruleTargetKey();
+  diffLoading.value = true;
+  try {
+    const detail = await runWithErrorToast(notify, () =>
+      window.myvibe.readRuleBackup(toIpcPlain({ backupId: bk.backupId, ...target }))
+    );
+    if (!detail || ruleTargetKey() !== key) return;
+    historyPopoverOpen.value = false;
+    diffOverlay.value = {
+      mode: "backup",
+      title: `历史快照 ${formatBackupTime(bk.createdAt)}`,
+      subtitle: `${backupReasonLabel(bk.reason)} · ${formatFileSize(bk.sizeBytes)}`,
+      beforeText: content.value,
+      afterText: detail.content,
+      backupId: bk.backupId
+    };
+  } finally {
+    diffLoading.value = false;
+  }
+}
+
+async function openSyncPreview() {
+  const meta = activeMeta.value;
+  const target = currentRuleTarget();
+  if (!meta?.syncSupported || !target || diffLoading.value) return;
+  const key = ruleTargetKey();
+  // 已开启但同步块缺失时预览“重新应用”，否则预览当前开关的反向结果
+  const enabledNext = !meta.syncEnabled || !meta.hasSyncedBlock;
+  diffLoading.value = true;
+  try {
+    const res = await runWithErrorToast(notify, () =>
+      window.myvibe.previewRuleSync(toIpcPlain({ ...target, enabled: enabledNext }))
+    );
+    if (!res || ruleTargetKey() !== key) return;
+    historyPopoverOpen.value = false;
+    diffOverlay.value = {
+      mode: "sync",
+      title: enabledNext ? "同步常驻画像后的变更" : "移除同步块后的变更",
+      subtitle: meta.fileName,
+      beforeText: res.currentContent,
+      afterText: res.nextContent,
+      syncEnabledNext: enabledNext
+    };
+  } finally {
+    diffLoading.value = false;
+  }
+}
+
+async function confirmDiffOverlay() {
+  const overlay = diffOverlay.value;
+  if (!overlay || diffApplying.value) return;
+  diffApplying.value = true;
+  try {
+    // 成功后由 restoreBackup / toggleSync 自行清除 diffOverlay；失败时保留预览便于重试
+    if (overlay.mode === "backup" && overlay.backupId) {
+      await restoreBackup(overlay.backupId);
+    } else if (overlay.mode === "sync") {
+      await toggleSync(overlay.syncEnabledNext ?? true);
+    }
+  } finally {
+    diffApplying.value = false;
   }
 }
 
@@ -1536,6 +1742,11 @@ function onKeyDown(e: KeyboardEvent) {
       historyPopoverOpen.value = false;
       return;
     }
+    if (diffOverlay.value && !diffApplying.value) {
+      e.preventDefault();
+      diffOverlay.value = null;
+      return;
+    }
     if (repoPopoverOpen.value) {
       e.preventDefault();
       repoPopoverOpen.value = false;
@@ -1575,7 +1786,7 @@ watch(
       ) {
         filterMode.value = "installed";
       }
-      await selectAgent(targetId);
+      await selectAgent(targetId, false, true);
       await nextTick();
       document
         .getElementById(`agent-card-${targetId}`)
@@ -1585,9 +1796,60 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => {
+// 切换范围 / 仓库 / 文件 / 进入编辑时关闭 Diff 预览
+watch([scopeMode, selectedId, selectedRepoPath, selectedProjectFileKey, editing], () => {
+  diffOverlay.value = null;
+});
+
+// 全局检索跳转到指定项目规则文件
+watch(
+  () => props.focusProjectJump?.seq,
+  async () => {
+    const jump = props.focusProjectJump;
+    if (!jump) return;
+    if (scopeMode.value !== "project") {
+      scopeMode.value = "project";
+      persistScope("project");
+    }
+    editing.value = false;
+    repoPopoverOpen.value = false;
+    const repoChanged = selectedRepoPath.value !== jump.repoPath;
+    if (repoChanged) {
+      selectedRepoPath.value = jump.repoPath;
+      persistRepoPath(jump.repoPath);
+      projectEntries.value = [];
+      content.value = "";
+      editBuffer.value = "";
+      backups.value = [];
+    }
+    selectedProjectFileKey.value = jump.fileKey;
+    if (localGitRepos.value.length === 0) void loadLocalRepos(false);
+    if (repoChanged || projectEntries.value.length === 0) {
+      await loadProjectEntries(jump.repoPath, true);
+      const hit = projectEntries.value.find((e) => e.fileKey === jump.fileKey);
+      if (hit) recordProjectRuleVisit(hit);
+    } else {
+      await selectProjectFile(jump.fileKey, true);
+    }
+    await nextTick();
+    document
+      .getElementById(`project-card-${jump.fileKey}`)
+      ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  },
+  { immediate: true }
+);
+
+/** 仅在本页处于激活态时监听全局键盘 / 点击（KeepAlive 缓存页不抢事件） */
+useActiveDomListeners(() => {
   window.addEventListener("keydown", onKeyDown);
   document.addEventListener("mousedown", onDocumentPointerDown);
+  return () => {
+    window.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("mousedown", onDocumentPointerDown);
+  };
+});
+
+onMounted(() => {
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
     if (editing.value) return;
     if (scopeMode.value === "global") {
@@ -1605,8 +1867,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (pathCopyTimer) window.clearTimeout(pathCopyTimer);
   if (contentCopyTimer) window.clearTimeout(contentCopyTimer);
-  window.removeEventListener("keydown", onKeyDown);
-  document.removeEventListener("mousedown", onDocumentPointerDown);
   stopPersonaWatch?.();
 });
 </script>
@@ -2026,6 +2286,18 @@ onBeforeUnmount(() => {
   background: var(--btn-ink);
   border-color: var(--btn-ink);
   color: #ffffff;
+}
+
+.history-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.agent-diff-stage {
+  display: flex;
+  flex-direction: column;
 }
 
 .history-restore-btn:disabled {

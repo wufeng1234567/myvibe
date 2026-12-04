@@ -31,7 +31,17 @@
       </div>
 
       <div class="list-scroll">
-        <div v-if="notes.length === 0" class="empty-state">
+        <template v-if="listLoading && notes.length === 0">
+          <div v-for="n in 5" :key="`sk-${n}`" class="item-card agent-skeleton-card" aria-hidden="true">
+            <div class="card-top">
+              <div class="mv-sk mv-sk-title" :style="{ width: n % 2 === 0 ? '46%' : '60%' }" />
+              <div class="mv-sk mv-sk-pill" />
+            </div>
+            <div class="mv-sk mv-sk-path" :style="{ width: n % 3 === 0 ? '52%' : '40%' }" />
+            <div class="mv-sk mv-sk-path" :style="{ width: n % 2 === 0 ? '86%' : '74%' }" />
+          </div>
+        </template>
+        <div v-else-if="notes.length === 0" class="empty-state">
           <div class="empty-icon-well"><LineIcon name="book" :size="22" /></div>
           <div>暂无匹配的经验笔记</div>
         </div>
@@ -292,11 +302,13 @@
  * 支持实时检索、专题过滤、完整保留关联元数据，以及敏感信息软警告放行保存。
  */
 import type { NoteMeta, NoteTopic, SensitiveWarning } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatNoteTopic, formatSecurityRule } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import { getCachedNotes, recordRecentVisit, setCachedNotes } from "../utils/workbenchSwrStore.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 import type { NoteDraftSeed } from "./VaultView.vue";
@@ -318,7 +330,8 @@ const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 const query = ref("");
 const isComposing = ref(false);
 const topic = ref("");
-const notes = ref<NoteMeta[]>([]);
+const notes = ref<NoteMeta[]>(getCachedNotes() ?? []);
+const listLoading = ref(notes.value.length === 0);
 const selectedId = ref<string | null>(null);
 const detail = ref<{ meta: NoteMeta; content: string; filePath: string } | null>(null);
 const editing = ref(false);
@@ -475,6 +488,7 @@ async function copyNoteMarkdown() {
 }
 
 async function reload() {
+  listLoading.value = true;
   const res = await runWithErrorToast(notify, () =>
     window.myvibe.listNotes(
       toIpcPlain({
@@ -483,7 +497,11 @@ async function reload() {
       })
     )
   );
-  if (res) notes.value = res;
+  listLoading.value = false;
+  if (res) {
+    notes.value = res;
+    if (!query.value.trim() && !topic.value) setCachedNotes(res);
+  }
 }
 
 function setTopic(next: string) {
@@ -496,7 +514,17 @@ async function selectNote(id: string) {
   aiSeedBaseline = "";
   selectedId.value = id;
   const res = await runWithErrorToast(notify, () => window.myvibe.getNote(id));
-  if (res) detail.value = res;
+  if (res) {
+    detail.value = res;
+    recordRecentVisit({
+      uid: `note:${res.meta.id}`,
+      kind: "note",
+      id: res.meta.id,
+      title: res.meta.title || res.meta.id,
+      sub: res.meta.summary || res.meta.id,
+      badge: formatNoteTopic(res.meta.topic)
+    });
+  }
 }
 
 function syncExtraMetaExpansion() {
@@ -641,13 +669,28 @@ function onNoteKeyDown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+/** 仅在本页处于激活态时响应 Ctrl+S（KeepAlive 缓存页不抢键盘） */
+useActiveDomListeners(() => {
   window.addEventListener("keydown", onNoteKeyDown);
+  return () => window.removeEventListener("keydown", onNoteKeyDown);
+});
+
+let firstActivation = true;
+
+onMounted(() => {
   void reload();
 });
 
+/** 回到本页：编辑中保持未保存内容不动，否则静默刷新列表 */
+onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
+  if (!editing.value) void reload();
+});
+
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onNoteKeyDown);
   if (searchTimer) window.clearTimeout(searchTimer);
   if (copyTimer) window.clearTimeout(copyTimer);
 });

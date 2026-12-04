@@ -103,6 +103,9 @@ export function ensureBrowserBridge(): void {
     upsertPersonaRule: (payload) => postBridge(IPC_CHANNELS.PERSONA_UPSERT_RULE, payload),
     listRuleBackups: (target) => postBridge(IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS, target),
     restoreRuleBackup: (payload) => postBridge(IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP, payload),
+    readRuleBackup: (payload) => postBridge(IPC_CHANNELS.PERSONA_READ_RULE_BACKUP, payload),
+    previewRuleSync: (payload) => postBridge(IPC_CHANNELS.PERSONA_PREVIEW_RULE_SYNC, payload),
+    listAllProjectRuleFiles: () => postBridge(IPC_CHANNELS.PERSONA_LIST_ALL_PROJECT_RULES),
     listProjectRuleFiles: (repoPath) =>
       postBridge(IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES, repoPath),
     readProjectRuleFile: (repoPath, fileKey) =>
@@ -140,6 +143,8 @@ export function ensureBrowserBridge(): void {
     getBrick: (id, includeFiles = true) => postBridge(IPC_CHANNELS.BRICKS_GET, id, includeFiles),
     publishBrick: (...args) => postBridge(IPC_CHANNELS.BRICKS_PUBLISH, ...args),
     deleteBrick: (id) => postBridge(IPC_CHANNELS.BRICKS_DELETE, id),
+    getBrickOriginStatus: (brickId) => postBridge(IPC_CHANNELS.BRICKS_ORIGIN_STATUS, brickId),
+    pullBrickFromOrigin: (payload) => postBridge(IPC_CHANNELS.BRICKS_PULL_FROM_ORIGIN, payload),
     applyBrickToDir: (...args) => postBridge(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, ...args),
     listRepoFiles: (payload) => postBridge(IPC_CHANNELS.BRICKS_LIST_REPO_FILES, payload),
     readRepoFiles: (payload) => postBridge(IPC_CHANNELS.BRICKS_READ_REPO_FILES, payload),

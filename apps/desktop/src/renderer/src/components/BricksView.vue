@@ -44,7 +44,17 @@
       </div>
 
       <div class="list-scroll">
-        <div v-if="bricks.length === 0" class="empty-state">
+        <template v-if="listLoading && bricks.length === 0">
+          <div v-for="n in 5" :key="`sk-${n}`" class="item-card agent-skeleton-card" aria-hidden="true">
+            <div class="card-top">
+              <div class="mv-sk mv-sk-title" :style="{ width: n % 2 === 0 ? '44%' : '58%' }" />
+              <div class="mv-sk mv-sk-pill" />
+            </div>
+            <div class="mv-sk mv-sk-path" :style="{ width: n % 3 === 0 ? '62%' : '48%' }" />
+            <div class="mv-sk mv-sk-path" :style="{ width: n % 2 === 0 ? '84%' : '72%' }" />
+          </div>
+        </template>
+        <div v-else-if="bricks.length === 0" class="empty-state">
           <div class="empty-icon-well"><LineIcon name="blocks" :size="22" /></div>
           <div>暂无匹配的代码轮子</div>
         </div>
@@ -334,6 +344,18 @@
               <div class="detail-title">
                 <span>{{ detail.meta.title }}</span>
                 <span class="badge">v{{ detail.meta.version }}</span>
+                <template v-if="originStatus?.linked">
+                  <span
+                    v-if="originStatus.hasDrift"
+                    class="badge warn"
+                    :data-tip="`来源：${originStatus.repoName || originStatus.repoPath || ''}`"
+                  >
+                    源项目有更新 ({{ originDriftCount }})
+                  </span>
+                  <span v-else class="badge" :data-tip="`来源：${originStatus.repoName || originStatus.repoPath || ''}`">
+                    源仓已同步
+                  </span>
+                </template>
               </div>
               <div class="detail-sub" :title="`${detail.meta.id} · ${detail.meta.summary}`">
                 {{ detail.meta.id }} · {{ detail.meta.summary }}
@@ -341,6 +363,17 @@
             </div>
           </div>
           <div class="detail-header-actions">
+            <button
+              v-if="originStatus?.linked && originStatus.hasDrift"
+              type="button"
+              class="btn btn-sm btn-warn"
+              :class="{ 'is-active-tool': originCompareOpen }"
+              data-tip="查看源仓库代码改动并一键同步"
+              @click="originCompareOpen = !originCompareOpen"
+            >
+              <LineIcon name="git-branch" :size="14" />
+              <span>对比源项目</span>
+            </button>
             <div ref="deliverPopoverWrapRef" class="persona-repo-anchor">
               <button
                 type="button"
@@ -396,7 +429,44 @@
           </div>
         </div>
 
-        <div class="detail-scroll">
+        <div v-if="originCompareOpen && originStatus?.linked && originStatus.hasDrift" class="detail-scroll">
+          <div class="origin-compare">
+            <div class="origin-compare-bar">
+              <div class="origin-compare-info">
+                <span class="origin-compare-title">源项目改动</span>
+                <span class="origin-compare-sub" :title="originStatus.repoPath">{{ originStatus.repoName || originStatus.repoPath }}</span>
+              </div>
+              <div class="origin-compare-actions">
+                <button type="button" class="btn btn-sm" @click="originCompareOpen = false">收起对比</button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  :disabled="originPulling || originStatus.changedFiles.length === 0"
+                  data-tip="用源项目最新代码覆盖并升版"
+                  @click="pullFromOrigin(false)"
+                >
+                  {{ originPulling ? '同步中…' : '同步并升版' }}
+                </button>
+              </div>
+            </div>
+            <InlineDiffViewer
+              v-for="f in originStatus.changedFiles"
+              :key="f.brickPath"
+              :title="f.brickPath"
+              :subtitle="f.repoRelPath"
+              :before-text="f.brickContent"
+              :after-text="f.repoContent"
+              before-label="当前轮子"
+              after-label="源项目最新"
+              max-height="320px"
+            />
+            <div v-if="originStatus.missingRepoFiles.length > 0" class="alert-box warn origin-missing">
+              <div class="origin-missing-title">源项目中已不存在 ({{ originStatus.missingRepoFiles.length }})</div>
+              <div v-for="mp in originStatus.missingRepoFiles" :key="mp" class="origin-missing-path">{{ mp }}</div>
+            </div>
+          </div>
+        </div>
+        <div v-else class="detail-scroll">
           <div class="prose-wrap">
             <div v-if="detail.meta.hasSensitiveHint" class="alert-box warn">
               该代码轮子在本地保存时触发了敏感信息软警告（本地允许留存，对外分享或推外部 Git 时将亮红灯提醒）。
@@ -470,8 +540,12 @@
           本地开发调试可确认后继续保存（将自动标记为“对外导出前需处理”）。确认仍保存到本地吗？
         </div>
         <div style="display: flex; justify-content: flex-end; gap: 8px">
-          <button type="button" class="btn" @click="pendingWarnings = []">返回脱敏</button>
-          <button type="button" class="btn btn-warn" @click="submitBrick(true)">确认仍保存到本地</button>
+          <button type="button" class="btn" @click="pendingWarnings = []">
+            {{ pendingAction === 'pull' ? '取消同步' : '返回脱敏' }}
+          </button>
+          <button type="button" class="btn btn-warn" @click="confirmPendingWarnings">
+            {{ pendingAction === 'pull' ? '确认仍同步' : '确认仍保存到本地' }}
+          </button>
         </div>
       </div>
     </div>
@@ -506,16 +580,21 @@
 import type {
   BrickFileEntry,
   BrickMeta,
+  BrickOriginFileLink,
+  BrickOriginStatus,
   DiscoveredGitRepo,
   NoteMeta,
   RepoCandidateFileEntry,
   SensitiveWarning
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatFileSize, formatSecurityRule } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
+import { getCachedBricks, recordRecentVisit, setCachedBricks } from "../utils/workbenchSwrStore.js";
+import InlineDiffViewer from "./common/InlineDiffViewer.vue";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 
@@ -536,12 +615,19 @@ const query = ref("");
 const isComposing = ref(false);
 const category = ref("");
 const knownCategories = ref<Array<{ key: string; label: string }>>([]);
-const bricks = ref<BrickMeta[]>([]);
+const bricks = ref<BrickMeta[]>(getCachedBricks() ?? []);
+const listLoading = ref(bricks.value.length === 0);
 const allNotes = ref<NoteMeta[]>([]);
 const selectedId = ref<string | null>(null);
 const detail = ref<{ meta: BrickMeta; brickMd: string; files: BrickFileEntry[] } | null>(null);
 const creating = ref(false);
 const pendingWarnings = ref<SensitiveWarning[]>([]);
+const pendingAction = ref<"submit" | "pull">("submit");
+/** 从本机项目导入时记录的 积木文件 → 源仓相对路径 映射，保存时随 publishBrick 一并登记 */
+const originDraft = ref<{ repoPath: string; files: BrickOriginFileLink[] } | null>(null);
+const originStatus = ref<BrickOriginStatus | null>(null);
+const originCompareOpen = ref(false);
+const originPulling = ref(false);
 const activeFileIdx = ref(0);
 const viewFileTab = ref("__all__");
 const brickMdMode = ref<"edit" | "split">("edit");
@@ -603,6 +689,11 @@ const filteredExtractFiles = computed(() => {
   if (!q) return extractRepoFiles.value;
   return extractRepoFiles.value.filter((f) => f.path.toLowerCase().includes(q));
 });
+const originDriftCount = computed(() => {
+  const s = originStatus.value;
+  if (!s) return 0;
+  return s.changedFiles.length > 0 ? s.changedFiles.length : s.missingRepoFiles.length;
+});
 const referencingNotes = computed(() => {
   if (!detail.value) return [];
   const bid = detail.value.meta.id;
@@ -619,6 +710,8 @@ function splitList(raw: string): string[] {
 function clearSelection() {
   detail.value = null;
   selectedId.value = null;
+  originStatus.value = null;
+  originCompareOpen.value = false;
   viewFileTab.value = "__all__";
 }
 
@@ -660,12 +753,15 @@ async function reloadNotesIndex() {
 async function reload() {
   const q = query.value.trim() || undefined;
   const c = category.value || undefined;
+  listLoading.value = true;
   const res = await runWithErrorToast(notify, () =>
     window.myvibe.listBricks({ query: q, category: c })
   );
+  listLoading.value = false;
   if (res) {
     bricks.value = res;
     if (!q && !c) {
+      setCachedBricks(res);
       const catMap = new Map<string, string>();
       for (const b of res) {
         if (b.category && !catMap.has(b.category)) {
@@ -682,6 +778,10 @@ async function selectBrick(id: string) {
   extractPanelOpen.value = false;
   deliverPopoverOpen.value = false;
   viewFileTab.value = "__all__";
+  if (selectedId.value !== id) {
+    originStatus.value = null;
+    originCompareOpen.value = false;
+  }
   selectedId.value = id;
   void reloadNotesIndex();
   const res = await runWithErrorToast(notify, () => window.myvibe.getBrick(id, true));
@@ -698,6 +798,64 @@ async function selectBrick(id: string) {
         : cat === "utils"
           ? "src/utils"
           : "src";
+    void loadOriginStatus(id);
+    recordRecentVisit({
+      uid: `brick:${res.meta.id}`,
+      kind: "brick",
+      id: res.meta.id,
+      title: res.meta.title || res.meta.name || res.meta.id,
+      sub: res.meta.summary || res.meta.id,
+      badge: `v${res.meta.version}`
+    });
+  }
+}
+
+/** 加载积木与本机源码仓的漂移状态（静默，失败不打扰） */
+async function loadOriginStatus(id: string) {
+  try {
+    const status = await window.myvibe.getBrickOriginStatus(id);
+    if (selectedId.value !== id) return;
+    originStatus.value = status;
+    if (!status.linked || !status.hasDrift) originCompareOpen.value = false;
+  } catch {
+    if (selectedId.value === id) originStatus.value = null;
+  }
+}
+
+async function pullFromOrigin(allowSensitive: boolean) {
+  if (!detail.value || originPulling.value) return;
+  const id = detail.value.meta.id;
+  pendingWarnings.value = [];
+  originPulling.value = true;
+  try {
+    const res = await runWithErrorToast(notify, () =>
+      window.myvibe.pullBrickFromOrigin(toIpcPlain({ brickId: id, allowSensitive }))
+    );
+    if (!res) return;
+    if (res.requiresConfirmation) {
+      pendingAction.value = "pull";
+      pendingWarnings.value = res.securityWarnings || [];
+      return;
+    }
+    if (!res.saved) {
+      notify("同步未生效，请重试", true);
+      return;
+    }
+    originCompareOpen.value = false;
+    await reload();
+    emit("refresh-status");
+    await selectBrick(id);
+    notify(res.version ? `已同步源项目并升级至 v${res.version}` : "已同步源项目最新代码");
+  } finally {
+    originPulling.value = false;
+  }
+}
+
+function confirmPendingWarnings() {
+  if (pendingAction.value === "pull") {
+    void pullFromOrigin(true);
+  } else {
+    void submitBrick(true);
   }
 }
 
@@ -714,6 +872,7 @@ function startNew() {
   activeFileIdx.value = 0;
   brickMdMode.value = "edit";
   resetExtractState();
+  originDraft.value = null;
   form.id = "";
   form.categoryLabel = "";
   form.title = "";
@@ -731,6 +890,14 @@ function editCurrent() {
   activeFileIdx.value = 0;
   brickMdMode.value = "edit";
   resetExtractState();
+  const linked = originStatus.value;
+  originDraft.value =
+    linked?.linked && linked.repoPath && linked.changedFiles.length > 0
+      ? {
+          repoPath: linked.repoPath,
+          files: linked.changedFiles.map((f) => ({ brickPath: f.brickPath, repoRelPath: f.repoRelPath }))
+        }
+      : null;
   const m = detail.value.meta;
   form.id = m.id;
   form.categoryLabel = m.categoryLabel || "";
@@ -859,6 +1026,19 @@ async function importSelectedRepoFiles() {
       form.files[0].path.trim() === "index.ts" &&
       form.files[0].content === "";
 
+    const importedLinks: BrickOriginFileLink[] = imported.map((f) => ({
+      brickPath: f.path,
+      repoRelPath: f.repoRelPath || f.path
+    }));
+    const prevDraft = originDraft.value;
+    const keepPrev = !isUntouchedPlaceholder && prevDraft !== null && prevDraft.repoPath === extractRepoPath.value;
+    const mergedLinks = new Map<string, BrickOriginFileLink>();
+    if (keepPrev && prevDraft) {
+      for (const link of prevDraft.files) mergedLinks.set(link.brickPath, link);
+    }
+    for (const link of importedLinks) mergedLinks.set(link.brickPath, link);
+    originDraft.value = { repoPath: extractRepoPath.value, files: [...mergedLinks.values()] };
+
     if (isUntouchedPlaceholder) {
       form.files = imported.map((f) => ({ path: f.path, content: f.content }));
       activeFileIdx.value = 0;
@@ -909,6 +1089,12 @@ function removeCurrentFileEntry() {
 
 async function submitBrick(allowSensitive: boolean) {
   pendingWarnings.value = [];
+  const filePaths = new Set(form.files.map((f) => f.path.trim()));
+  const originLinks = (originDraft.value?.files ?? []).filter((l) => filePaths.has(l.brickPath));
+  const origin =
+    originDraft.value && originLinks.length > 0
+      ? { repoPath: originDraft.value.repoPath, files: originLinks }
+      : undefined;
   const res = await runWithErrorToast(notify, () =>
     window.myvibe.publishBrick(
       toIpcPlain({
@@ -921,18 +1107,21 @@ async function submitBrick(allowSensitive: boolean) {
         tags: splitList(form.tagsText),
         brickMd: form.brickMd,
         files: form.files.map((f) => ({ path: f.path.trim(), content: f.content })),
-        allowSensitive
+        allowSensitive,
+        origin
       })
     )
   );
   if (!res) return;
 
   if (res.requiresConfirmation) {
+    pendingAction.value = "submit";
     pendingWarnings.value = res.securityWarnings || [];
     return;
   }
 
   creating.value = false;
+  originDraft.value = null;
   await reload();
   emit("refresh-status");
   if (res.id) await selectBrick(res.id);
@@ -1044,9 +1233,30 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => {
+/** 仅在本页处于激活态时监听全局事件（KeepAlive 缓存页不抢键盘/点击） */
+useActiveDomListeners(() => {
   document.addEventListener("mousedown", handleOutsideDeliverPopover, true);
   window.addEventListener("keydown", onBrickKeyDown);
+  return () => {
+    document.removeEventListener("mousedown", handleOutsideDeliverPopover, true);
+    window.removeEventListener("keydown", onBrickKeyDown);
+  };
+});
+
+let firstActivation = true;
+
+/** 回到本页：编辑中不动表单，否则静默刷新列表与当前来源状态 */
+onActivated(() => {
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
+  if (creating.value) return;
+  void reload();
+  if (selectedId.value) void loadOriginStatus(selectedId.value);
+});
+
+onMounted(() => {
   void reload();
   void reloadNotesIndex();
   void window.myvibe
@@ -1058,8 +1268,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  document.removeEventListener("mousedown", handleOutsideDeliverPopover, true);
-  window.removeEventListener("keydown", onBrickKeyDown);
   if (searchTimer) window.clearTimeout(searchTimer);
   if (copyTimer) window.clearTimeout(copyTimer);
 });
@@ -1286,5 +1494,66 @@ onBeforeUnmount(() => {
   .md-split-grid {
     grid-template-columns: 1fr;
   }
+}
+.origin-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 980px;
+}
+
+.origin-compare-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: -22px -28px 0;
+  padding: 10px 28px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border);
+}
+
+.origin-compare-info {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.origin-compare-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.origin-compare-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.origin-compare-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.origin-missing-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.origin-missing-path {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
 }
 </style>
