@@ -332,6 +332,23 @@ export function myvibeDevApiPlugin(): Plugin {
               return { ...res, entries, detail };
             },
             [IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE]: () => false,
+            [IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS]: (opts) =>
+              core.syncLocalAgentSessions(root, opts || {}),
+            [IPC_CHANNELS.PERSONA_UPSERT_RULE]: (payload) =>
+              core.upsertPersonaProfileRule(root, payload),
+            [IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS]: (target) =>
+              core.listRuleFileBackups(root, target),
+            [IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP]: (payload) =>
+              core.restoreRuleFileBackup(root, payload),
+            [IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES]: (repoPath) =>
+              core.listProjectAgentRuleFiles(root, repoPath),
+            [IPC_CHANNELS.PERSONA_READ_PROJECT_RULE]: (repoPath, fileKey) =>
+              core.readProjectAgentRuleFile(root, repoPath, fileKey),
+            [IPC_CHANNELS.PERSONA_SAVE_PROJECT_RULE]: (payload) =>
+              core.saveProjectAgentRuleFile(root, payload.repoPath, payload.fileKey, payload.content),
+            [IPC_CHANNELS.PERSONA_TOGGLE_PROJECT_SYNC]: (payload) =>
+              core.toggleProjectRuleSync(root, payload.repoPath, payload.fileKey, payload.enabled),
+            [IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE]: () => false,
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
             [IPC_CHANNELS.OPENERS_CACHED]: () => null,
@@ -353,12 +370,18 @@ export function myvibeDevApiPlugin(): Plugin {
             [IPC_CHANNELS.BRICKS_PUBLISH]: (payload) => core.publishBrick(root, payload),
             [IPC_CHANNELS.BRICKS_DELETE]: (id) => core.deleteBrick(root, id),
             [IPC_CHANNELS.BRICKS_APPLY_TO_DIR]: (payload) => core.applyBrickToDirectory(root, payload),
+            [IPC_CHANNELS.BRICKS_LIST_REPO_FILES]: (payload) =>
+              core.listRepoSourceFiles(root, payload.repoPath, payload.query),
+            [IPC_CHANNELS.BRICKS_READ_REPO_FILES]: (payload) =>
+              core.readRepoSourceFiles(root, payload.repoPath, payload.relPaths),
             [IPC_CHANNELS.NOTES_LIST]: (opts) => core.listNotes(root, opts || {}),
             [IPC_CHANNELS.NOTES_GET]: (id) => core.getNote(root, id),
             [IPC_CHANNELS.NOTES_SAVE]: (payload) => core.saveNote(root, payload),
             [IPC_CHANNELS.NOTES_DELETE]: (id) => core.deleteNote(root, id),
             [IPC_CHANNELS.BUNDLE_EXPORT]: (opts) => core.exportMyVibeBundle(root, opts),
             [IPC_CHANNELS.BUNDLE_IMPORT]: (srcDir) => core.importMyVibeBundle(root, srcDir),
+            [IPC_CHANNELS.DATA_REPO_GIT_STATUS]: () => core.getDataRepoGitStatus(root),
+            [IPC_CHANNELS.DATA_REPO_GIT_SYNC]: (opts) => core.syncDataRepoGit(root, opts || {}),
             [IPC_CHANNELS.WINDOW_POPUP_MENU]: () => false,
             [IPC_CHANNELS.SHELL_OPEN_ASSET]: (assetId: string) => {
               const info = core.getVaultAssetPath(root, assetId);

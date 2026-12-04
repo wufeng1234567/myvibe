@@ -99,6 +99,19 @@ export function ensureBrowserBridge(): void {
     saveAgentRuleFile: (payload) => postBridge(IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE, payload),
     toggleAgentRuleSync: (payload) => postBridge(IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC, payload),
     revealAgentRuleFile: (agentId) => postBridge(IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE, agentId),
+    syncPersonaAgentSessions: (opts) => postBridge(IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS, opts),
+    upsertPersonaRule: (payload) => postBridge(IPC_CHANNELS.PERSONA_UPSERT_RULE, payload),
+    listRuleBackups: (target) => postBridge(IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS, target),
+    restoreRuleBackup: (payload) => postBridge(IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP, payload),
+    listProjectRuleFiles: (repoPath) =>
+      postBridge(IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES, repoPath),
+    readProjectRuleFile: (repoPath, fileKey) =>
+      postBridge(IPC_CHANNELS.PERSONA_READ_PROJECT_RULE, repoPath, fileKey),
+    saveProjectRuleFile: (payload) => postBridge(IPC_CHANNELS.PERSONA_SAVE_PROJECT_RULE, payload),
+    toggleProjectRuleSync: (payload) =>
+      postBridge(IPC_CHANNELS.PERSONA_TOGGLE_PROJECT_SYNC, payload),
+    revealProjectRuleFile: (repoPath, fileKey) =>
+      postBridge(IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE, repoPath, fileKey),
 
     readClipboardPaths: () => postBridge(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
     listOpeners: () => postBridge(IPC_CHANNELS.OPENERS_LIST),
@@ -128,6 +141,8 @@ export function ensureBrowserBridge(): void {
     publishBrick: (...args) => postBridge(IPC_CHANNELS.BRICKS_PUBLISH, ...args),
     deleteBrick: (id) => postBridge(IPC_CHANNELS.BRICKS_DELETE, id),
     applyBrickToDir: (...args) => postBridge(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, ...args),
+    listRepoFiles: (payload) => postBridge(IPC_CHANNELS.BRICKS_LIST_REPO_FILES, payload),
+    readRepoFiles: (payload) => postBridge(IPC_CHANNELS.BRICKS_READ_REPO_FILES, payload),
 
     listNotes: (...args) => postBridge(IPC_CHANNELS.NOTES_LIST, ...args),
     getNote: (id) => postBridge(IPC_CHANNELS.NOTES_GET, id),
@@ -136,6 +151,8 @@ export function ensureBrowserBridge(): void {
 
     exportBundle: (...args) => postBridge(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
     importBundle: (srcDir) => postBridge(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
+    getDataRepoGitStatus: () => postBridge(IPC_CHANNELS.DATA_REPO_GIT_STATUS),
+    syncDataRepoGit: (opts) => postBridge(IPC_CHANNELS.DATA_REPO_GIT_SYNC, opts),
     openAsset: (assetId) => postBridge(IPC_CHANNELS.SHELL_OPEN_ASSET, assetId),
     openAssetWithApp: (assetId, appPath) =>
       postBridge(IPC_CHANNELS.SHELL_OPEN_WITH_APP, assetId, appPath),

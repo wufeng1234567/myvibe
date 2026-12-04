@@ -237,6 +237,27 @@
       <circle cx="12" cy="8" r="4" />
       <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
     </template>
+
+    <!-- 历史回滚 -->
+    <template v-else-if="name === 'history'">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
+    </template>
+
+    <!-- Git 分支同步 -->
+    <template v-else-if="name === 'git-branch'">
+      <line x1="6" y1="3" x2="6" y2="15" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <path d="M18 9a9 9 0 0 1-9 9" />
+    </template>
+
+    <!-- 双栏对照编辑 -->
+    <template v-else-if="name === 'columns'">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M12 4v16" />
+    </template>
   </svg>
 </template>
 

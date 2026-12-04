@@ -156,6 +156,34 @@ const api = {
     payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC>>[1]
   ) => invokeIpc(IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC, payload),
   revealAgentRuleFile: (agentId: string) => invokeIpc(IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE, agentId),
+  syncPersonaAgentSessions: (
+    opts?: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS, opts),
+  upsertPersonaRule: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_UPSERT_RULE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_UPSERT_RULE, payload),
+  listRuleBackups: (
+    target: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS, target),
+  restoreRuleBackup: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP, payload),
+  listProjectRuleFiles: (repoPath: string) =>
+    invokeIpc(IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES, repoPath),
+  readProjectRuleFile: (
+    repoPath: string,
+    fileKey: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_READ_PROJECT_RULE>>[2]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_READ_PROJECT_RULE, repoPath, fileKey),
+  saveProjectRuleFile: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_SAVE_PROJECT_RULE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_SAVE_PROJECT_RULE, payload),
+  toggleProjectRuleSync: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_TOGGLE_PROJECT_SYNC>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_TOGGLE_PROJECT_SYNC, payload),
+  revealProjectRuleFile: (
+    repoPath: string,
+    fileKey: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE>>[2]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE, repoPath, fileKey),
 
   // Clipboard & Custom App Openers
   readClipboardPaths: () => invokeIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS),
@@ -177,6 +205,12 @@ const api = {
   deleteBrick: (id: string) => invokeIpc(IPC_CHANNELS.BRICKS_DELETE, id),
   applyBrickToDir: (...args: IpcContract[typeof IPC_CHANNELS.BRICKS_APPLY_TO_DIR]["args"]) =>
     invokeIpc(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, ...args),
+  listRepoFiles: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.BRICKS_LIST_REPO_FILES>>[1]
+  ) => invokeIpc(IPC_CHANNELS.BRICKS_LIST_REPO_FILES, payload),
+  readRepoFiles: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.BRICKS_READ_REPO_FILES>>[1]
+  ) => invokeIpc(IPC_CHANNELS.BRICKS_READ_REPO_FILES, payload),
 
   listNotes: (...args: IpcContract[typeof IPC_CHANNELS.NOTES_LIST]["args"]) =>
     invokeIpc(IPC_CHANNELS.NOTES_LIST, ...args),
@@ -189,6 +223,10 @@ const api = {
   exportBundle: (...args: IpcContract[typeof IPC_CHANNELS.BUNDLE_EXPORT]["args"]) =>
     invokeIpc(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
   importBundle: (srcDir: string) => invokeIpc(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
+  getDataRepoGitStatus: () => invokeIpc(IPC_CHANNELS.DATA_REPO_GIT_STATUS),
+  syncDataRepoGit: (
+    opts?: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.DATA_REPO_GIT_SYNC>>[1]
+  ) => invokeIpc(IPC_CHANNELS.DATA_REPO_GIT_SYNC, opts),
   openAsset: (assetId: string) => invokeIpc(IPC_CHANNELS.SHELL_OPEN_ASSET, assetId),
   openAssetWithApp: (assetId: string, appPath: string) =>
     invokeIpc(IPC_CHANNELS.SHELL_OPEN_WITH_APP, assetId, appPath),

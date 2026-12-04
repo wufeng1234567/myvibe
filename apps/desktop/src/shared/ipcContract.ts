@@ -5,12 +5,15 @@
 import type {
   AgentGlobalRuleDetail,
   AgentGlobalRuleEntry,
+  AgentRuleBackupEntry,
   AiGatewayConfig,
   ApplyBrickResult,
   BrickFileEntry,
   BrickMeta,
   CompiledPersonaContext,
   CustomOpenerApp,
+  DataRepoGitStatus,
+  DataRepoGitSyncResult,
   DiscoveredGitRepo,
   ExportBundleOptions,
   ExportBundleResult,
@@ -18,6 +21,7 @@ import type {
   GatewayCatalogResult,
   GatewayChatRequest,
   GatewayChatResponse,
+  MultiAgentSyncReport,
   NoteMeta,
   NoteTopic,
   OutboundSecurityReport,
@@ -25,12 +29,17 @@ import type {
   PersonaOverview,
   PersonaReflectionResult,
   PersonaReflectionTrace,
+  ProjectAgentRuleDetail,
+  ProjectAgentRuleEntry,
+  ProjectRuleFileKey,
   PublishBrickPayload,
   PublishBrickResult,
+  RepoCandidateFileEntry,
   SaveNotePayload,
   SaveNoteResult,
   SmartRelocateResult,
   SourceMode,
+  UpsertPersonaRulePayload,
   VaultAiNoteDraft,
   VaultAiSummaryResult,
   VaultAsset,
@@ -97,6 +106,15 @@ export const IPC_CHANNELS = {
   PERSONA_SAVE_AGENT_RULE: "persona:saveAgentRule",
   PERSONA_TOGGLE_AGENT_SYNC: "persona:toggleAgentSync",
   PERSONA_REVEAL_AGENT_RULE: "persona:revealAgentRule",
+  PERSONA_SYNC_AGENT_SESSIONS: "persona:syncAgentSessions",
+  PERSONA_UPSERT_RULE: "persona:upsertRule",
+  PERSONA_LIST_RULE_BACKUPS: "persona:listRuleBackups",
+  PERSONA_RESTORE_RULE_BACKUP: "persona:restoreRuleBackup",
+  PERSONA_LIST_PROJECT_RULES: "persona:listProjectRules",
+  PERSONA_READ_PROJECT_RULE: "persona:readProjectRule",
+  PERSONA_SAVE_PROJECT_RULE: "persona:saveProjectRule",
+  PERSONA_TOGGLE_PROJECT_SYNC: "persona:toggleProjectSync",
+  PERSONA_REVEAL_PROJECT_RULE: "persona:revealProjectRule",
   CLIPBOARD_READ_PATHS: "clipboard:readPaths",
   OPENERS_LIST: "openers:list",
   OPENERS_PICK_APP: "openers:pickApp",
@@ -109,12 +127,16 @@ export const IPC_CHANNELS = {
   BRICKS_PUBLISH: "bricks:publish",
   BRICKS_DELETE: "bricks:delete",
   BRICKS_APPLY_TO_DIR: "bricks:applyToDir",
+  BRICKS_LIST_REPO_FILES: "bricks:listRepoFiles",
+  BRICKS_READ_REPO_FILES: "bricks:readRepoFiles",
   NOTES_LIST: "notes:list",
   NOTES_GET: "notes:get",
   NOTES_SAVE: "notes:save",
   NOTES_DELETE: "notes:delete",
   BUNDLE_EXPORT: "bundle:export",
   BUNDLE_IMPORT: "bundle:import",
+  DATA_REPO_GIT_STATUS: "dataRepo:gitStatus",
+  DATA_REPO_GIT_SYNC: "dataRepo:gitSync",
   SHELL_OPEN_ASSET: "shell:openAsset",
   SHELL_OPEN_WITH_APP: "shell:openWithApp",
   SHELL_OPEN_WITH_DIALOG: "shell:openWithDialog",
@@ -410,6 +432,46 @@ export interface IpcContract {
     args: [agentId: string];
     result: boolean;
   };
+  [IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS]: {
+    args: [opts?: { force?: boolean }];
+    result: MultiAgentSyncReport;
+  };
+  [IPC_CHANNELS.PERSONA_UPSERT_RULE]: {
+    args: [payload: UpsertPersonaRulePayload];
+    result: PersonaOverview;
+  };
+  [IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS]: {
+    args: [target: { agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey }];
+    result: AgentRuleBackupEntry[];
+  };
+  [IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP]: {
+    args: [payload: { backupId: string; agentId?: string; repoPath?: string; fileKey?: ProjectRuleFileKey }];
+    result: { content: string; backups: AgentRuleBackupEntry[] };
+  };
+  [IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES]: {
+    args: [repoPath: string];
+    result: ProjectAgentRuleEntry[];
+  };
+  [IPC_CHANNELS.PERSONA_READ_PROJECT_RULE]: {
+    args: [repoPath: string, fileKey: ProjectRuleFileKey];
+    result: ProjectAgentRuleDetail;
+  };
+  [IPC_CHANNELS.PERSONA_SAVE_PROJECT_RULE]: {
+    args: [payload: { repoPath: string; fileKey: ProjectRuleFileKey; content: string }];
+    result: ProjectAgentRuleDetail;
+  };
+  [IPC_CHANNELS.PERSONA_TOGGLE_PROJECT_SYNC]: {
+    args: [payload: { repoPath: string; fileKey: ProjectRuleFileKey; enabled: boolean }];
+    result: {
+      entries: ProjectAgentRuleEntry[];
+      detail: ProjectAgentRuleDetail;
+      overview: PersonaOverview;
+    };
+  };
+  [IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE]: {
+    args: [repoPath: string, fileKey: ProjectRuleFileKey];
+    result: boolean;
+  };
   [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: {
     args: [];
     result: string[];
@@ -458,6 +520,14 @@ export interface IpcContract {
     args: [payload: { id: string; targetDir: string; overwrite?: boolean }];
     result: ApplyBrickResult;
   };
+  [IPC_CHANNELS.BRICKS_LIST_REPO_FILES]: {
+    args: [payload: { repoPath: string; query?: string }];
+    result: RepoCandidateFileEntry[];
+  };
+  [IPC_CHANNELS.BRICKS_READ_REPO_FILES]: {
+    args: [payload: { repoPath: string; relPaths: string[] }];
+    result: BrickFileEntry[];
+  };
   [IPC_CHANNELS.NOTES_LIST]: {
     args: [opts?: { query?: string; topic?: string }];
     result: NoteMeta[];
@@ -481,6 +551,14 @@ export interface IpcContract {
   [IPC_CHANNELS.BUNDLE_IMPORT]: {
     args: [srcDir: string];
     result: { importedBricks: number; importedNotes: number };
+  };
+  [IPC_CHANNELS.DATA_REPO_GIT_STATUS]: {
+    args: [];
+    result: DataRepoGitStatus;
+  };
+  [IPC_CHANNELS.DATA_REPO_GIT_SYNC]: {
+    args: [opts?: { commitMessage?: string }];
+    result: DataRepoGitSyncResult;
   };
   [IPC_CHANNELS.SHELL_OPEN_ASSET]: {
     args: [assetId: string];

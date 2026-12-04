@@ -303,8 +303,25 @@
               <span>{{ obsRawEdit ? '卡片视图' : '编辑 OBSERVATIONS.md' }}</span>
             </button>
           </div>
-          <div v-else-if="leftTab === 'inbox' && (overview?.totalPendingCount || 0) > 0" class="persona-head-actions">
-            <button type="button" class="btn btn-sm" @click="clearInboxAll">清空队列</button>
+          <div v-else-if="leftTab === 'inbox'" class="persona-head-actions">
+            <button
+              type="button"
+              class="btn btn-sm persona-compact-btn"
+              :disabled="syncingSessions"
+              data-tip="增量采集多 Agent 本地对话"
+              @click="syncSessionsManual"
+            >
+              <LineIcon name="refresh" :size="13" :class="{ 'is-spinning': syncingSessions }" />
+              <span>同步会话</span>
+            </button>
+            <button
+              v-if="(overview?.totalPendingCount || 0) > 0"
+              type="button"
+              class="btn btn-sm persona-compact-btn"
+              @click="clearInboxAll"
+            >
+              清空队列
+            </button>
           </div>
         </div>
 
@@ -367,6 +384,9 @@
                 <div class="persona-item-top">
                   <span class="tag-pill">对话问答流</span>
                   <span v-if="turn.workspaceLabel" class="badge">{{ turn.workspaceLabel }}</span>
+                  <span v-if="turn.sourceAgent" class="badge persona-agent-badge">
+                    {{ formatSourceAgent(turn.sourceAgent) }}
+                  </span>
                   <button
                     v-if="turn.attachments && turn.attachments.length > 0"
                     type="button"
@@ -512,6 +532,16 @@
             </button>
           </div>
           <div class="persona-head-actions">
+            <button
+              type="button"
+              class="btn btn-sm persona-compact-btn"
+              :class="{ 'btn-primary': addingRule }"
+              data-tip="直接添加长期习惯并热同步各端"
+              @click="toggleAddRuleForm"
+            >
+              <LineIcon name="plus" :size="13" />
+              <span>新增规则</span>
+            </button>
             <div class="chips" style="margin-top: 0">
               <button
                 type="button"
@@ -555,14 +585,79 @@
         <div class="persona-pane-body">
           <!-- 视图 1：结构化规则视图 -->
           <div v-if="rightViewMode === 'rules'" class="persona-rules-view">
+            <!-- 1-Click 新增规则内联表单 -->
+            <form
+              v-if="addingRule"
+              class="persona-item-card persona-rule-form"
+              @submit.prevent="saveRuleForm('add')"
+              @keydown="handleRuleFormKeydown($event, 'add')"
+            >
+              <div class="persona-form-row-2">
+                <select v-model="addDraft.dimension" class="select persona-form-select">
+                  <option v-for="opt in DIMENSION_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </option>
+                </select>
+                <div class="persona-form-scope-wrap">
+                  <select v-model="addDraft.scopePreset" class="select persona-form-select">
+                    <option v-for="opt in SCOPE_OPTIONS" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                  <input
+                    v-if="addDraft.scopePreset === '__custom__'"
+                    v-model="addDraft.customScope"
+                    class="input input-compact"
+                    placeholder="如 stack:electron"
+                  />
+                </div>
+              </div>
+              <input
+                ref="addRuleInputRef"
+                v-model="addDraft.rule"
+                class="input input-compact"
+                placeholder="规则正文 *（必填，简洁可执行的开发习惯）"
+              />
+              <div class="persona-form-row-2">
+                <input
+                  v-model="addDraft.when"
+                  class="input input-compact"
+                  placeholder="触发条件（可选，如：设计按钮文案时）"
+                />
+                <input
+                  v-model="addDraft.dont"
+                  class="input input-compact"
+                  placeholder="明确反例（可选，如：禁冗长说明）"
+                />
+              </div>
+              <div class="persona-form-footer">
+                <label class="persona-pin-check">
+                  <input v-model="addDraft.pinned" type="checkbox" />
+                  <span>常驻置顶</span>
+                </label>
+                <div class="persona-form-btns">
+                  <button type="button" class="btn btn-sm persona-compact-btn" @click="cancelAddRule">
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    class="btn btn-primary btn-sm persona-compact-btn"
+                    :disabled="savingRule || !addDraft.rule.trim()"
+                  >
+                    保存规则
+                  </button>
+                </div>
+              </div>
+            </form>
+
             <div
-              v-if="!(overview?.profileItems && overview.profileItems.length > 0)"
+              v-if="!addingRule && !(overview?.profileItems && overview.profileItems.length > 0)"
               class="empty-state"
               style="min-height: 240px"
             >
-              <div class="meta-line">暂无长期画像规则，可从左侧待确认习惯采纳或切至 Markdown 编辑。</div>
+              <div class="meta-line">暂无长期画像规则，可从左侧待确认习惯采纳或点击右上角新增规则。</div>
             </div>
-            <template v-else>
+            <template v-else-if="overview?.profileItems && overview.profileItems.length > 0">
               <div
                 v-for="section in groupedProfileSections"
                 :key="section.key"
@@ -578,44 +673,120 @@
                     :id="`persona-item-${item.id}`"
                     :key="item.id"
                     class="persona-item-card persona-rule-card"
-                    :class="{ 'is-pinned': item.pinned, 'is-highlighted': highlightedItemId === item.id }"
+                    :class="{
+                      'is-pinned': item.pinned,
+                      'is-highlighted': highlightedItemId === item.id,
+                      'is-editing': editingRuleId === item.id
+                    }"
                   >
-                    <div class="persona-item-top">
-                      <span class="tag-pill">{{ formatScopeLabel(item.scope) }}</span>
-                      <span v-if="item.when" class="badge">{{ item.when }}</span>
-                      <button
-                        v-if="item.noteRef"
-                        type="button"
-                        class="knowledge-jump-pill"
-                        style="height: 20px; padding: 0 7px; font-size: 11px"
-                        data-tip="点击查看完整经验笔记"
-                        @click="emit('jump-note', item.noteRef)"
-                      >
-                        <span>{{ item.noteRef }} →</span>
-                      </button>
-                      <span class="meta-line" style="margin-top: 0; margin-left: auto">
-                        命中 {{ item.hits }}
-                      </span>
-                      <button
-                        type="button"
-                        class="btn btn-sm persona-pin-btn"
-                        :class="{ 'btn-primary': item.pinned }"
-                        data-tip="锁定在常驻底线层，每次对话必生效且永不淘汰"
-                        @click="togglePinRule(item.id)"
-                      >
-                        {{ item.pinned ? '已置顶' : '置顶常驻' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-icon-only"
-                        data-tip="删除该条习惯规则"
-                        @click="removeProfileRule(item.id)"
-                      >
-                        <LineIcon name="trash" :size="12" />
-                      </button>
-                    </div>
-                    <div class="persona-item-rule">{{ item.rule }}</div>
-                    <div v-if="item.dont" class="persona-rule-dont">禁：{{ item.dont }}</div>
+                    <form
+                      v-if="editingRuleId === item.id"
+                      class="persona-rule-form persona-rule-form-inline"
+                      @submit.prevent="saveRuleForm('edit')"
+                      @keydown="handleRuleFormKeydown($event, 'edit')"
+                    >
+                      <div class="persona-form-row-2">
+                        <select v-model="editDraft.dimension" class="select persona-form-select">
+                          <option v-for="opt in DIMENSION_OPTIONS" :key="opt.value" :value="opt.value">
+                            {{ opt.label }}
+                          </option>
+                        </select>
+                        <div class="persona-form-scope-wrap">
+                          <select v-model="editDraft.scopePreset" class="select persona-form-select">
+                            <option v-for="opt in SCOPE_OPTIONS" :key="opt.value" :value="opt.value">
+                              {{ opt.label }}
+                            </option>
+                          </select>
+                          <input
+                            v-if="editDraft.scopePreset === '__custom__'"
+                            v-model="editDraft.customScope"
+                            class="input input-compact"
+                            placeholder="如 stack:electron"
+                          />
+                        </div>
+                      </div>
+                      <input
+                        ref="editRuleInputRef"
+                        v-model="editDraft.rule"
+                        class="input input-compact"
+                        placeholder="规则正文 *（必填，简洁可执行的开发习惯）"
+                      />
+                      <div class="persona-form-row-2">
+                        <input
+                          v-model="editDraft.when"
+                          class="input input-compact"
+                          placeholder="触发条件（可选，如：设计按钮文案时）"
+                        />
+                        <input
+                          v-model="editDraft.dont"
+                          class="input input-compact"
+                          placeholder="明确反例（可选，如：禁冗长说明）"
+                        />
+                      </div>
+                      <div class="persona-form-footer">
+                        <label class="persona-pin-check">
+                          <input v-model="editDraft.pinned" type="checkbox" />
+                          <span>常驻置顶</span>
+                        </label>
+                        <div class="persona-form-btns">
+                          <button type="button" class="btn btn-sm persona-compact-btn" @click="cancelEditRule">
+                            取消
+                          </button>
+                          <button
+                            type="submit"
+                            class="btn btn-primary btn-sm persona-compact-btn"
+                            :disabled="savingRule || !editDraft.rule.trim()"
+                          >
+                            保存规则
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                    <template v-else>
+                      <div class="persona-item-top">
+                        <span class="tag-pill">{{ formatScopeLabel(item.scope) }}</span>
+                        <span v-if="item.when" class="badge">{{ item.when }}</span>
+                        <button
+                          v-if="item.noteRef"
+                          type="button"
+                          class="knowledge-jump-pill persona-note-pill"
+                          data-tip="点击查看完整经验笔记"
+                          @click="emit('jump-note', item.noteRef)"
+                        >
+                          <span>{{ item.noteRef }} →</span>
+                        </button>
+                        <div class="persona-rule-card-actions">
+                          <span class="meta-line" style="margin-top: 0">命中 {{ item.hits }}</span>
+                          <button
+                            type="button"
+                            class="btn btn-sm persona-pin-btn"
+                            :class="{ 'btn-primary': item.pinned }"
+                            data-tip="锁定在常驻底线层，每次对话必生效且永不淘汰"
+                            @click="togglePinRule(item.id)"
+                          >
+                            {{ item.pinned ? '已置顶' : '置顶常驻' }}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-sm btn-icon-only"
+                            data-tip="编辑该条规则"
+                            @click="startEditRule(item)"
+                          >
+                            <LineIcon name="edit" :size="12" />
+                          </button>
+                          <button
+                            type="button"
+                            class="btn btn-sm btn-icon-only"
+                            data-tip="删除该条习惯规则"
+                            @click="removeProfileRule(item.id)"
+                          >
+                            <LineIcon name="trash" :size="12" />
+                          </button>
+                        </div>
+                      </div>
+                      <div class="persona-item-rule">{{ item.rule }}</div>
+                      <div v-if="item.dont" class="persona-rule-dont">禁：{{ item.dont }}</div>
+                    </template>
                   </div>
                 </div>
               </div>
@@ -768,9 +939,10 @@ import type {
   PersonaOverview,
   PersonaProfileItem,
   PersonaReflectionTrace,
-  PersonaSignalKind
+  PersonaSignalKind,
+  UpsertPersonaRulePayload
 } from "@myvibe/core";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import {
@@ -834,6 +1006,64 @@ let simDebounceTimer: number | undefined;
 const savingMd = ref(false);
 const reflecting = ref(false);
 const scanningGit = ref(false);
+const syncingSessions = ref(false);
+const addingRule = ref(false);
+const editingRuleId = ref("");
+const savingRule = ref(false);
+const addRuleInputRef = ref<HTMLInputElement | null>(null);
+const editRuleInputRef = ref<HTMLInputElement | HTMLInputElement[] | null>(null);
+
+interface RuleFormDraft {
+  dimension: PersonaDimension;
+  scopePreset: string;
+  customScope: string;
+  rule: string;
+  when: string;
+  dont: string;
+  pinned: boolean;
+}
+
+const DIMENSION_OPTIONS: Array<{ value: PersonaDimension; label: string }> = [
+  { value: "communication", label: "沟通与输出风格" },
+  { value: "stack", label: "技术与工具栈" },
+  { value: "workflow", label: "工作流与工程习惯" },
+  { value: "anti_patterns", label: "高频雷区与禁忌" }
+];
+
+const SCOPE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "global", label: "全局通用" },
+  { value: "domain:ui", label: "界面交互 (ui)" },
+  { value: "domain:git", label: "Git 流程 (git)" },
+  { value: "domain:code", label: "编码规范 (code)" },
+  { value: "domain:arch", label: "架构与模型 (arch)" },
+  { value: "domain:test", label: "测试验收 (test)" },
+  { value: "domain:docs", label: "文档撰写 (docs)" },
+  { value: "stack:vue3", label: "技术栈 · vue3" },
+  { value: "stack:pnpm", label: "技术栈 · pnpm" },
+  { value: "stack:uniapp", label: "技术栈 · uniapp" },
+  { value: "__custom__", label: "自定义作用域…" }
+];
+
+const PRESET_SCOPE_SET = new Set(
+  SCOPE_OPTIONS.filter((o) => o.value !== "__custom__").map((o) => o.value)
+);
+
+function createRuleDraft(seed?: Partial<PersonaProfileItem>): RuleFormDraft {
+  const rawScope = (seed?.scope || "global").trim() || "global";
+  const isPreset = PRESET_SCOPE_SET.has(rawScope);
+  return {
+    dimension: seed?.dimension || "workflow",
+    scopePreset: isPreset ? rawScope : "__custom__",
+    customScope: isPreset ? "" : rawScope,
+    rule: seed?.rule || "",
+    when: seed?.when || "",
+    dont: seed?.dont || "",
+    pinned: Boolean(seed?.pinned)
+  };
+}
+
+const addDraft = reactive<RuleFormDraft>(createRuleDraft());
+const editDraft = reactive<RuleFormDraft>(createRuleDraft());
 const excludePathDraft = ref("");
 const webGitInputOpen = ref(false);
 const webGitPathDraft = ref("");
@@ -1026,10 +1256,155 @@ async function removeProfileRule(itemId: string) {
     window.myvibe.deletePersonaProfileRule(itemId)
   );
   if (ov) {
+    if (editingRuleId.value === itemId) editingRuleId.value = "";
     syncDrafts(ov);
     emit("refresh-status");
     void refreshAiSimPreview();
     notify("已删除该条画像规则并同步规则文件");
+  }
+}
+
+function resolveDraftScope(draft: RuleFormDraft): string {
+  if (draft.scopePreset !== "__custom__") return draft.scopePreset || "global";
+  return draft.customScope.trim() || "global";
+}
+
+function toggleAddRuleForm() {
+  if (addingRule.value && rightViewMode.value === "rules") {
+    addingRule.value = false;
+    return;
+  }
+  Object.assign(addDraft, createRuleDraft());
+  editingRuleId.value = "";
+  addingRule.value = true;
+  rightViewMode.value = "rules";
+  void nextTick(() => {
+    addRuleInputRef.value?.focus();
+  });
+}
+
+function cancelAddRule() {
+  addingRule.value = false;
+}
+
+function startEditRule(item: PersonaProfileItem) {
+  addingRule.value = false;
+  editingRuleId.value = item.id;
+  Object.assign(editDraft, createRuleDraft(item));
+  void nextTick(() => {
+    const el = Array.isArray(editRuleInputRef.value)
+      ? editRuleInputRef.value[0]
+      : editRuleInputRef.value;
+    el?.focus();
+  });
+}
+
+function cancelEditRule() {
+  editingRuleId.value = "";
+}
+
+async function saveRuleForm(mode: "add" | "edit") {
+  if (savingRule.value) return;
+  const draft = mode === "add" ? addDraft : editDraft;
+  const cleanRule = draft.rule.trim();
+  if (!cleanRule) {
+    notify("请填写规则正文", true);
+    return;
+  }
+  if (mode === "edit" && !editingRuleId.value) return;
+
+  const payload: UpsertPersonaRulePayload = {
+    ...(mode === "edit" ? { id: editingRuleId.value } : {}),
+    dimension: draft.dimension,
+    scope: resolveDraftScope(draft),
+    rule: cleanRule,
+    when: draft.when.trim(),
+    dont: draft.dont.trim(),
+    pinned: draft.pinned
+  };
+
+  savingRule.value = true;
+  try {
+    const ov = await runWithErrorToast(notify, () =>
+      window.myvibe.upsertPersonaRule(toIpcPlain(payload))
+    );
+    if (!ov) return;
+    syncDrafts(ov);
+    if (mode === "add") {
+      addingRule.value = false;
+      Object.assign(addDraft, createRuleDraft());
+      notify("已新增画像规则并同步各端");
+    } else {
+      editingRuleId.value = "";
+      notify("已更新画像规则并同步各端");
+    }
+    emit("refresh-status");
+    await refreshAiSimPreview();
+  } finally {
+    savingRule.value = false;
+  }
+}
+
+function handleRuleFormKeydown(e: KeyboardEvent, mode: "add" | "edit") {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    if (mode === "add") cancelAddRule();
+    else cancelEditRule();
+    return;
+  }
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === "Enter" || e.key.toLowerCase() === "s")) {
+    e.preventDefault();
+    e.stopPropagation();
+    void saveRuleForm(mode);
+  }
+}
+
+function formatSourceAgent(agent?: string): string {
+  const key = (agent || "").trim().toLowerCase();
+  const map: Record<string, string> = {
+    "deepseek-harness": "DSH",
+    "claude-code": "Claude",
+    workbuddy: "WorkBuddy",
+    antigravity: "Antigravity"
+  };
+  return map[key] || agent || "";
+}
+
+async function syncSessionsSilent() {
+  if (syncingSessions.value) return;
+  syncingSessions.value = true;
+  try {
+    const report = await window.myvibe.syncPersonaAgentSessions();
+    if (report && report.importedTurns > 0) {
+      await reload();
+      emit("refresh-status");
+    }
+  } catch {
+    // 静默采集失败不阻塞页面展示
+  } finally {
+    syncingSessions.value = false;
+  }
+}
+
+async function syncSessionsManual() {
+  if (syncingSessions.value) return;
+  syncingSessions.value = true;
+  try {
+    const report = await runWithErrorToast(notify, () =>
+      window.myvibe.syncPersonaAgentSessions()
+    );
+    if (!report) return;
+    if (report.importedTurns > 0) {
+      await reload();
+      emit("refresh-status");
+      notify(`已扫描 ${report.scannedFiles} 个会话文件，新增 ${report.importedTurns} 轮`);
+    } else {
+      notify("会话已是最新，暂无新增");
+    }
+  } finally {
+    syncingSessions.value = false;
   }
 }
 
@@ -1456,6 +1831,7 @@ onMounted(() => {
     liveTrace.value = trace;
   });
   void reload();
+  void syncSessionsSilent();
 });
 
 onBeforeUnmount(() => {
@@ -1469,3 +1845,141 @@ onBeforeUnmount(() => {
   stopReflectProgress?.();
 });
 </script>
+
+<style scoped>
+.persona-compact-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.persona-rules-view {
+  container-type: inline-size;
+}
+
+.persona-rule-group-head {
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.persona-rule-group-head > span:last-child {
+  flex: none;
+  white-space: nowrap;
+}
+
+.persona-item-top {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.persona-note-pill {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+  max-width: 190px;
+}
+
+.persona-note-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.persona-rule-card-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+@container (max-width: 430px) {
+  .persona-form-row-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.persona-agent-badge {
+  background: var(--bg-canvas);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.persona-rule-card.is-editing {
+  border-color: var(--btn-ink);
+  background: var(--bg-sidebar);
+}
+
+.persona-rule-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-sidebar);
+  border-color: var(--border-strong);
+}
+
+.persona-rule-form-inline {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.persona-form-row-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.persona-form-scope-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.persona-form-select {
+  height: 30px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.persona-form-scope-wrap .persona-form-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.persona-form-scope-wrap .input-compact {
+  flex: 1;
+  min-width: 0;
+}
+
+.persona-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.persona-pin-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.persona-pin-check input {
+  accent-color: var(--btn-ink);
+  cursor: pointer;
+}
+
+.persona-form-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+</style>

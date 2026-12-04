@@ -50,6 +50,7 @@ import {
   getAiGatewayConfig,
   getBrick,
   getCompanionNote,
+  getDataRepoGitStatus,
   getNote,
   getNotesStats,
   getPersonaOverview,
@@ -63,25 +64,32 @@ import {
   ingestVaultFile,
   ingestVaultMixedPaths,
   invokeGatewayChat,
-  listBricks,
   listAgentGlobalRuleFiles,
+  listBricks,
   listCustomOpeners,
   listNotes,
+  listProjectAgentRuleFiles,
+  listRepoSourceFiles,
+  listRuleFileBackups,
   listVaultCustomFolders,
   listVaultFiles,
   listWatchedFolders,
   logPersonaEditDiff,
   promoteCandidateToProfile,
   publishBrick,
-  readFileChunk,
   readAgentGlobalRuleFile,
+  readFileChunk,
+  readProjectAgentRuleFile,
+  readRepoSourceFiles,
   reconcileDiskAssetsToDb,
   refreshVaultHealth,
+  registerAllowedLocalProjectDir,
   relocateVaultFile,
   relocateVaultFileSmart,
   removeWatchedFolder,
   resolveAgentRuleEntry,
   resolvePersonaAttachmentFile,
+  restoreRuleFileBackup,
   runPersonaReflection,
   saveAgentGlobalRuleFile,
   saveAiGatewayConfig,
@@ -91,13 +99,18 @@ import {
   saveNote,
   savePersonaConfig,
   savePersonaMarkdown,
+  saveProjectAgentRuleFile,
   scanGitRepoHabits,
   searchVault,
   startVaultFolderWatcher,
   summarizeVaultFileWithAi,
+  syncDataRepoGit,
+  syncLocalAgentSessions,
   syncPersonaToRuleFiles,
   toggleAgentRuleSync,
   togglePersonaRulePin,
+  toggleProjectRuleSync,
+  upsertPersonaProfileRule,
   type VaultAsset,
   type VaultFolderWatcherHandle
 } from "@myvibe/core";
@@ -667,6 +680,42 @@ function registerIpcHandlers(): void {
     }
     return true;
   });
+  handleIpc(IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS, (opts) =>
+    syncLocalAgentSessions(MYVIBE_HOME, opts || {})
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_UPSERT_RULE, (payload) =>
+    upsertPersonaProfileRule(MYVIBE_HOME, payload)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS, (target) =>
+    listRuleFileBackups(MYVIBE_HOME, target)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP, (payload) =>
+    restoreRuleFileBackup(MYVIBE_HOME, payload)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES, (repoPath) =>
+    listProjectAgentRuleFiles(MYVIBE_HOME, repoPath)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_READ_PROJECT_RULE, (repoPath, fileKey) =>
+    readProjectAgentRuleFile(MYVIBE_HOME, repoPath, fileKey)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_SAVE_PROJECT_RULE, (payload) =>
+    saveProjectAgentRuleFile(MYVIBE_HOME, payload.repoPath, payload.fileKey, payload.content)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_TOGGLE_PROJECT_SYNC, (payload) =>
+    toggleProjectRuleSync(MYVIBE_HOME, payload.repoPath, payload.fileKey, payload.enabled)
+  );
+  handleIpc(IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE, async (repoPath, fileKey) => {
+    const detail = readProjectAgentRuleFile(MYVIBE_HOME, repoPath, fileKey);
+    if (fs.existsSync(detail.entry.filePath)) {
+      shell.showItemInFolder(detail.entry.filePath);
+      return true;
+    }
+    const err = await shell.openPath(detail.entry.repoPath);
+    if (err) {
+      throw new Error(`无法打开项目目录：${err}`);
+    }
+    return true;
+  });
 
   // --- 剪贴板与自定义打开程序 ---
   handleIpc(IPC_CHANNELS.CLIPBOARD_READ_PATHS, () => readSystemClipboardPaths());
@@ -831,6 +880,12 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.BRICKS_PUBLISH, (payload) => publishBrick(MYVIBE_HOME, payload));
   handleIpc(IPC_CHANNELS.BRICKS_DELETE, (id) => deleteBrick(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.BRICKS_APPLY_TO_DIR, (payload) => applyBrickToDirectory(MYVIBE_HOME, payload));
+  handleIpc(IPC_CHANNELS.BRICKS_LIST_REPO_FILES, (payload) =>
+    listRepoSourceFiles(MYVIBE_HOME, payload.repoPath, payload.query)
+  );
+  handleIpc(IPC_CHANNELS.BRICKS_READ_REPO_FILES, (payload) =>
+    readRepoSourceFiles(MYVIBE_HOME, payload.repoPath, payload.relPaths)
+  );
 
   handleIpc(IPC_CHANNELS.NOTES_LIST, (opts) => listNotes(MYVIBE_HOME, opts || {}));
   handleIpc(IPC_CHANNELS.NOTES_GET, (id) => getNote(MYVIBE_HOME, id));
@@ -840,6 +895,8 @@ function registerIpcHandlers(): void {
   // --- 备份分享包与原生安全 Shell ---
   handleIpc(IPC_CHANNELS.BUNDLE_EXPORT, (opts) => exportMyVibeBundle(MYVIBE_HOME, opts));
   handleIpc(IPC_CHANNELS.BUNDLE_IMPORT, (srcDir) => importMyVibeBundle(MYVIBE_HOME, srcDir));
+  handleIpc(IPC_CHANNELS.DATA_REPO_GIT_STATUS, () => getDataRepoGitStatus(MYVIBE_HOME));
+  handleIpc(IPC_CHANNELS.DATA_REPO_GIT_SYNC, (opts) => syncDataRepoGit(MYVIBE_HOME, opts || {}));
 
   handleIpc(IPC_CHANNELS.SHELL_OPEN_ASSET, async (assetId) => {
     const info = getVaultAssetPath(MYVIBE_HOME, assetId);
@@ -930,7 +987,9 @@ function registerIpcHandlers(): void {
       title: title || "选择文件夹",
       properties: ["openDirectory", "createDirectory"]
     });
-    return res.canceled ? null : res.filePaths[0] || null;
+    if (res.canceled || !res.filePaths[0]) return null;
+    registerAllowedLocalProjectDir(res.filePaths[0]);
+    return res.filePaths[0];
   });
 }
 
@@ -950,6 +1009,14 @@ void app.whenReady().then(() => {
   });
   syncPersonaToRuleFiles(MYVIBE_HOME);
   startPersonaWatchers();
+  const warmupTimer = setTimeout(() => {
+    try {
+      syncLocalAgentSessions(MYVIBE_HOME);
+    } catch {
+      // 忽略后台多端会话预热异常
+    }
+  }, 1800);
+  if (typeof warmupTimer.unref === "function") warmupTimer.unref();
   createWindow();
 
   app.on("activate", () => {

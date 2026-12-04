@@ -73,6 +73,36 @@
             </div>
           </div>
           <div class="detail-header-actions">
+            <div class="seg-control" role="tablist" aria-label="笔记编辑视图">
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ active: editorMode === 'edit' }"
+                data-tip="仅编辑 Markdown 正文"
+                @click="setEditorMode('edit')"
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ active: editorMode === 'split' }"
+                data-tip="左侧编辑右侧实时预览"
+                @click="setEditorMode('split')"
+              >
+                <LineIcon name="columns" :size="12" />
+                <span>分屏</span>
+              </button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ active: editorMode === 'preview' }"
+                data-tip="全宽实时渲染预览"
+                @click="setEditorMode('preview')"
+              >
+                预览
+              </button>
+            </div>
             <button type="button" class="btn btn-sm" @click="editing = false">取消</button>
             <button type="button" class="btn btn-sm btn-primary" @click="submitNote(false)">保存笔记</button>
           </div>
@@ -116,28 +146,52 @@
               </div>
               <div class="field-group">
                 <label class="field-label">技术栈</label>
-                <input v-model="form.stackText" class="input" placeholder="逗号分隔（可选）" />
+                <input v-model="form.stackText" class="input" placeholder="逗号分隔" />
               </div>
             </div>
-            <div class="form-grid-2">
+            <div class="meta-collapse-row">
+              <button
+                type="button"
+                class="meta-collapse-btn"
+                :aria-expanded="showExtraMeta"
+                data-tip="展开或收起别名、症状与关联轮子"
+                @click="showExtraMeta = !showExtraMeta"
+              >
+                <LineIcon :name="showExtraMeta ? 'chevron-down' : 'chevron-right'" :size="13" />
+                <span>{{ extraMetaToggleLabel }}</span>
+              </button>
+            </div>
+            <template v-if="showExtraMeta">
+              <div class="form-grid-2">
+                <div class="field-group">
+                  <label class="field-label">别名</label>
+                  <input v-model="form.aliasesText" class="input" placeholder="逗号分隔" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label">症状关键词</label>
+                  <input v-model="form.symptomsText" class="input" placeholder="逗号分隔" />
+                </div>
+              </div>
               <div class="field-group">
-                <label class="field-label">别名</label>
-                <input v-model="form.aliasesText" class="input" placeholder="逗号分隔（可选）" />
+                <label class="field-label">关联代码轮子标识</label>
+                <input v-model="form.relatedBricksText" class="input" placeholder="逗号分隔" />
               </div>
-              <div class="field-group">
-                <label class="field-label">症状关键词</label>
-                <input v-model="form.symptomsText" class="input" placeholder="逗号分隔（可选）" />
-              </div>
-            </div>
-            <div class="field-group">
-              <label class="field-label">关联代码轮子标识</label>
-              <input v-model="form.relatedBricksText" class="input" placeholder="逗号分隔（可选）" />
-            </div>
+            </template>
             <div class="field-group">
               <label class="field-label">Markdown 正文 *</label>
+              <div v-if="editorMode === 'split'" class="note-split-grid">
+                <textarea
+                  v-model="form.content"
+                  class="textarea note-editor-textarea"
+                  placeholder="在此撰写规范化的笔记正文（支持 Markdown）..."
+                />
+                <div class="note-preview-pane md-body" v-html="draftNoteHtml" />
+              </div>
+              <div v-else-if="editorMode === 'preview'" class="note-preview-pane note-preview-full md-body" v-html="draftNoteHtml" />
               <textarea
+                v-else
                 v-model="form.content"
-                class="textarea"
+                class="textarea note-editor-textarea note-editor-full"
                 rows="14"
                 placeholder="在此撰写规范化的笔记正文（支持 Markdown）..."
               />
@@ -241,6 +295,7 @@ import type { NoteMeta, NoteTopic, SensitiveWarning } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatNoteTopic, formatSecurityRule } from "../utils/i18nLabels.js";
+import { toIpcPlain } from "../utils/ipcPlain.js";
 import { renderMarkdown } from "../utils/markdown.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
@@ -269,8 +324,33 @@ const detail = ref<{ meta: NoteMeta; content: string; filePath: string } | null>
 const editing = ref(false);
 const copiedMarkdown = ref(false);
 const pendingWarnings = ref<SensitiveWarning[]>([]);
+const showExtraMeta = ref(false);
 let searchTimer: number | undefined;
 let copyTimer: number | undefined;
+
+type NoteEditorMode = "edit" | "split" | "preview";
+const EDITOR_MODE_STORAGE_KEY = "myvibe:notes:editor-mode";
+
+function loadEditorMode(): NoteEditorMode {
+  try {
+    const raw = localStorage.getItem(EDITOR_MODE_STORAGE_KEY);
+    if (raw === "edit" || raw === "split" || raw === "preview") return raw;
+  } catch {
+    // 忽略本地存储读取异常
+  }
+  return "split";
+}
+
+const editorMode = ref<NoteEditorMode>(loadEditorMode());
+
+function setEditorMode(mode: NoteEditorMode) {
+  editorMode.value = mode;
+  try {
+    localStorage.setItem(EDITOR_MODE_STORAGE_KEY, mode);
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
 
 const form = reactive({
   id: "",
@@ -285,6 +365,19 @@ const form = reactive({
 });
 
 const noteHtml = computed(() => renderMarkdown(detail.value?.content || ""));
+const draftNoteHtml = computed(() => renderMarkdown(form.content || ""));
+const extraMetaFilledCount = computed(
+  () =>
+    [form.aliasesText.trim(), form.symptomsText.trim(), form.relatedBricksText.trim()].filter(
+      Boolean
+    ).length
+);
+const extraMetaToggleLabel = computed(() => {
+  if (showExtraMeta.value) return "收起属性";
+  return extraMetaFilledCount.value > 0
+    ? `更多属性 (${extraMetaFilledCount.value})`
+    : "更多属性";
+});
 
 const NOTE_TOPIC_TEMPLATES: ReadonlyArray<{ topic: NoteTopic; label: string; skeleton: string }> = [
   {
@@ -383,10 +476,12 @@ async function copyNoteMarkdown() {
 
 async function reload() {
   const res = await runWithErrorToast(notify, () =>
-    window.myvibe.listNotes({
-      query: query.value.trim() || undefined,
-      topic: topic.value || undefined
-    })
+    window.myvibe.listNotes(
+      toIpcPlain({
+        query: query.value.trim() || undefined,
+        topic: topic.value || undefined
+      })
+    )
   );
   if (res) notes.value = res;
 }
@@ -402,6 +497,10 @@ async function selectNote(id: string) {
   selectedId.value = id;
   const res = await runWithErrorToast(notify, () => window.myvibe.getNote(id));
   if (res) detail.value = res;
+}
+
+function syncExtraMetaExpansion() {
+  showExtraMeta.value = false;
 }
 
 function startNew() {
@@ -423,6 +522,7 @@ function startNew() {
     relatedBricksText: "",
     content: initTpl.skeleton
   });
+  syncExtraMetaExpansion();
 }
 
 function editCurrent() {
@@ -440,23 +540,26 @@ function editCurrent() {
     relatedBricksText: (m.relatedBricks || []).join(", "),
     content: detail.value.content
   });
+  syncExtraMetaExpansion();
 }
 
 async function submitNote(allowSensitive: boolean) {
   pendingWarnings.value = [];
   const res = await runWithErrorToast(notify, () =>
-    window.myvibe.saveNote({
-      id: form.id.trim(),
-      title: form.title.trim() || undefined,
-      summary: form.summary.trim() || undefined,
-      tags: splitList(form.tagsText),
-      stack: splitList(form.stackText),
-      aliases: splitList(form.aliasesText),
-      symptoms: splitList(form.symptomsText),
-      relatedBricks: splitList(form.relatedBricksText),
-      content: form.content,
-      allowSensitive
-    })
+    window.myvibe.saveNote(
+      toIpcPlain({
+        id: form.id.trim(),
+        title: form.title.trim() || undefined,
+        summary: form.summary.trim() || undefined,
+        tags: splitList(form.tagsText),
+        stack: splitList(form.stackText),
+        aliases: splitList(form.aliasesText),
+        symptoms: splitList(form.symptomsText),
+        relatedBricks: splitList(form.relatedBricksText),
+        content: form.content,
+        allowSensitive
+      })
+    )
   );
   if (!res) return;
 
@@ -468,11 +571,13 @@ async function submitNote(allowSensitive: boolean) {
   editing.value = false;
   if (aiSeedBaseline && form.content.trim() !== aiSeedBaseline.trim()) {
     void window.myvibe
-      .logPersonaEditDiff({
-        scene: "AI 提炼笔记修订",
-        beforeText: aiSeedBaseline,
-        afterText: form.content
-      })
+      .logPersonaEditDiff(
+        toIpcPlain({
+          scene: "AI 提炼笔记修订",
+          beforeText: aiSeedBaseline,
+          afterText: form.content
+        })
+      )
       .catch(() => {});
   }
   aiSeedBaseline = "";
@@ -524,12 +629,13 @@ watch(
       relatedBricksText: "",
       content: seed.content
     });
+    syncExtraMetaExpansion();
   },
   { immediate: true }
 );
 
 function onNoteKeyDown(e: KeyboardEvent) {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && editing.value) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && editing.value && pendingWarnings.value.length === 0) {
     e.preventDefault();
     void submitNote(false);
   }
@@ -546,3 +652,127 @@ onBeforeUnmount(() => {
   if (copyTimer) window.clearTimeout(copyTimer);
 });
 </script>
+
+<style scoped>
+.seg-control {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.seg-btn:hover {
+  color: var(--text-1);
+}
+
+.seg-btn.active {
+  background: var(--bg-canvas);
+  color: var(--text-1);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(18, 23, 33, 0.08);
+}
+
+.meta-collapse-row {
+  display: flex;
+  align-items: center;
+}
+
+.meta-collapse-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 6px 2px 2px;
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.meta-collapse-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.note-split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 360px;
+}
+
+.note-editor-textarea {
+  min-height: 360px;
+  resize: vertical;
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.note-editor-full {
+  min-height: 360px;
+}
+
+.note-preview-pane {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: var(--bg-list);
+  min-height: 360px;
+  max-height: 540px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.note-preview-full {
+  background: var(--bg-canvas);
+}
+
+.note-preview-pane::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.note-preview-pane::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.note-preview-pane::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.note-preview-pane:hover::-webkit-scrollbar-thumb {
+  background: rgba(22, 29, 41, 0.18);
+}
+
+@media (max-width: 900px) {
+  .note-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

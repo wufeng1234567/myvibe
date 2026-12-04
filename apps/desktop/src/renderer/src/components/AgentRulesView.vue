@@ -1,18 +1,101 @@
 <template>
   <div
     class="split-pane"
-    :class="{ 'has-detail': Boolean(selectedEntry), 'is-immersive': immersive }"
+    :class="{ 'has-detail': Boolean(activeMeta), 'is-immersive': immersive }"
   >
-    <!-- 左侧：本机 AI 客户端与规则清单 -->
+    <!-- 左侧：本机 AI 客户端与项目规则清单 -->
     <aside class="list-pane">
       <div class="list-toolbar">
+        <div class="scope-switch" role="tablist" aria-label="规则范围">
+          <button
+            type="button"
+            role="tab"
+            class="scope-tab"
+            :class="{ 'is-active': scopeMode === 'global' }"
+            :aria-selected="scopeMode === 'global'"
+            data-tip="管理各 AI 客户端全局规则"
+            @click="switchScope('global')"
+          >
+            全局规则
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="scope-tab"
+            :class="{ 'is-active': scopeMode === 'project' }"
+            :aria-selected="scopeMode === 'project'"
+            data-tip="管理本地 Git 项目规则文件"
+            @click="switchScope('project')"
+          >
+            项目规则
+          </button>
+        </div>
+
+        <div v-if="scopeMode === 'project'" ref="repoPopoverWrapRef" class="project-selector-anchor">
+          <button
+            type="button"
+            class="project-selector-btn"
+            :class="{ 'is-open': repoPopoverOpen }"
+            data-tip="切换本地 Git 项目仓库"
+            @click="toggleRepoPopover"
+          >
+            <LineIcon name="folder" :size="14" class="project-selector-icon" />
+            <div class="project-selector-text">
+              <span class="project-selector-name">{{ selectedRepo?.name || '选择本地项目' }}</span>
+              <span class="project-selector-path">
+                {{ selectedRepo ? formatCompactPath(selectedRepo.path) : '点击选择本地仓库' }}
+              </span>
+            </div>
+            <LineIcon name="chevron-down" :size="13" class="project-selector-chevron" />
+          </button>
+
+          <div v-if="repoPopoverOpen" class="project-repo-popover">
+            <div class="project-repo-scroll">
+              <div class="project-repo-sticky">
+                <input
+                  ref="repoFilterInputRef"
+                  v-model="repoFilterQuery"
+                  class="project-repo-filter"
+                  placeholder="筛选本地仓库…"
+                  @keydown.stop
+                />
+              </div>
+              <template v-if="filteredLocalRepos.length > 0">
+                <button
+                  v-for="repo in filteredLocalRepos"
+                  :key="repo.path"
+                  type="button"
+                  class="project-repo-item"
+                  :class="{ 'is-selected': repo.path === selectedRepoPath }"
+                  @click="selectRepo(repo.path)"
+                >
+                  <LineIcon name="folder" :size="13" />
+                  <span class="project-repo-item-name" :title="repo.name">{{ repo.name }}</span>
+                  <span class="project-repo-item-path" :title="repo.path">
+                    {{ formatCompactPath(repo.path) }}
+                  </span>
+                </button>
+              </template>
+              <div v-else class="project-repo-empty">
+                {{ repoFilterQuery.trim() ? '无匹配仓库' : '未发现本地 Git 仓库' }}
+              </div>
+            </div>
+            <div class="project-repo-foot">
+              <button type="button" class="project-repo-other" @click="pickOtherRepoFolder">
+                <LineIcon name="folder-open" :size="13" />
+                <span>选择其他文件夹…</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <div class="search-row">
           <div class="search-box">
             <span class="search-icon"><LineIcon name="search" :size="14" /></span>
             <input
               :value="query"
               class="input"
-              placeholder="搜索客户端、文件名或路径..."
+              :placeholder="scopeMode === 'global' ? '搜索客户端、文件名或路径...' : '搜索规则文件名或适用客户端...'"
               @compositionstart="isComposing = true"
               @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
               @input="onQueryInput(($event.target as HTMLInputElement).value)"
@@ -22,14 +105,14 @@
             type="button"
             class="btn btn-icon-only"
             :disabled="scanning"
-            data-tip="重新扫描本机安装的客户端"
-            @click="rescanAgents"
+            :data-tip="scopeMode === 'global' ? '重新扫描本机安装的客户端' : '刷新项目与规则文件状态'"
+            @click="refreshCurrentScope"
           >
             <LineIcon name="refresh" :size="15" :class="{ 'is-spinning': scanning }" />
           </button>
         </div>
 
-        <div class="chips">
+        <div v-if="scopeMode === 'global'" class="chips">
           <button
             type="button"
             class="chip"
@@ -70,58 +153,119 @@
       </div>
 
       <div class="list-scroll">
-        <template v-if="listLoading && entries.length === 0">
+        <template v-if="scopeMode === 'global'">
+          <template v-if="listLoading && entries.length === 0">
+            <div
+              v-for="n in 7"
+              :key="`sk-${n}`"
+              class="item-card agent-list-card agent-skeleton-card"
+              aria-hidden="true"
+            >
+              <div class="agent-card-row">
+                <div class="mv-sk mv-sk-icon" />
+                <div class="agent-card-body">
+                  <div class="agent-card-top">
+                    <div class="mv-sk mv-sk-title" :style="{ width: n % 2 === 0 ? '48%' : '62%' }" />
+                    <div class="mv-sk mv-sk-pill" />
+                  </div>
+                  <div class="mv-sk mv-sk-path" :style="{ width: n % 3 === 0 ? '82%' : '70%' }" />
+                </div>
+              </div>
+            </div>
+          </template>
+          <div v-else-if="filteredEntries.length === 0" class="empty-state">
+            <div class="empty-icon-well"><LineIcon name="terminal" :size="22" /></div>
+            <div>{{ query.trim() ? '暂无匹配的客户端或规则路径' : '当前筛选下暂无客户端' }}</div>
+          </div>
           <div
-            v-for="n in 7"
-            :key="`sk-${n}`"
-            class="item-card agent-list-card agent-skeleton-card"
-            aria-hidden="true"
+            v-else
+            v-for="entry in filteredEntries"
+            :id="`agent-card-${entry.id}`"
+            :key="entry.id"
+            role="button"
+            tabindex="0"
+            class="item-card agent-list-card"
+            :class="{ selected: selectedId === entry.id }"
+            @click="selectAgent(entry.id)"
+            @keydown.enter.prevent="selectAgent(entry.id)"
           >
             <div class="agent-card-row">
-              <div class="mv-sk mv-sk-icon" />
+              <div class="agent-icon-frame">
+                <img :src="resolveIcon(entry)" :alt="entry.name" class="agent-icon-img" />
+              </div>
               <div class="agent-card-body">
                 <div class="agent-card-top">
-                  <div class="mv-sk mv-sk-title" :style="{ width: n % 2 === 0 ? '48%' : '62%' }" />
-                  <div class="mv-sk mv-sk-pill" />
+                  <span class="agent-card-name" :title="entry.name">{{ entry.name }}</span>
+                  <span class="badge persona-agent-status" :class="statusClass(entry)">
+                    {{ statusLabel(entry) }}
+                  </span>
                 </div>
-                <div class="mv-sk mv-sk-path" :style="{ width: n % 3 === 0 ? '82%' : '70%' }" />
+                <div class="agent-card-path" :title="entry.filePath">
+                  {{ formatCompactPath(entry.filePath) }}
+                </div>
               </div>
             </div>
           </div>
         </template>
-        <div v-else-if="filteredEntries.length === 0" class="empty-state">
-          <div class="empty-icon-well"><LineIcon name="terminal" :size="22" /></div>
-          <div>{{ query.trim() ? '暂无匹配的客户端或规则路径' : '当前筛选下暂无客户端' }}</div>
-        </div>
-        <div
-          v-else
-          v-for="entry in filteredEntries"
-          :id="`agent-card-${entry.id}`"
-          :key="entry.id"
-          role="button"
-          tabindex="0"
-          class="item-card agent-list-card"
-          :class="{ selected: selectedId === entry.id }"
-          @click="selectAgent(entry.id)"
-          @keydown.enter.prevent="selectAgent(entry.id)"
-        >
-          <div class="agent-card-row">
-            <div class="agent-icon-frame">
-              <img :src="resolveIcon(entry)" :alt="entry.name" class="agent-icon-img" />
-            </div>
-            <div class="agent-card-body">
-              <div class="agent-card-top">
-                <span class="agent-card-name" :title="entry.name">{{ entry.name }}</span>
-                <span class="badge persona-agent-status" :class="statusClass(entry)">
-                  {{ statusLabel(entry) }}
-                </span>
+
+        <template v-else>
+          <template v-if="projectListLoading && projectEntries.length === 0">
+            <div
+              v-for="n in 4"
+              :key="`psk-${n}`"
+              class="item-card agent-list-card agent-skeleton-card"
+              aria-hidden="true"
+            >
+              <div class="agent-card-row">
+                <div class="mv-sk mv-sk-icon" />
+                <div class="agent-card-body">
+                  <div class="agent-card-top">
+                    <div class="mv-sk mv-sk-title" :style="{ width: n % 2 === 0 ? '44%' : '56%' }" />
+                    <div class="mv-sk mv-sk-pill" />
+                  </div>
+                  <div class="mv-sk mv-sk-path" style="width: 78%" />
+                </div>
               </div>
-              <div class="agent-card-path" :title="entry.filePath">
-                {{ formatCompactPath(entry.filePath) }}
+            </div>
+          </template>
+          <div v-else-if="!selectedRepoPath" class="empty-state">
+            <div class="empty-icon-well"><LineIcon name="folder" :size="22" /></div>
+            <div>请先选择本地项目</div>
+          </div>
+          <div v-else-if="filteredProjectEntries.length === 0" class="empty-state">
+            <div class="empty-icon-well"><LineIcon name="file-text" :size="22" /></div>
+            <div>暂无匹配的项目规则文件</div>
+          </div>
+          <div
+            v-else
+            v-for="entry in filteredProjectEntries"
+            :key="entry.fileKey"
+            role="button"
+            tabindex="0"
+            class="item-card agent-list-card"
+            :class="{ selected: selectedProjectFileKey === entry.fileKey }"
+            @click="selectProjectFile(entry.fileKey)"
+            @keydown.enter.prevent="selectProjectFile(entry.fileKey)"
+          >
+            <div class="agent-card-row">
+              <div class="agent-icon-frame">
+                <img :src="resolveProjectIcon(entry.fileKey)" :alt="entry.fileKey" class="agent-icon-img" />
+              </div>
+              <div class="agent-card-body">
+                <div class="agent-card-top">
+                  <span class="agent-card-name" :title="entry.fileKey">{{ entry.fileKey }}</span>
+                  <span class="badge persona-agent-status" :class="projectStatusClass(entry)">
+                    {{ projectStatusLabel(entry) }}
+                  </span>
+                </div>
+                <div class="project-card-hint">{{ entry.clientHint }}</div>
+                <div class="agent-card-path" :title="entry.filePath">
+                  {{ formatCompactPath(entry.filePath) }}
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </template>
       </div>
     </aside>
 
@@ -134,31 +278,31 @@
 
     <!-- 右侧：全高 Markdown 预览、原文查看与直编区 -->
     <section class="detail-pane">
-      <template v-if="selectedEntry">
+      <template v-if="activeMeta">
         <div class="detail-header">
           <div class="detail-header-left">
-            <button type="button" class="btn btn-sm mobile-back-btn" @click="selectedId = ''">
+            <button type="button" class="btn btn-sm mobile-back-btn" @click="clearSelection">
               <LineIcon name="arrow-left" :size="14" />
               <span>返回</span>
             </button>
             <div class="agent-detail-icon-frame">
               <img
-                :src="resolveIcon(selectedEntry)"
-                :alt="selectedEntry.name"
+                :src="activeMeta.iconSrc"
+                :alt="activeMeta.title"
                 class="agent-detail-icon-img"
               />
             </div>
             <div class="detail-header-main">
               <div class="detail-title">
-                <span>{{ selectedEntry.name }}</span>
+                <span>{{ activeMeta.title }}</span>
                 <span
-                  v-if="selectedEntry.detectedForms && selectedEntry.detectedForms.length > 0"
+                  v-if="activeMeta.badges.length > 0"
                   class="badge"
                 >
-                  {{ selectedEntry.detectedForms.join(' · ') }}
+                  {{ activeMeta.badges.join(' · ') }}
                 </span>
               </div>
-              <div class="detail-sub">{{ selectedEntry.scopeNote }}</div>
+              <div class="detail-sub">{{ activeMeta.subtitle }}</div>
             </div>
           </div>
 
@@ -178,7 +322,7 @@
             </template>
             <template v-else>
               <div
-                v-if="selectedEntry.editable && selectedEntry.fileExists && content.trim()"
+                v-if="activeMeta.editable && activeMeta.fileExists && content.trim()"
                 class="chips"
                 style="margin-top: 0"
               >
@@ -199,8 +343,45 @@
                   原文
                 </button>
               </div>
+              <div v-if="backups.length > 0" ref="historyWrapRef" class="history-anchor">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :class="{ 'is-history-open': historyPopoverOpen }"
+                  data-tip="查看或一键恢复历史自动备份"
+                  @click="historyPopoverOpen = !historyPopoverOpen"
+                >
+                  <LineIcon name="history" :size="13" />
+                  <span>历史 ({{ backups.length }})</span>
+                </button>
+
+                <div v-if="historyPopoverOpen" class="history-popover">
+                  <div v-for="bk in backups" :key="bk.backupId" class="history-item">
+                    <div class="history-item-main">
+                      <div class="history-item-meta">
+                        <span class="history-time">{{ formatBackupTime(bk.createdAt) }}</span>
+                        <span class="history-reason" :class="`is-${bk.reason}`">
+                          {{ backupReasonLabel(bk.reason) }}
+                        </span>
+                        <span class="history-size">{{ formatFileSize(bk.sizeBytes) }}</span>
+                      </div>
+                      <div class="history-snippet" :title="bk.previewSnippet">
+                        {{ bk.previewSnippet || '(空内容)' }}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="history-restore-btn"
+                      :disabled="restoringBackupId === bk.backupId"
+                      @click="restoreBackup(bk.backupId)"
+                    >
+                      {{ restoringBackupId === bk.backupId ? '恢复中' : '恢复' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
               <button
-                v-if="selectedEntry.editable && selectedEntry.fileExists && content.trim()"
+                v-if="activeMeta.editable && activeMeta.fileExists && content.trim()"
                 type="button"
                 class="btn btn-sm"
                 data-tip="复制当前规则全文"
@@ -210,25 +391,25 @@
                 <span>{{ copiedContent ? '已复制' : '复制内容' }}</span>
               </button>
               <button
-                v-if="selectedEntry.syncSupported"
+                v-if="activeMeta.syncSupported"
                 type="button"
                 class="btn btn-sm"
-                :class="{ 'is-sync-active': selectedEntry.syncEnabled }"
+                :class="{ 'is-sync-active': activeMeta.syncEnabled }"
                 :disabled="togglingSync"
                 data-tip="自动将常驻画像热同步至该文件，保留原有内容"
                 @click="toggleSync"
               >
-                <LineIcon v-if="selectedEntry.syncEnabled" name="check" :size="13" />
-                <span>{{ selectedEntry.syncEnabled ? '已同步画像' : '同步画像' }}</span>
+                <LineIcon v-if="activeMeta.syncEnabled" name="check" :size="13" />
+                <span>{{ activeMeta.syncEnabled ? '已同步画像' : '同步画像' }}</span>
               </button>
               <button
-                v-if="selectedEntry.editable"
+                v-if="activeMeta.editable"
                 type="button"
                 class="btn btn-sm btn-primary"
                 @click="startEdit"
               >
                 <LineIcon name="edit" :size="13" />
-                <span>{{ selectedEntry.fileExists ? '编辑' : '创建并编辑' }}</span>
+                <span>{{ activeMeta.fileExists ? '编辑' : '创建并编辑' }}</span>
               </button>
               <button
                 type="button"
@@ -246,9 +427,9 @@
         <div class="agent-path-bar">
           <div class="agent-path-main">
             <LineIcon name="file-code" :size="13" class="agent-path-icon" />
-            <code class="agent-path-text" :title="selectedEntry.filePath">{{ selectedEntry.filePath }}</code>
-            <span v-if="selectedEntry.fileExists && selectedEntry.editable" class="agent-path-meta">
-              {{ contentLineCount }} 行 · {{ formatFileSize(selectedEntry.sizeBytes) }}
+            <code class="agent-path-text" :title="activeMeta.filePath">{{ activeMeta.filePath }}</code>
+            <span v-if="activeMeta.fileExists && activeMeta.editable" class="agent-path-meta">
+              {{ contentLineCount }} 行 · {{ formatFileSize(activeMeta.sizeBytes) }}
             </span>
           </div>
           <div class="agent-path-actions">
@@ -256,7 +437,7 @@
               type="button"
               class="agent-path-btn"
               data-tip="复制该规则文件完整路径"
-              @click="copyPath(selectedEntry.filePath)"
+              @click="copyPath(activeMeta.filePath)"
             >
               <LineIcon :name="copiedPath ? 'check' : 'clipboard'" :size="12" />
               <span>{{ copiedPath ? '已复制' : '复制路径' }}</span>
@@ -266,7 +447,7 @@
               type="button"
               class="agent-path-btn"
               data-tip="在资源管理器中定位"
-              @click="revealRule(selectedEntry.id)"
+              @click="revealCurrentRule"
             >
               <LineIcon name="folder-open" :size="12" />
               <span>打开目录</span>
@@ -282,7 +463,11 @@
               v-model="editBuffer"
               class="textarea agent-editor-textarea"
               spellcheck="false"
-              placeholder="在此编写全局规则（支持 Markdown，按 Ctrl+S 保存）…"
+              :placeholder="
+                scopeMode === 'global'
+                  ? '在此编写全局规则（支持 Markdown，按 Ctrl+S 保存）…'
+                  : '在此编写项目规则（支持 Markdown，按 Ctrl+S 保存）…'
+              "
             />
           </div>
 
@@ -297,7 +482,7 @@
             </div>
           </div>
 
-          <div v-else-if="!selectedEntry.editable" class="detail-scroll">
+          <div v-else-if="!activeMeta.editable" class="detail-scroll">
             <div class="agent-prose-wrap" :class="{ 'is-wide': immersive }">
               <div class="persona-agent-readonly">
                 <div class="meta-line" style="margin-top: 0">
@@ -313,16 +498,16 @@
             </div>
           </div>
 
-          <div v-else-if="!selectedEntry.fileExists" class="empty-state">
+          <div v-else-if="!activeMeta.fileExists" class="empty-state">
             <div class="empty-icon-well"><LineIcon name="file-text" :size="22" /></div>
-            <div>尚未创建 {{ selectedEntry.fileName }}</div>
+            <div>尚未创建 {{ activeMeta.fileName }}</div>
             <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px">
               <button type="button" class="btn btn-primary btn-sm" @click="startEdit">
                 <LineIcon name="edit" :size="13" />
                 <span>创建并编辑</span>
               </button>
               <button
-                v-if="selectedEntry.syncSupported"
+                v-if="activeMeta.syncSupported"
                 type="button"
                 class="btn btn-sm"
                 :disabled="togglingSync"
@@ -335,20 +520,20 @@
 
           <div v-else-if="!content.trim()" class="empty-state">
             <div class="empty-icon-well"><LineIcon name="file-text" :size="22" /></div>
-            <div>{{ selectedEntry.fileName }} 内容为空</div>
+            <div>{{ activeMeta.fileName }} 内容为空</div>
             <div style="display: flex; align-items: center; gap: 8px; margin-top: 4px">
               <button type="button" class="btn btn-primary btn-sm" @click="startEdit">
                 <LineIcon name="edit" :size="13" />
                 <span>直接编辑</span>
               </button>
               <button
-                v-if="selectedEntry.syncSupported"
+                v-if="activeMeta.syncSupported"
                 type="button"
                 class="btn btn-sm"
                 :disabled="togglingSync"
                 @click="toggleSync"
               >
-                <span>{{ selectedEntry.syncEnabled ? '刷新画像同步' : '同步画像' }}</span>
+                <span>{{ activeMeta.syncEnabled ? '刷新画像同步' : '同步画像' }}</span>
               </button>
             </div>
           </div>
@@ -368,7 +553,7 @@
         </div>
       </template>
 
-      <template v-else-if="listLoading">
+      <template v-else-if="scopeMode === 'global' ? listLoading : projectListLoading">
         <div class="detail-header" aria-hidden="true">
           <div class="detail-header-left">
             <div class="mv-sk mv-sk-icon-lg" />
@@ -398,20 +583,55 @@
       </template>
 
       <div v-else class="empty-state">
-        <div class="empty-icon-well"><LineIcon name="terminal" :size="22" /></div>
-        <div>从左侧选择一款 AI 客户端查看或编辑全局规则</div>
+        <div class="empty-icon-well">
+          <LineIcon :name="scopeMode === 'global' ? 'terminal' : 'folder'" :size="22" />
+        </div>
+        <div>
+          {{
+            scopeMode === 'global'
+              ? '从左侧选择一款 AI 客户端查看或编辑全局规则'
+              : selectedRepoPath
+                ? '从左侧选择项目规则文件查看或编辑'
+                : '从左侧选择本地项目以管理项目规则'
+          }}
+        </div>
       </div>
     </section>
+
+    <!-- 浏览器模式下的本地项目路径输入弹窗 -->
+    <div v-if="webRepoModalOpen" class="modal-mask" @click.self="webRepoModalOpen = false">
+      <div class="modal-card web-repo-modal">
+        <div class="web-repo-modal-title">选择本地项目目录</div>
+        <input
+          ref="webRepoInputRef"
+          v-model="webRepoPathDraft"
+          class="input"
+          placeholder="输入项目绝对路径（如 D:\my-project）"
+          @keydown.enter.prevent="submitWebRepoPath"
+          @keydown.esc.prevent="webRepoModalOpen = false"
+        />
+        <div class="web-repo-modal-actions">
+          <button type="button" class="btn btn-sm" @click="webRepoModalOpen = false">取消</button>
+          <button type="button" class="btn btn-sm btn-primary" @click="submitWebRepoPath">确定</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 本机 AI 客户端全局规则一级工作台：
- * - 自动扫描本机已安装客户端及其全局规则路径（AGENTS.md / CLAUDE.md / USER.md 等）
- * - 左侧固定清单 + 快捷筛选，右侧全高阅读预览、路径直达与按端开关画像热同步
+ * 本机 AI 客户端与项目级规则一级工作台：
+ * - 支持「全局规则 | 项目规则」双范围切换与持久化记忆
+ * - 支持自动发现本机仓库、在线预览/直编/画像热同步及历史快照一键回滚
  */
-import type { AgentGlobalRuleEntry } from "@myvibe/core";
+import type {
+  AgentGlobalRuleEntry,
+  AgentRuleBackupEntry,
+  DiscoveredGitRepo,
+  ProjectAgentRuleEntry,
+  ProjectRuleFileKey
+} from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getBuiltinAgentIconDataUrl } from "../utils/agentBrandMarks.js";
 import {
@@ -431,6 +651,48 @@ import LineIcon from "./icons/LineIcon.vue";
 
 const isElectron = window.myvibe.isElectron !== false;
 
+const SCOPE_STORAGE_KEY = "myvibe:agent-rules:scope";
+const REPO_STORAGE_KEY = "myvibe:agent-rules:repo";
+
+type ScopeMode = "global" | "project";
+type AgentFilterMode = "installed" | "configured" | "synced" | "all";
+
+function readStoredScope(): ScopeMode {
+  try {
+    return window.localStorage.getItem(SCOPE_STORAGE_KEY) === "project" ? "project" : "global";
+  } catch {
+    return "global";
+  }
+}
+
+function readStoredRepoPath(): string {
+  try {
+    return window.localStorage.getItem(REPO_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function persistScope(mode: ScopeMode) {
+  try {
+    window.localStorage.setItem(SCOPE_STORAGE_KEY, mode);
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
+function persistRepoPath(repoPath: string) {
+  try {
+    if (repoPath) {
+      window.localStorage.setItem(REPO_STORAGE_KEY, repoPath);
+    } else {
+      window.localStorage.removeItem(REPO_STORAGE_KEY);
+    }
+  } catch {
+    // 忽略本地存储写入异常
+  }
+}
+
 const props = defineProps<{
   focusAgentId?: string | null;
   focusSeq?: number;
@@ -444,7 +706,7 @@ const emit = defineEmits<{
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 
-type AgentFilterMode = "installed" | "configured" | "synced" | "all";
+const scopeMode = ref<ScopeMode>(readStoredScope());
 
 const cachedInitEntries = getCachedAgentEntries();
 const sortedInitEntries = sortAgentRuleEntries(cachedInitEntries);
@@ -461,7 +723,9 @@ const selectedId = ref(defaultInitEntry?.id || "");
 const content = ref(initialCachedText ?? "");
 const editBuffer = ref(initialCachedText ?? "");
 const listLoading = ref(cachedInitEntries.length === 0);
-const detailLoading = ref(Boolean(defaultInitEntry && initialCachedText === undefined));
+const detailLoading = ref(
+  Boolean(scopeMode.value === "global" && defaultInitEntry && initialCachedText === undefined)
+);
 const editing = ref(false);
 const viewMode = ref<"rendered" | "raw">("rendered");
 const filterMode = ref<AgentFilterMode>("installed");
@@ -474,9 +738,31 @@ const togglingSync = ref(false);
 const copiedPath = ref(false);
 const copiedContent = ref(false);
 const editorRef = ref<HTMLTextAreaElement | null>(null);
+
+// 项目规则状态
+const localGitRepos = ref<DiscoveredGitRepo[]>([]);
+const selectedRepoPath = ref(readStoredRepoPath());
+const projectEntries = ref<ProjectAgentRuleEntry[]>([]);
+const selectedProjectFileKey = ref<ProjectRuleFileKey | "">("");
+const projectListLoading = ref(false);
+const repoPopoverOpen = ref(false);
+const repoFilterQuery = ref("");
+const repoPopoverWrapRef = ref<HTMLElement | null>(null);
+const repoFilterInputRef = ref<HTMLInputElement | null>(null);
+const webRepoModalOpen = ref(false);
+const webRepoPathDraft = ref("");
+const webRepoInputRef = ref<HTMLInputElement | null>(null);
+
+// 历史自动快照状态
+const backups = ref<AgentRuleBackupEntry[]>([]);
+const historyPopoverOpen = ref(false);
+const restoringBackupId = ref("");
+const historyWrapRef = ref<HTMLElement | null>(null);
+
 let pathCopyTimer: number | undefined;
 let contentCopyTimer: number | undefined;
 let stopPersonaWatch: (() => void) | undefined;
+let backupLoadSeq = 0;
 
 // 与核心层保持一致的展示排序，确保有实际规则内容的客户端优先展示
 const sortedEntries = computed(() => sortAgentRuleEntries(entries.value));
@@ -515,6 +801,70 @@ const selectedEntry = computed(
   () => entries.value.find((e) => e.id === selectedId.value) || null
 );
 
+const selectedRepo = computed<DiscoveredGitRepo | null>(() => {
+  if (!selectedRepoPath.value) return null;
+  const hit = localGitRepos.value.find((r) => r.path === selectedRepoPath.value);
+  if (hit) return hit;
+  const parts = selectedRepoPath.value.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return {
+    name: parts[parts.length - 1] || selectedRepoPath.value,
+    path: selectedRepoPath.value
+  };
+});
+
+const filteredLocalRepos = computed(() => {
+  const q = repoFilterQuery.value.trim().toLowerCase();
+  if (!q) return localGitRepos.value;
+  return localGitRepos.value.filter((r) => `${r.name} ${r.path}`.toLowerCase().includes(q));
+});
+
+const filteredProjectEntries = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  if (!q) return projectEntries.value;
+  return projectEntries.value.filter((e) =>
+    `${e.fileKey} ${e.fileName} ${e.clientHint} ${e.filePath}`.toLowerCase().includes(q)
+  );
+});
+
+const selectedProjectEntry = computed(
+  () => projectEntries.value.find((e) => e.fileKey === selectedProjectFileKey.value) || null
+);
+
+const activeMeta = computed(() => {
+  if (scopeMode.value === "global") {
+    const entry = selectedEntry.value;
+    if (!entry) return null;
+    return {
+      iconSrc: resolveIcon(entry),
+      title: entry.name,
+      badges: entry.detectedForms || [],
+      subtitle: entry.scopeNote,
+      editable: entry.editable,
+      fileExists: entry.fileExists,
+      syncSupported: entry.syncSupported,
+      syncEnabled: entry.syncEnabled,
+      fileName: entry.fileName,
+      filePath: entry.filePath,
+      sizeBytes: entry.sizeBytes
+    };
+  }
+  const entry = selectedProjectEntry.value;
+  if (!entry) return null;
+  return {
+    iconSrc: resolveProjectIcon(entry.fileKey),
+    title: entry.fileKey,
+    badges: [] as string[],
+    subtitle: entry.clientHint,
+    editable: true,
+    fileExists: entry.fileExists,
+    syncSupported: true,
+    syncEnabled: entry.syncEnabled,
+    fileName: entry.fileName,
+    filePath: entry.filePath,
+    sizeBytes: entry.sizeBytes
+  };
+});
+
 const contentLineCount = computed(() => {
   if (!content.value) return 0;
   return content.value.split(/\r?\n/).length;
@@ -531,11 +881,36 @@ function resolveIcon(entry: AgentGlobalRuleEntry): string {
   return entry.iconDataUrl || getBuiltinAgentIconDataUrl(entry.id, entry.name);
 }
 
+const PROJECT_ICON_MAP: Record<ProjectRuleFileKey, { id: string; name: string }> = {
+  "AGENTS.md": { id: "antigravity-plugin", name: "AGENTS" },
+  "CLAUDE.md": { id: "claude-code", name: "Claude" },
+  ".cursorrules": { id: "cursor", name: "Cursor" },
+  "CODEBUDDY.md": { id: "codebuddy", name: "CodeBuddy" }
+};
+
+function resolveProjectIcon(fileKey: ProjectRuleFileKey): string {
+  const spec = PROJECT_ICON_MAP[fileKey] || { id: fileKey, name: fileKey };
+  return getBuiltinAgentIconDataUrl(spec.id, spec.name);
+}
+
 function formatCompactPath(fp: string): string {
   return (fp || "")
     .replace(/^[A-Za-z]:\\Users\\[^\\]+\\/i, "~/")
     .replace(/^\/(?:Users|home)\/[^/]+\//, "~/")
     .replace(/\\/g, "/");
+}
+
+function formatBackupTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function backupReasonLabel(reason: AgentRuleBackupEntry["reason"]): string {
+  if (reason === "sync") return "同步前";
+  if (reason === "restore") return "回滚前";
+  return "保存前";
 }
 
 function statusLabel(entry: AgentGlobalRuleEntry): string {
@@ -554,6 +929,18 @@ function statusClass(entry: AgentGlobalRuleEntry): string {
   return "is-absent";
 }
 
+function projectStatusLabel(entry: ProjectAgentRuleEntry): string {
+  if (entry.syncEnabled) return "已同步";
+  if (entry.fileExists) return "已配置";
+  return "待创建";
+}
+
+function projectStatusClass(entry: ProjectAgentRuleEntry): string {
+  if (entry.syncEnabled) return "is-synced";
+  if (entry.fileExists) return "is-existing";
+  return "is-installed";
+}
+
 function onQueryInput(val: string) {
   query.value = val;
 }
@@ -561,6 +948,56 @@ function onQueryInput(val: string) {
 function onCompositionEnd(val: string) {
   isComposing.value = false;
   query.value = val;
+}
+
+function clearSelection() {
+  if (scopeMode.value === "global") {
+    selectedId.value = "";
+  } else {
+    selectedProjectFileKey.value = "";
+  }
+  backups.value = [];
+  historyPopoverOpen.value = false;
+}
+
+async function loadBackups() {
+  const seq = ++backupLoadSeq;
+  if (scopeMode.value === "global") {
+    const entry = selectedEntry.value;
+    if (!entry || !entry.editable) {
+      backups.value = [];
+      return;
+    }
+    try {
+      const list = await window.myvibe.listRuleBackups(toIpcPlain({ agentId: entry.id }));
+      if (seq === backupLoadSeq && scopeMode.value === "global" && selectedId.value === entry.id) {
+        backups.value = list;
+      }
+    } catch {
+      if (seq === backupLoadSeq) backups.value = [];
+    }
+    return;
+  }
+
+  const repoPath = selectedRepoPath.value;
+  const fileKey = selectedProjectFileKey.value;
+  if (!repoPath || !fileKey) {
+    backups.value = [];
+    return;
+  }
+  try {
+    const list = await window.myvibe.listRuleBackups(toIpcPlain({ repoPath, fileKey }));
+    if (
+      seq === backupLoadSeq &&
+      scopeMode.value === "project" &&
+      selectedRepoPath.value === repoPath &&
+      selectedProjectFileKey.value === fileKey
+    ) {
+      backups.value = list;
+    }
+  } catch {
+    if (seq === backupLoadSeq) backups.value = [];
+  }
 }
 
 async function loadEntries(preserveSelected = true, forceRefresh = false) {
@@ -579,7 +1016,7 @@ async function loadEntries(preserveSelected = true, forceRefresh = false) {
       preserveSelected && selectedId.value && list.some((e) => e.id === selectedId.value)
         ? selectedId.value
         : visible[0]?.id || "";
-    if (nextId) {
+    if (nextId && scopeMode.value === "global") {
       await selectAgent(nextId, forceRefresh);
     }
   } finally {
@@ -587,19 +1024,174 @@ async function loadEntries(preserveSelected = true, forceRefresh = false) {
   }
 }
 
-async function rescanAgents() {
+async function loadLocalRepos(autoSelect = true) {
+  try {
+    const repos = await window.myvibe.listLocalGitRepos();
+    localGitRepos.value = repos;
+    if (autoSelect && !selectedRepoPath.value && repos.length > 0) {
+      selectedRepoPath.value = repos[0].path;
+      persistRepoPath(repos[0].path);
+    }
+  } catch {
+    // 忽略自动发现异常
+  }
+}
+
+async function loadProjectEntries(repoPath: string, preserveSelected = true) {
+  if (!repoPath) {
+    projectEntries.value = [];
+    selectedProjectFileKey.value = "";
+    backups.value = [];
+    return;
+  }
+  if (projectEntries.value.length === 0) {
+    projectListLoading.value = true;
+  }
+  try {
+    const list = await runWithErrorToast(notify, () => window.myvibe.listProjectRuleFiles(repoPath));
+    if (!list) return;
+    projectEntries.value = list;
+    projectListLoading.value = false;
+
+    const visible =
+      filteredProjectEntries.value.length > 0 ? filteredProjectEntries.value : list;
+    const nextKey =
+      preserveSelected &&
+      selectedProjectFileKey.value &&
+      list.some((e) => e.fileKey === selectedProjectFileKey.value)
+        ? selectedProjectFileKey.value
+        : (visible.find((e) => e.fileExists) || visible[0])?.fileKey || "";
+    if (nextKey && scopeMode.value === "project") {
+      await selectProjectFile(nextKey);
+    }
+  } finally {
+    projectListLoading.value = false;
+  }
+}
+
+async function initProjectScope() {
+  const hadSaved = Boolean(selectedRepoPath.value);
+  await loadLocalRepos(true);
+  if (!selectedRepoPath.value) return;
+  try {
+    const list = await window.myvibe.listProjectRuleFiles(selectedRepoPath.value);
+    projectEntries.value = list;
+    const visible =
+      filteredProjectEntries.value.length > 0 ? filteredProjectEntries.value : list;
+    const nextKey =
+      (selectedProjectFileKey.value &&
+      list.some((e) => e.fileKey === selectedProjectFileKey.value)
+        ? selectedProjectFileKey.value
+        : (visible.find((e) => e.fileExists) || visible[0])?.fileKey) || "";
+    if (nextKey && scopeMode.value === "project") {
+      await selectProjectFile(nextKey);
+    }
+  } catch (err) {
+    if (hadSaved && localGitRepos.value.length > 0 && selectedRepoPath.value !== localGitRepos.value[0].path) {
+      selectedRepoPath.value = localGitRepos.value[0].path;
+      persistRepoPath(selectedRepoPath.value);
+      await loadProjectEntries(selectedRepoPath.value, false);
+    } else {
+      notify(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+}
+
+async function switchScope(mode: ScopeMode) {
+  if (scopeMode.value === mode) return;
+  editing.value = false;
+  repoPopoverOpen.value = false;
+  historyPopoverOpen.value = false;
+  backups.value = [];
+  scopeMode.value = mode;
+  persistScope(mode);
+
+  if (mode === "global") {
+    if (entries.value.length === 0) {
+      await loadEntries(true);
+    } else if (selectedId.value) {
+      await selectAgent(selectedId.value);
+    } else {
+      const visible = filteredEntries.value.length > 0 ? filteredEntries.value : sortedEntries.value;
+      if (visible[0]) await selectAgent(visible[0].id);
+    }
+    return;
+  }
+
+  await initProjectScope();
+}
+
+async function refreshCurrentScope() {
   if (scanning.value) return;
   scanning.value = true;
   try {
-    await loadEntries(true, true);
-    notify(`已扫描本机，共检测到 ${installedCount.value} 款 Agent`);
+    if (scopeMode.value === "global") {
+      await loadEntries(true, true);
+      notify(`已扫描本机，共检测到 ${installedCount.value} 款 Agent`);
+    } else {
+      await loadLocalRepos(true);
+      if (selectedRepoPath.value) {
+        await loadProjectEntries(selectedRepoPath.value, true);
+      }
+      notify("已刷新项目规则状态");
+    }
   } finally {
     scanning.value = false;
   }
 }
 
+async function toggleRepoPopover() {
+  const next = !repoPopoverOpen.value;
+  repoPopoverOpen.value = next;
+  if (next) {
+    repoFilterQuery.value = "";
+    void loadLocalRepos(false);
+    await nextTick();
+    repoFilterInputRef.value?.focus();
+  }
+}
+
+async function selectRepo(repoPath: string) {
+  repoPopoverOpen.value = false;
+  editing.value = false;
+  historyPopoverOpen.value = false;
+  selectedRepoPath.value = repoPath;
+  persistRepoPath(repoPath);
+  projectEntries.value = [];
+  selectedProjectFileKey.value = "";
+  content.value = "";
+  editBuffer.value = "";
+  backups.value = [];
+  await loadProjectEntries(repoPath, false);
+}
+
+async function pickOtherRepoFolder() {
+  repoPopoverOpen.value = false;
+  if (!isElectron) {
+    webRepoPathDraft.value = selectedRepoPath.value || "";
+    webRepoModalOpen.value = true;
+    await nextTick();
+    webRepoInputRef.value?.focus();
+    return;
+  }
+  const dir = await runWithErrorToast(notify, () =>
+    window.myvibe.pickDirectory("选择本地项目文件夹")
+  );
+  if (dir) {
+    await selectRepo(dir);
+  }
+}
+
+async function submitWebRepoPath() {
+  const dir = webRepoPathDraft.value.trim();
+  if (!dir) return;
+  webRepoModalOpen.value = false;
+  await selectRepo(dir);
+}
+
 async function selectAgent(agentId: string, forceRead = false) {
   editing.value = false;
+  historyPopoverOpen.value = false;
   selectedId.value = agentId;
 
   const cachedText = getCachedAgentContent(agentId);
@@ -613,13 +1205,15 @@ async function selectAgent(agentId: string, forceRead = false) {
     detailLoading.value = true;
   }
 
+  void loadBackups();
+
   try {
     const detail = await runWithErrorToast(notify, () => window.myvibe.readAgentRuleFile(agentId));
     if (!detail) return;
     updateCachedAgentEntry(detail.entry);
     setCachedAgentContent(detail.entry.id, detail.content);
     entries.value = entries.value.map((e) => (e.id === detail.entry.id ? detail.entry : e));
-    if (selectedId.value === agentId && !editing.value) {
+    if (scopeMode.value === "global" && selectedId.value === agentId && !editing.value) {
       content.value = detail.content;
       editBuffer.value = detail.content;
     }
@@ -630,8 +1224,44 @@ async function selectAgent(agentId: string, forceRead = false) {
   }
 }
 
+async function selectProjectFile(fileKey: ProjectRuleFileKey) {
+  const repoPath = selectedRepoPath.value;
+  if (!repoPath) return;
+  editing.value = false;
+  historyPopoverOpen.value = false;
+  selectedProjectFileKey.value = fileKey;
+  detailLoading.value = true;
+  backups.value = [];
+
+  void loadBackups();
+
+  try {
+    const detail = await runWithErrorToast(notify, () =>
+      window.myvibe.readProjectRuleFile(repoPath, fileKey)
+    );
+    if (!detail) return;
+    projectEntries.value = projectEntries.value.map((e) =>
+      e.fileKey === detail.entry.fileKey ? detail.entry : e
+    );
+    if (
+      scopeMode.value === "project" &&
+      selectedRepoPath.value === repoPath &&
+      selectedProjectFileKey.value === fileKey &&
+      !editing.value
+    ) {
+      content.value = detail.content;
+      editBuffer.value = detail.content;
+    }
+  } finally {
+    if (selectedProjectFileKey.value === fileKey) {
+      detailLoading.value = false;
+    }
+  }
+}
+
 function startEdit() {
-  if (!selectedEntry.value?.editable) return;
+  if (!activeMeta.value?.editable) return;
+  historyPopoverOpen.value = false;
   editBuffer.value = content.value;
   editing.value = true;
   void nextTick(() => {
@@ -645,15 +1275,44 @@ function cancelEdit() {
 }
 
 async function saveRule() {
-  const target = selectedEntry.value;
-  if (!target?.editable || saving.value) return;
+  const meta = activeMeta.value;
+  if (!meta?.editable || saving.value) return;
   saving.value = true;
+  const nextContent = editing.value ? editBuffer.value : content.value;
   try {
+    if (scopeMode.value === "global") {
+      const target = selectedEntry.value;
+      if (!target) return;
+      const detail = await runWithErrorToast(notify, () =>
+        window.myvibe.saveAgentRuleFile(
+          toIpcPlain({
+            agentId: target.id,
+            content: nextContent
+          })
+        )
+      );
+      if (!detail) return;
+      content.value = detail.content;
+      editBuffer.value = detail.content;
+      editing.value = false;
+      updateCachedAgentEntry(detail.entry);
+      setCachedAgentContent(detail.entry.id, detail.content);
+      entries.value = entries.value.map((e) => (e.id === detail.entry.id ? detail.entry : e));
+      emit("catalog-updated", installedCount.value);
+      emit("refresh-status");
+      void loadBackups();
+      notify(`已保存：${detail.entry.name}`);
+      return;
+    }
+
+    const projectTarget = selectedProjectEntry.value;
+    if (!projectTarget || !selectedRepoPath.value) return;
     const detail = await runWithErrorToast(notify, () =>
-      window.myvibe.saveAgentRuleFile(
+      window.myvibe.saveProjectRuleFile(
         toIpcPlain({
-          agentId: target.id,
-          content: editing.value ? editBuffer.value : content.value
+          repoPath: selectedRepoPath.value,
+          fileKey: projectTarget.fileKey,
+          content: nextContent
         })
       )
     );
@@ -661,42 +1320,131 @@ async function saveRule() {
     content.value = detail.content;
     editBuffer.value = detail.content;
     editing.value = false;
-    updateCachedAgentEntry(detail.entry);
-    setCachedAgentContent(detail.entry.id, detail.content);
-    entries.value = entries.value.map((e) => (e.id === detail.entry.id ? detail.entry : e));
-    emit("catalog-updated", installedCount.value);
+    projectEntries.value = projectEntries.value.map((e) =>
+      e.fileKey === detail.entry.fileKey ? detail.entry : e
+    );
     emit("refresh-status");
-    notify(`已保存：${detail.entry.name}`);
+    void loadBackups();
+    notify(`已保存：${detail.entry.fileKey}`);
   } finally {
     saving.value = false;
   }
 }
 
 async function toggleSync() {
-  const target = selectedEntry.value;
-  if (!target?.syncSupported || togglingSync.value) return;
+  const meta = activeMeta.value;
+  if (!meta?.syncSupported || togglingSync.value) return;
   togglingSync.value = true;
   try {
-    const nextEnabled = !target.syncEnabled;
+    const nextEnabled = !meta.syncEnabled;
+    if (scopeMode.value === "global") {
+      const target = selectedEntry.value;
+      if (!target) return;
+      const res = await runWithErrorToast(notify, () =>
+        window.myvibe.toggleAgentRuleSync(
+          toIpcPlain({
+            agentId: target.id,
+            enabled: nextEnabled
+          })
+        )
+      );
+      if (!res) return;
+      entries.value = res.entries;
+      content.value = res.detail.content;
+      editBuffer.value = res.detail.content;
+      updateCachedAgentEntry(res.detail.entry);
+      setCachedAgentContent(res.detail.entry.id, res.detail.content);
+      emit("catalog-updated", installedCount.value);
+      emit("refresh-status");
+      void loadBackups();
+      notify(nextEnabled ? `已开启 ${target.name} 画像同步` : `已关闭 ${target.name} 画像同步`);
+      return;
+    }
+
+    const projectTarget = selectedProjectEntry.value;
+    if (!projectTarget || !selectedRepoPath.value) return;
     const res = await runWithErrorToast(notify, () =>
-      window.myvibe.toggleAgentRuleSync(
+      window.myvibe.toggleProjectRuleSync(
         toIpcPlain({
-          agentId: target.id,
+          repoPath: selectedRepoPath.value,
+          fileKey: projectTarget.fileKey,
           enabled: nextEnabled
         })
       )
     );
     if (!res) return;
-    entries.value = res.entries;
+    projectEntries.value = res.entries;
     content.value = res.detail.content;
     editBuffer.value = res.detail.content;
-    updateCachedAgentEntry(res.detail.entry);
-    setCachedAgentContent(res.detail.entry.id, res.detail.content);
-    emit("catalog-updated", installedCount.value);
     emit("refresh-status");
-    notify(nextEnabled ? `已开启 ${target.name} 画像同步` : `已关闭 ${target.name} 画像同步`);
+    void loadBackups();
+    notify(
+      nextEnabled
+        ? `已开启 ${projectTarget.fileKey} 画像同步`
+        : `已关闭 ${projectTarget.fileKey} 画像同步`
+    );
   } finally {
     togglingSync.value = false;
+  }
+}
+
+async function restoreBackup(backupId: string) {
+  if (restoringBackupId.value) return;
+  restoringBackupId.value = backupId;
+  try {
+    if (scopeMode.value === "global") {
+      const target = selectedEntry.value;
+      if (!target) return;
+      const res = await runWithErrorToast(notify, () =>
+        window.myvibe.restoreRuleBackup(
+          toIpcPlain({
+            backupId,
+            agentId: target.id
+          })
+        )
+      );
+      if (!res) return;
+      content.value = res.content;
+      editBuffer.value = res.content;
+      backups.value = res.backups;
+      historyPopoverOpen.value = false;
+      setCachedAgentContent(target.id, res.content);
+      const list = await warmAgentRulesStore({ forceRefresh: true }).catch(() => null);
+      if (list) {
+        entries.value = list;
+        emit("catalog-updated", installedCount.value);
+      }
+      emit("refresh-status");
+      notify("已恢复历史备份");
+      return;
+    }
+
+    const projectTarget = selectedProjectEntry.value;
+    if (!projectTarget || !selectedRepoPath.value) return;
+    const res = await runWithErrorToast(notify, () =>
+      window.myvibe.restoreRuleBackup(
+        toIpcPlain({
+          backupId,
+          repoPath: selectedRepoPath.value,
+          fileKey: projectTarget.fileKey
+        })
+      )
+    );
+    if (!res) return;
+    content.value = res.content;
+    editBuffer.value = res.content;
+    backups.value = res.backups;
+    historyPopoverOpen.value = false;
+    const list = await window.myvibe
+      .listProjectRuleFiles(selectedRepoPath.value)
+      .catch(() => null);
+    if (list) {
+      projectEntries.value = list;
+    }
+    emit("refresh-status");
+    notify("已恢复历史备份");
+  } finally {
+    restoringBackupId.value = "";
   }
 }
 
@@ -729,8 +1477,18 @@ async function copyRuleContent() {
   }
 }
 
-async function revealRule(agentId: string) {
-  await runWithErrorToast(notify, () => window.myvibe.revealAgentRuleFile(agentId));
+async function revealCurrentRule() {
+  if (scopeMode.value === "global") {
+    const target = selectedEntry.value;
+    if (!target) return;
+    await runWithErrorToast(notify, () => window.myvibe.revealAgentRuleFile(target.id));
+    return;
+  }
+  const projectTarget = selectedProjectEntry.value;
+  if (!projectTarget || !selectedRepoPath.value) return;
+  await runWithErrorToast(notify, () =>
+    window.myvibe.revealProjectRuleFile(selectedRepoPath.value, projectTarget.fileKey)
+  );
 }
 
 async function copyL0ForCursor() {
@@ -748,15 +1506,41 @@ async function copyL0ForCursor() {
   }
 }
 
+function onDocumentPointerDown(e: MouseEvent) {
+  const target = e.target as Node | null;
+  if (!target) return;
+  if (repoPopoverOpen.value && repoPopoverWrapRef.value && !repoPopoverWrapRef.value.contains(target)) {
+    repoPopoverOpen.value = false;
+  }
+  if (historyPopoverOpen.value && historyWrapRef.value && !historyWrapRef.value.contains(target)) {
+    historyPopoverOpen.value = false;
+  }
+}
+
 function onKeyDown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-    if (editing.value && selectedEntry.value?.editable) {
+    if (editing.value && activeMeta.value?.editable) {
       e.preventDefault();
       void saveRule();
     }
     return;
   }
   if (e.key === "Escape") {
+    if (webRepoModalOpen.value) {
+      e.preventDefault();
+      webRepoModalOpen.value = false;
+      return;
+    }
+    if (historyPopoverOpen.value) {
+      e.preventDefault();
+      historyPopoverOpen.value = false;
+      return;
+    }
+    if (repoPopoverOpen.value) {
+      e.preventDefault();
+      repoPopoverOpen.value = false;
+      return;
+    }
     if (immersive.value) {
       e.preventDefault();
       immersive.value = false;
@@ -774,6 +1558,10 @@ watch(
   async () => {
     const targetId = props.focusAgentId;
     if (!targetId) return;
+    if (scopeMode.value !== "global") {
+      scopeMode.value = "global";
+      persistScope("global");
+    }
     if (entries.value.length === 0) {
       await loadEntries(false);
     }
@@ -782,8 +1570,8 @@ watch(
       if (!found.clientInstalled && !found.fileExists) {
         filterMode.value = "all";
       } else if (
-        filterMode.value === "synced" && !found.syncEnabled ||
-        filterMode.value === "configured" && (!found.fileExists || found.sizeBytes === 0)
+        (filterMode.value === "synced" && !found.syncEnabled) ||
+        (filterMode.value === "configured" && (!found.fileExists || found.sizeBytes === 0))
       ) {
         filterMode.value = "installed";
       }
@@ -799,11 +1587,18 @@ watch(
 
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
+  document.addEventListener("mousedown", onDocumentPointerDown);
   stopPersonaWatch = window.myvibe.onPersonaUpdated(() => {
-    if (!editing.value) {
+    if (editing.value) return;
+    if (scopeMode.value === "global") {
       void loadEntries(true);
+    } else if (selectedRepoPath.value) {
+      void loadProjectEntries(selectedRepoPath.value, true);
     }
   });
+  if (scopeMode.value === "project") {
+    void initProjectScope();
+  }
   void loadEntries(true);
 });
 
@@ -811,6 +1606,449 @@ onBeforeUnmount(() => {
   if (pathCopyTimer) window.clearTimeout(pathCopyTimer);
   if (contentCopyTimer) window.clearTimeout(contentCopyTimer);
   window.removeEventListener("keydown", onKeyDown);
+  document.removeEventListener("mousedown", onDocumentPointerDown);
   stopPersonaWatch?.();
 });
 </script>
+
+<style scoped>
+.scope-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.scope-tab {
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.scope-tab:hover:not(.is-active) {
+  color: var(--text-1);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.scope-tab.is-active {
+  background: var(--bg-canvas);
+  color: var(--text-1);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.project-selector-anchor {
+  position: relative;
+}
+
+.project-selector-btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  color: var(--text-1);
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.project-selector-btn:hover,
+.project-selector-btn.is-open {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.project-selector-icon {
+  color: var(--text-2);
+  flex: none;
+}
+
+.project-selector-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.project-selector-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-selector-path {
+  font-size: 11px;
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-selector-chevron {
+  color: var(--text-3);
+  flex: none;
+  transition: transform 0.14s ease;
+}
+
+.project-selector-btn.is-open .project-selector-chevron {
+  transform: rotate(180deg);
+}
+
+.project-repo-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  max-height: 260px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+}
+
+.project-repo-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 4px 4px;
+}
+
+.project-repo-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.project-repo-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.project-repo-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.project-repo-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(18, 23, 33, 0.22);
+}
+
+.project-repo-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(18, 23, 33, 0.36);
+}
+
+.project-repo-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-canvas);
+  padding: 6px 6px 4px;
+}
+
+.project-repo-filter {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-1);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+
+.project-repo-filter::placeholder {
+  color: var(--text-3);
+}
+
+.project-repo-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 7px 8px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--text-1);
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.12s ease;
+}
+
+.project-repo-item:hover,
+.project-repo-item.is-selected {
+  background: var(--bg-hover);
+}
+
+.project-repo-item-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-repo-item-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-repo-empty {
+  padding: 14px 10px;
+  font-size: 12px;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.project-repo-foot {
+  flex: none;
+  border-top: 1px solid var(--border);
+  padding: 4px;
+  background: var(--bg-canvas);
+}
+
+.project-repo-other {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 7px 9px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.project-repo-other:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.project-card-hint {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.detail-header-left {
+  min-width: 160px;
+}
+
+.detail-header-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.history-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.btn.is-history-open {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.history-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  width: 344px;
+  max-width: min(360px, calc(100vw - 32px));
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.12);
+  padding: 4px;
+}
+
+.history-popover::-webkit-scrollbar {
+  width: 4px;
+}
+
+.history-popover::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.history-popover::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.history-popover:hover::-webkit-scrollbar-thumb {
+  background: rgba(18, 23, 33, 0.22);
+}
+
+.history-popover::-webkit-scrollbar-thumb:hover {
+  background: rgba(18, 23, 33, 0.36);
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 9px;
+  border-radius: 7px;
+  transition: background 0.12s ease;
+}
+
+.history-item:hover {
+  background: var(--bg-subtle);
+}
+
+.history-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.history-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.history-time {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.history-reason {
+  font-size: 10.5px;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.history-reason.is-sync {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.history-reason.is-restore {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.history-size {
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.history-snippet {
+  font-size: 11.5px;
+  color: var(--text-2);
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-restore-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-1);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  flex: none;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.history-restore-btn:hover:not(:disabled) {
+  background: var(--btn-ink);
+  border-color: var(--btn-ink);
+  color: #ffffff;
+}
+
+.history-restore-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.web-repo-modal {
+  width: min(440px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.web-repo-modal-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.web-repo-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+</style>

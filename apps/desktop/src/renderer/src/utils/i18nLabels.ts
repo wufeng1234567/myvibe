@@ -45,7 +45,10 @@ export type LineIconName =
   | "tag"
   | "sparkles"
   | "terminal"
-  | "user";
+  | "user"
+  | "history"
+  | "git-branch"
+  | "columns";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
   ready: "已索引",
