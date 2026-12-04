@@ -43,7 +43,13 @@
                 @click="selectEntry(item)"
               >
                 <span class="global-search-item-icon">
-                  <LineIcon :name="item.icon" :size="14" />
+                  <img
+                    v-if="item.iconUrl"
+                    :src="item.iconUrl"
+                    alt=""
+                    class="global-search-agent-icon"
+                  />
+                  <LineIcon v-else :name="item.icon" :size="14" />
                 </span>
                 <div class="global-search-item-main">
                   <div class="global-search-item-top">
@@ -67,6 +73,7 @@
  * 同时查询文件台全文索引、四层经验笔记与代码轮子仓库，一键跳转定位直达具体文件/页码/笔记/代码组件。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { getBuiltinAgentIconDataUrl } from "../../utils/agentBrandMarks.js";
 import { formatNoteTopic, getFileCategoryIcon, type LineIconName } from "../../utils/i18nLabels.js";
 import LineIcon from "../icons/LineIcon.vue";
 
@@ -80,6 +87,7 @@ interface SearchEntryItem {
   locator?: string;
   personaTab?: "rules" | "candidates";
   icon: LineIconName;
+  iconUrl?: string;
 }
 
 const props = defineProps<{
@@ -165,7 +173,8 @@ async function runSearch() {
             title: a.name,
             sub: a.filePath,
             badge: a.syncEnabled ? "已同步" : a.fileExists ? a.fileName : a.clientInstalled ? "待创建" : "未安装",
-            icon: "terminal" as const
+            icon: "terminal" as const,
+            iconUrl: a.iconDataUrl || getBuiltinAgentIconDataUrl(a.id, a.name)
           }));
         if (flatResults.value.length > 0 && !flatResults.value.some((i) => i.uid === activeUid.value)) {
           activeUid.value = flatResults.value[0].uid;

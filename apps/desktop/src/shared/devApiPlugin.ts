@@ -8,6 +8,7 @@ import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import type { Plugin } from "vite";
+import { enrichAgentDetailWithIcon, enrichAgentEntriesWithIcons } from "./agentIcons.js";
 import { IPC_CHANNELS } from "./ipcContract.js";
 import {
   launchFileWithApplication,
@@ -311,14 +312,25 @@ export function myvibeDevApiPlugin(): Plugin {
               core.deletePersonaProfileRule(root, itemId),
             [IPC_CHANNELS.PERSONA_COMPILE_PREVIEW]: (opts) =>
               core.compilePersonaPrompt(root, opts || {}),
-            [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: () =>
-              core.listAgentGlobalRuleFiles(root),
-            [IPC_CHANNELS.PERSONA_READ_AGENT_RULE]: (agentId) =>
-              core.readAgentGlobalRuleFile(root, agentId),
-            [IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE]: (payload) =>
-              core.saveAgentGlobalRuleFile(root, payload.agentId, payload.content),
-            [IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC]: (payload) =>
-              core.toggleAgentRuleSync(root, payload.agentId, payload.enabled),
+            [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: async (opts?: { forceRefresh?: boolean }) =>
+              enrichAgentEntriesWithIcons(root, core.listAgentGlobalRuleFiles(root), {
+                forceRefresh: opts?.forceRefresh
+              }),
+            [IPC_CHANNELS.PERSONA_READ_AGENT_RULE]: async (agentId) =>
+              enrichAgentDetailWithIcon(root, core.readAgentGlobalRuleFile(root, agentId)),
+            [IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE]: async (payload) =>
+              enrichAgentDetailWithIcon(
+                root,
+                core.saveAgentGlobalRuleFile(root, payload.agentId, payload.content)
+              ),
+            [IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC]: async (payload) => {
+              const res = core.toggleAgentRuleSync(root, payload.agentId, payload.enabled);
+              const [entries, detail] = await Promise.all([
+                enrichAgentEntriesWithIcons(root, res.entries),
+                enrichAgentDetailWithIcon(root, res.detail)
+              ]);
+              return { ...res, entries, detail };
+            },
             [IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE]: () => false,
             [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
             [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),

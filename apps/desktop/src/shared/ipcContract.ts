@@ -387,7 +387,7 @@ export interface IpcContract {
     result: CompiledPersonaContext;
   };
   [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: {
-    args: [];
+    args: [opts?: { forceRefresh?: boolean }];
     result: AgentGlobalRuleEntry[];
   };
   [IPC_CHANNELS.PERSONA_READ_AGENT_RULE]: {

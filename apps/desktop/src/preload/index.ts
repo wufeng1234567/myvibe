@@ -145,7 +145,9 @@ const api = {
   compilePersonaPreview: (
     opts: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_COMPILE_PREVIEW>>[1]
   ) => invokeIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, opts),
-  listAgentRuleFiles: () => invokeIpc(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES),
+  listAgentRuleFiles: (
+    opts?: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_LIST_AGENT_RULES>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES, opts),
   readAgentRuleFile: (agentId: string) => invokeIpc(IPC_CHANNELS.PERSONA_READ_AGENT_RULE, agentId),
   saveAgentRuleFile: (
     payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE>>[1]

@@ -563,6 +563,7 @@ export interface AgentGlobalRuleEntry {
   sizeBytes: number;
   scopeNote: string;
   detectedForms: string[];
+  iconDataUrl?: string;
   autoDiscovered?: boolean;
 }
 

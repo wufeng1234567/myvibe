@@ -85,18 +85,22 @@
           @click="selectAgent(entry.id)"
           @keydown.enter.prevent="selectAgent(entry.id)"
         >
-          <div class="card-top">
-            <div class="agent-card-title-wrap">
-              <span class="card-title">{{ entry.name }}</span>
-              <span v-if="entry.detectedForms && entry.detectedForms.length > 0" class="agent-surface-pill">
-                {{ entry.detectedForms.join(' · ') }}
-              </span>
+          <div class="agent-card-row">
+            <div class="agent-icon-frame">
+              <img :src="resolveIcon(entry)" :alt="entry.name" class="agent-icon-img" />
             </div>
-            <span class="badge persona-agent-status" :class="statusClass(entry)">
-              {{ statusLabel(entry) }}
-            </span>
+            <div class="agent-card-body">
+              <div class="agent-card-top">
+                <span class="agent-card-name" :title="entry.name">{{ entry.name }}</span>
+                <span class="badge persona-agent-status" :class="statusClass(entry)">
+                  {{ statusLabel(entry) }}
+                </span>
+              </div>
+              <div class="agent-card-path" :title="entry.filePath">
+                {{ formatCompactPath(entry.filePath) }}
+              </div>
+            </div>
           </div>
-          <div class="agent-card-path" :title="entry.filePath">{{ entry.filePath }}</div>
         </div>
       </div>
     </aside>
@@ -110,6 +114,13 @@
               <LineIcon name="arrow-left" :size="14" />
               <span>返回</span>
             </button>
+            <div class="agent-detail-icon-frame">
+              <img
+                :src="resolveIcon(selectedEntry)"
+                :alt="selectedEntry.name"
+                class="agent-detail-icon-img"
+              />
+            </div>
             <div class="detail-header-main">
               <div class="detail-title">
                 <span>{{ selectedEntry.name }}</span>
@@ -335,6 +346,7 @@
  */
 import type { AgentGlobalRuleEntry } from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { getBuiltinAgentIconDataUrl } from "../utils/agentBrandMarks.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatFileSize } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
@@ -435,6 +447,17 @@ const renderedHtml = computed(() => {
   return renderMarkdown(cleaned);
 });
 
+function resolveIcon(entry: AgentGlobalRuleEntry): string {
+  return entry.iconDataUrl || getBuiltinAgentIconDataUrl(entry.id, entry.name);
+}
+
+function formatCompactPath(fp: string): string {
+  return (fp || "")
+    .replace(/^[A-Za-z]:\\Users\\[^\\]+\\/i, "~/")
+    .replace(/^\/(?:Users|home)\/[^/]+\//, "~/")
+    .replace(/\\/g, "/");
+}
+
 function statusLabel(entry: AgentGlobalRuleEntry): string {
   if (entry.syncEnabled) return "已同步";
   if (!entry.editable) return "内置库";
@@ -460,8 +483,12 @@ function onCompositionEnd(val: string) {
   query.value = val;
 }
 
-async function loadEntries(preserveSelected = true) {
-  const list = await runWithErrorToast(notify, () => window.myvibe.listAgentRuleFiles());
+async function loadEntries(preserveSelected = true, forceRefresh = false) {
+  const list = await runWithErrorToast(notify, () =>
+    window.myvibe.listAgentRuleFiles(
+      forceRefresh ? toIpcPlain({ forceRefresh: true }) : undefined
+    )
+  );
   if (!list) return;
   entries.value = list;
   emit("catalog-updated", installedCount.value);
@@ -480,7 +507,7 @@ async function rescanAgents() {
   if (scanning.value) return;
   scanning.value = true;
   try {
-    await loadEntries(true);
+    await loadEntries(true, true);
     notify(`已扫描本机，共检测到 ${installedCount.value} 款 Agent`);
   } finally {
     scanning.value = false;

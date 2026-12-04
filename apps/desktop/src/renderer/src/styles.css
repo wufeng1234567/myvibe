@@ -4069,7 +4069,7 @@ mark.hl-mark.is-current {
 
 /* 本机 AI 客户端全局规则一级分栏工作台 */
 .agent-list-card {
-  padding: 9px 12px;
+  padding: 9px 11px;
   margin-bottom: 6px;
 }
 
@@ -4077,39 +4077,94 @@ mark.hl-mark.is-current {
   margin-top: 8px;
 }
 
-.agent-card-title-wrap {
+.agent-card-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-  flex-wrap: wrap;
+  gap: 11px;
 }
 
-.agent-card-title-wrap .card-title {
-  flex: 0 1 auto;
-}
-
-.agent-surface-pill {
-  font-size: 10.5px;
-  line-height: 1.4;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--bg-sidebar);
+.agent-icon-frame {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--bg-canvas);
   border: 1px solid var(--border);
-  color: var(--text-2);
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.agent-icon-img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  border-radius: 5px;
+  display: block;
+}
+
+.agent-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .agent-card-path {
-  margin-top: 4px;
+  margin-top: 3px;
   font-size: 11.5px;
   font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
   color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.agent-detail-icon-frame {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.agent-detail-icon-img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 6px;
+  display: block;
+}
+
+.global-search-agent-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  border-radius: 4px;
+  display: block;
 }
 
 .persona-agent-status {

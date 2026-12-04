@@ -129,6 +129,10 @@ import {
   loadResolvedCache,
   saveResolvedCache
 } from "./openersWin32.js";
+import {
+  enrichAgentDetailWithIcon,
+  enrichAgentEntriesWithIcons
+} from "../shared/agentIcons.js";
 
 // 必须在 app ready 前声明自定义协议权限，使内嵌 PDF 阅读器与图片流式加载正常工作
 protocol.registerSchemesAsPrivileged([
@@ -611,18 +615,44 @@ function registerIpcHandlers(): void {
   handleIpc(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, (opts) =>
     compilePersonaPrompt(MYVIBE_HOME, opts || {})
   );
-  handleIpc(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES, () =>
-    listAgentGlobalRuleFiles(MYVIBE_HOME)
+  const getNativeAgentExeIcon = async (exePath: string): Promise<string | undefined> => {
+    try {
+      const img = await app.getFileIcon(exePath, { size: "large" });
+      return img && !img.isEmpty() ? img.toDataURL() : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  handleIpc(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES, async (opts) =>
+    enrichAgentEntriesWithIcons(MYVIBE_HOME, listAgentGlobalRuleFiles(MYVIBE_HOME), {
+      forceRefresh: opts?.forceRefresh,
+      getNativeExeIcon: getNativeAgentExeIcon
+    })
   );
-  handleIpc(IPC_CHANNELS.PERSONA_READ_AGENT_RULE, (agentId) =>
-    readAgentGlobalRuleFile(MYVIBE_HOME, agentId)
+  handleIpc(IPC_CHANNELS.PERSONA_READ_AGENT_RULE, async (agentId) =>
+    enrichAgentDetailWithIcon(MYVIBE_HOME, readAgentGlobalRuleFile(MYVIBE_HOME, agentId), {
+      getNativeExeIcon: getNativeAgentExeIcon
+    })
   );
-  handleIpc(IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE, (payload) =>
-    saveAgentGlobalRuleFile(MYVIBE_HOME, payload.agentId, payload.content)
+  handleIpc(IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE, async (payload) =>
+    enrichAgentDetailWithIcon(
+      MYVIBE_HOME,
+      saveAgentGlobalRuleFile(MYVIBE_HOME, payload.agentId, payload.content),
+      { getNativeExeIcon: getNativeAgentExeIcon }
+    )
   );
-  handleIpc(IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC, (payload) =>
-    toggleAgentRuleSync(MYVIBE_HOME, payload.agentId, payload.enabled)
-  );
+  handleIpc(IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC, async (payload) => {
+    const res = toggleAgentRuleSync(MYVIBE_HOME, payload.agentId, payload.enabled);
+    const [entries, detail] = await Promise.all([
+      enrichAgentEntriesWithIcons(MYVIBE_HOME, res.entries, {
+        getNativeExeIcon: getNativeAgentExeIcon
+      }),
+      enrichAgentDetailWithIcon(MYVIBE_HOME, res.detail, {
+        getNativeExeIcon: getNativeAgentExeIcon
+      })
+    ]);
+    return { ...res, entries, detail };
+  });
   handleIpc(IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE, async (agentId) => {
     const entry = resolveAgentRuleEntry(MYVIBE_HOME, agentId);
     if (fs.existsSync(entry.filePath)) {

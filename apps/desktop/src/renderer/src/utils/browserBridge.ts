@@ -94,7 +94,7 @@ export function ensureBrowserBridge(): void {
     togglePersonaRulePin: (itemId) => postBridge(IPC_CHANNELS.PERSONA_TOGGLE_PIN, itemId),
     deletePersonaProfileRule: (itemId) => postBridge(IPC_CHANNELS.PERSONA_DELETE_RULE, itemId),
     compilePersonaPreview: (opts) => postBridge(IPC_CHANNELS.PERSONA_COMPILE_PREVIEW, opts),
-    listAgentRuleFiles: () => postBridge(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES),
+    listAgentRuleFiles: (opts) => postBridge(IPC_CHANNELS.PERSONA_LIST_AGENT_RULES, opts),
     readAgentRuleFile: (agentId) => postBridge(IPC_CHANNELS.PERSONA_READ_AGENT_RULE, agentId),
     saveAgentRuleFile: (payload) => postBridge(IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE, payload),
     toggleAgentRuleSync: (payload) => postBridge(IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC, payload),

@@ -81,6 +81,37 @@ interface RawAgentSpec {
   detectedForms: string[];
   autoDiscovered?: boolean;
   extraInstalledDirs?: string[];
+  extInstalled?: boolean;
+}
+
+const IDE_EXTENSION_ROOTS = (home: string): string[] => [
+  path.join(home, ".vscode", "extensions"),
+  path.join(home, ".cursor", "extensions"),
+  path.join(home, ".trae-cn", "extensions"),
+  path.join(home, ".trae", "extensions"),
+  path.join(home, ".qoder-cn", "extensions"),
+  path.join(home, ".qoder", "extensions"),
+  path.join(home, ".windsurf", "extensions"),
+  path.join(home, ".gemini", "antigravity", "extensions")
+];
+
+/** 探测主流 IDE 扩展目录中是否已安装指定前缀的插件，避免遗漏纯扩展形态 Agent */
+function hasIdeExtension(home: string, prefixes: string[]): boolean {
+  const lowerPrefixes = prefixes.map((p) => p.toLowerCase());
+  for (const rootDir of IDE_EXTENSION_ROOTS(home)) {
+    if (!fs.existsSync(rootDir)) continue;
+    try {
+      const items = fs.readdirSync(rootDir, { withFileTypes: true });
+      for (const item of items) {
+        if (!item.isDirectory()) continue;
+        const lowerName = item.name.toLowerCase();
+        if (lowerPrefixes.some((p) => lowerName.startsWith(p))) return true;
+      }
+    } catch {
+      // 忽略权限受限扩展目录
+    }
+  }
+  return false;
 }
 
 function normalizePathKey(fp: string): string {
@@ -180,7 +211,7 @@ function buildBuiltinSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
     },
     {
       id: "deepseek-harness",
-      name: "DeepSeek Harness (DSH)",
+      name: "DeepSeek Harness",
       clientDir: dshDir,
       filePath: path.join(dshDir, "AGENTS.md"),
       editable: true,
@@ -206,7 +237,11 @@ function buildBuiltinSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".claude", "CLAUDE.md"),
       editable: true,
       syncSupported: true,
-      detectedForms: fs.existsSync(path.join(home, ".claude")) ? ["CLI"] : [],
+      extInstalled: hasIdeExtension(home, ["anthropic.claude-code-"]),
+      detectedForms: collectExisting([
+        { exists: fs.existsSync(path.join(home, ".claude")), label: "CLI" },
+        { exists: hasIdeExtension(home, ["anthropic.claude-code-"]), label: "插件" }
+      ]),
       scopeNote: "Claude Code CLI 与 IDE 插件用户级全局记忆文件"
     },
     {
@@ -267,7 +302,13 @@ function buildBuiltinSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(docsClineDir, "Rules", "AGENTS.md"),
       editable: true,
       syncSupported: true,
-      detectedForms: fs.existsSync(docsClineDir) || fs.existsSync(dotClineDir) ? ["插件"] : [],
+      extInstalled: hasIdeExtension(home, ["saoudrizwan.claude-dev-"]),
+      detectedForms:
+        fs.existsSync(docsClineDir) ||
+        fs.existsSync(dotClineDir) ||
+        hasIdeExtension(home, ["saoudrizwan.claude-dev-"])
+          ? ["插件"]
+          : [],
       extraInstalledDirs: [dotClineDir],
       scopeNote: "Cline 自动加载 ~/Documents/Cline/Rules/ 下全部 Markdown 规则"
     },
@@ -278,8 +319,12 @@ function buildBuiltinSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(home, ".copilot", "copilot-instructions.md"),
       editable: true,
       syncSupported: true,
-      detectedForms: fs.existsSync(path.join(home, ".copilot")) ? ["CLI"] : [],
-      scopeNote: "GitHub Copilot CLI 用户级全局指令文件"
+      extInstalled: hasIdeExtension(home, ["github.copilot-", "github.copilot-chat-"]),
+      detectedForms: collectExisting([
+        { exists: fs.existsSync(path.join(home, ".copilot")), label: "CLI" },
+        { exists: hasIdeExtension(home, ["github.copilot-", "github.copilot-chat-"]), label: "插件" }
+      ]),
+      scopeNote: "GitHub Copilot CLI 与插件用户级全局指令文件"
     },
     {
       id: "codex",
@@ -318,7 +363,9 @@ function buildBuiltinSpecs(opts: AgentRuleCatalogOptions = {}): RawAgentSpec[] {
       filePath: path.join(rooDir, "rules", "AGENTS.md"),
       editable: true,
       syncSupported: true,
-      detectedForms: fs.existsSync(rooDir) ? ["插件"] : [],
+      extInstalled: hasIdeExtension(home, ["rooveterinaryinc.roo-cline-"]),
+      detectedForms:
+        fs.existsSync(rooDir) || hasIdeExtension(home, ["rooveterinaryinc.roo-cline-"]) ? ["插件"] : [],
       scopeNote: "Roo Code 全局规则目录 ~/.roo/rules/AGENTS.md"
     },
     {
@@ -442,7 +489,8 @@ export function listAgentGlobalRuleFiles(
   const entries = specs.map((spec, order): { entry: AgentGlobalRuleEntry; order: number } => {
     const fileExists = fs.existsSync(spec.filePath);
     const hasExtraDir = Boolean(spec.extraInstalledDirs?.some((d) => fs.existsSync(d)));
-    const clientInstalled = fs.existsSync(spec.clientDir) || fileExists || hasExtraDir;
+    const clientInstalled =
+      fs.existsSync(spec.clientDir) || fileExists || hasExtraDir || Boolean(spec.extInstalled);
     let sizeBytes = 0;
     let hasSyncedBlock = false;
 
