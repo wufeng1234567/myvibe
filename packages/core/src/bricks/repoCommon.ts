@@ -265,6 +265,7 @@ export function tryAutoCommit(root: string, message: string): { gitCommitted: bo
       const tracked = execFileSync("git", ["ls-files", "--", rel], {
         cwd: root,
         encoding: "utf8",
+        windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"]
       });
       return Boolean(tracked.trim());
@@ -272,10 +273,15 @@ export function tryAutoCommit(root: string, message: string): { gitCommitted: bo
     if (targets.length === 0) {
       return { gitCommitted: false, gitNote: "no knowledge asset paths to stage" };
     }
-    execFileSync("git", ["add", "-A", "--", ...targets], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", ["add", "-A", "--", ...targets], {
+      cwd: root,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
     const status = execFileSync("git", ["status", "--porcelain", "--", ...targets], {
       cwd: root,
       encoding: "utf8",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
     if (!status.trim()) {
@@ -284,6 +290,7 @@ export function tryAutoCommit(root: string, message: string): { gitCommitted: bo
     execFileSync("git", ["commit", "-m", message, "--", ...targets], {
       cwd: root,
       encoding: "utf8",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
     return { gitCommitted: true, gitNote: `committed: ${message}` };

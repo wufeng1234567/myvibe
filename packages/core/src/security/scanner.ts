@@ -212,6 +212,7 @@ export function checkOutboundRedLight(
     try {
       execFileSync("git", ["ls-files", "--error-unmatch", "ai-gateway.json"], {
         cwd: root,
+        windowsHide: true,
         stdio: ["ignore", "ignore", "ignore"]
       });
       tracked = true;

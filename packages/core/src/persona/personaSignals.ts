@@ -224,6 +224,7 @@ function safeGit(repoDir: string, args: string[]): string {
     return execFileSync("git", args, {
       cwd: repoDir,
       encoding: "utf8",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     }).trim();
   } catch {
