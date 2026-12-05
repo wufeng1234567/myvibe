@@ -55,12 +55,18 @@ function buildCleanEnv() {
   return env;
 }
 
+function toJScriptAsciiString(str) {
+  return JSON.stringify(String(str)).replace(/[^\x20-\x7E]/g, (ch) => {
+    return `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  });
+}
+
 function showWindowsFailurePopup(message) {
   if (process.platform !== "win32" || process.env.MYVIBE_LAUNCHER_NO_DIALOG === "1") return;
   const popupPath = path.join(os.tmpdir(), `myvibe-launch-err-${process.pid}.js`);
   const script = [
     'var shell = new ActiveXObject("WScript.Shell");',
-    `shell.Popup(${JSON.stringify(message)}, 0, ${JSON.stringify("拾叶 · MyVibe 启动失败")}, 16);`
+    `shell.Popup(${toJScriptAsciiString(message)}, 0, ${toJScriptAsciiString("拾叶 · MyVibe 启动失败")}, 16);`
   ].join("\n");
   try {
     fs.writeFileSync(popupPath, script, "utf8");

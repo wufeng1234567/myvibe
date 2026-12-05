@@ -11,6 +11,8 @@ using System.Runtime.InteropServices;
 public static class Win32ShellNotify {
   [DllImport("shell32.dll", CharSet = CharSet.Auto, SetLastError = true)]
   public static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern void SHChangeNotify(int wEventId, int uFlags, string dwItem1, IntPtr dwItem2);
 }
 "@
 }
@@ -34,11 +36,7 @@ $userDesktop = [Environment]::GetFolderPath('Desktop')
 $shortcutName = "$([char]0x62FE)$([char]0x53F6) $([char]0x00B7) MyVibe.lnk"
 $shortcutPath = Join-Path $userDesktop $shortcutName
 
-# 先删旧快捷方式再新建，强制 Windows Explorer 立刻应用新图标与热更新启动目标
-if (Test-Path $shortcutPath) {
-  Remove-Item -Force $shortcutPath
-}
-
+# 原地更新快捷方式，保留桌面图标原有排布位置后再通知 Explorer 刷新图标缓存
 $wsh = New-Object -ComObject WScript.Shell
 $sc = $wsh.CreateShortcut($shortcutPath)
 $sc.TargetPath = $wscriptExe
@@ -48,6 +46,8 @@ $sc.IconLocation = "$folioIcoPath,0"
 $sc.Description = "$([char]0x62FE)$([char]0x53F6) $([char]0x00B7) MyVibe $([char]0x672C)$([char]0x5730)$([char]0x53CC)$([char]0x6838)$([char]0x5DE5)$([char]0x4F5C)$([char]0x53F0)$([char]0xFF08)$([char]0x70ED)$([char]0x66F4)$([char]0x65B0)$([char]0xFF09)"
 $sc.Save()
 
+[Win32ShellNotify]::SHChangeNotify(0x00002000, 0x0005, $shortcutPath, [IntPtr]::Zero)
+[Win32ShellNotify]::SHChangeNotify(0x00002000, 0x0005, $folioIcoPath, [IntPtr]::Zero)
 $ie4uinit = Join-Path $env:SystemRoot 'System32\ie4uinit.exe'
 if (Test-Path $ie4uinit) {
   & $ie4uinit -show | Out-Null
