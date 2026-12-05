@@ -11,6 +11,8 @@ export const ASSET_ID_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 
 export const LOCAL_MACHINE_IGNORED_FILES = [
   "ai-gateway.json",
+  "dsh-delegate.json",
+  "dsh-jobs/",
   "desktop-ui-state.json",
   "openers.json",
   "openwith-cache.json",

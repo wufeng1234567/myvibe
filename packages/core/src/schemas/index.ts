@@ -887,3 +887,120 @@ export interface DataRepoGitSyncResult {
   status: DataRepoGitStatus;
   message: string;
 }
+
+export type DshPermissionMode = "read-only" | "workspace-write" | "danger-full-access";
+
+export type DshJobStatus = "running" | "completed" | "failed" | "cancelled" | "timeout";
+
+export interface DshDelegateConfig {
+  defaultProvider: string;
+  defaultModel: string;
+  defaultReasoningEffort: string;
+  defaultProfile: string;
+  maxConcurrency: number;
+  defaultTimeoutMs: number;
+  updatedAt: string;
+}
+
+export interface DshModelEntry {
+  id: string;
+  name: string;
+  contextWindow?: number;
+  inputModalities: string[];
+  reasoningEfforts: string[];
+  isFlashTier: boolean;
+}
+
+export interface DshProviderCatalog {
+  id: string;
+  displayName: string;
+  api?: string;
+  models: DshModelEntry[];
+}
+
+export interface DshUsageSummary {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cacheReadTokens?: number;
+  reasoningTokens?: number;
+}
+
+export interface DshToolCallTrace {
+  callId: string;
+  tool: string;
+  inputPreview: string;
+  status?: string;
+  resultPreview?: string;
+}
+
+export interface DshJobSummary {
+  jobId: string;
+  label: string;
+  status: DshJobStatus;
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+  permissionMode: DshPermissionMode;
+  cwd: string;
+  sessionId?: string;
+  startedAt: string;
+  finishedAt?: string;
+  elapsedMs: number;
+  stepCount: number;
+  toolCallsCount: number;
+  error?: string;
+}
+
+export interface DshJobSnapshot extends DshJobSummary {
+  profile: string;
+  resumedFromSessionId?: string;
+  exitCode?: number | null;
+  usage?: DshUsageSummary;
+  latestThinking?: string;
+  latestText?: string;
+  finalText?: string;
+  stderrTail?: string;
+  toolCalls?: DshToolCallTrace[];
+  thinkingBlocks?: string[];
+}
+
+export interface DshStatusResult {
+  installed: boolean;
+  version?: string;
+  runtimeCommand?: string;
+  runtimeArgsPrefix?: string[];
+  profile: string;
+  configuredDefault?: {
+    provider: string;
+    model: string;
+    reasoningEffort?: string;
+  };
+  effectiveDefault: {
+    provider: string;
+    model: string;
+    reasoningEffort?: string;
+  };
+  maxConcurrency: number;
+  runningJobsCount: number;
+  providers: DshProviderCatalog[];
+  activeJobs: DshJobSummary[];
+  recentJobs: DshJobSummary[];
+  errorMessage?: string;
+}
+
+export interface DelegateToDshRequest {
+  task: string;
+  cwd: string;
+  provider?: string;
+  model?: string;
+  reasoningEffort?: string;
+  permissionMode?: DshPermissionMode;
+  sessionId?: string;
+  background?: boolean;
+  waitSeconds?: number;
+  timeoutMs?: number;
+  label?: string;
+  profile?: string;
+  includeTrace?: boolean;
+}

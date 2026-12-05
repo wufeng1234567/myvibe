@@ -184,6 +184,27 @@ export {
   summarizeVaultFileWithAi
 } from "./vault/vaultMultimodal.js";
 export {
+  DEFAULT_DSH_MAX_CONCURRENCY,
+  DEFAULT_DSH_MODEL,
+  DEFAULT_DSH_PROFILE,
+  DEFAULT_DSH_PROVIDER,
+  DEFAULT_DSH_TIMEOUT_MS,
+  buildDelegatedTaskPrompt,
+  buildDshPatchYaml,
+  clearDshStatusCache,
+  delegateToDsh,
+  getDshDelegateConfig,
+  getDshDelegateConfigPath,
+  getDshTask,
+  inspectDshStatus,
+  parseDshDumpConfigYaml,
+  resolveDshRuntime,
+  saveDshDelegateConfig,
+  shutdownAllDshJobs,
+  type ParsedDshDumpConfig,
+  type ResolvedDshRuntime
+} from "./ai/dshDelegate.js";
+export {
   classifyGatewayError,
   getPersonaConfig,
   getPersonaConfigPath,

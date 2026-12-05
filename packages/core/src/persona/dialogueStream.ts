@@ -176,6 +176,7 @@ export function isSyntheticSystemQuery(raw: string): boolean {
   if (!text) return false;
   return (
     /^(?:<system-reminder>|<CONTEXT_SUMMARY>|\[plan review|<automated_reminder>|#\s*Milestone Continuation\b)/i.test(text) ||
+    /^\[MYVIBE_DELEGATE\b/i.test(text) ||
     /^Current runtime context\.\s+This snapshot supersedes/i.test(text) ||
     /^Time sampled while preparing turn\s+\d+/i.test(text) ||
     /^(?:\[MNEMON\]|MNEMON RUNTIME MEMORY SNAPSHOT\b|\[dsh-mnemon:)/i.test(text) ||
