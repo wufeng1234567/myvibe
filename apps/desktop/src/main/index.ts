@@ -209,6 +209,42 @@ let vaultWatcher: VaultFolderWatcherHandle | null = null;
 let personaWatchers: fs.FSWatcher[] = [];
 let personaNotifyTimer: NodeJS.Timeout | undefined;
 
+function appendMainCrashLog(label: string, err: unknown): void {
+  try {
+    fs.mkdirSync(MYVIBE_HOME, { recursive: true });
+    const detail = err instanceof Error ? err.stack || err.message : String(err);
+    fs.appendFileSync(
+      path.join(MYVIBE_HOME, "desktop-launcher.log"),
+      `\n[${new Date().toISOString()}] [main:${label}] ${detail}\n`,
+      "utf8"
+    );
+  } catch {
+    // 日志写入异常绝不反向阻断主进程流程
+  }
+}
+
+process.on("uncaughtException", (err) => {
+  appendMainCrashLog("uncaughtException", err);
+});
+process.on("unhandledRejection", (reason) => {
+  appendMainCrashLog("unhandledRejection", reason);
+});
+
+const IS_SMOKE_MODE = process.env.MYVIBE_SMOKE_TEST === "1";
+const HAS_SINGLE_INSTANCE_LOCK = IS_SMOKE_MODE ? true : app.requestSingleInstanceLock();
+if (!HAS_SINGLE_INSTANCE_LOCK) {
+  app.quit();
+} else if (!IS_SMOKE_MODE) {
+  app.on("second-instance", () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
+}
+
 function applyAndPersistUiState(patch: DesktopUiSessionPatch): DesktopUiSessionState {
   cachedUiState = mergeUiSessionState(cachedUiState, patch);
   writeDesktopUiStateToDisk(MYVIBE_HOME, cachedUiState);
@@ -465,6 +501,8 @@ function createWindow(): void {
   if (!isSmokeMode) {
     if (restoredBounds.maximized) {
       win.maximize();
+    } else if (!win.isVisible()) {
+      win.show();
     }
     let boundsSaveTimer: NodeJS.Timeout | undefined;
     const captureAndSaveBounds = () => {
@@ -1170,36 +1208,43 @@ function registerIpcHandlers(): void {
   });
 }
 
-void app.whenReady().then(() => {
-  if (process.platform === "win32") {
-    app.setAppUserModelId("com.myvibe.desktop");
-  }
-  registerAssetProtocol();
-  installChineseApplicationMenu();
-  registerIpcHandlers();
-  vaultWatcher = startVaultFolderWatcher(MYVIBE_HOME, (report) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send(VAULT_AUTO_SYNCED_EVENT, report);
-      }
-    }
-  });
-  syncPersonaToRuleFiles(MYVIBE_HOME);
-  startPersonaWatchers();
-  const warmupTimer = setTimeout(() => {
+if (HAS_SINGLE_INSTANCE_LOCK) {
+  void app.whenReady().then(() => {
     try {
-      syncLocalAgentSessions(MYVIBE_HOME);
-    } catch {
-      // 忽略后台多端会话预热异常
-    }
-  }, 1800);
-  if (typeof warmupTimer.unref === "function") warmupTimer.unref();
-  createWindow();
+      if (process.platform === "win32") {
+        app.setAppUserModelId("com.myvibe.desktop");
+      }
+      registerAssetProtocol();
+      installChineseApplicationMenu();
+      registerIpcHandlers();
+      vaultWatcher = startVaultFolderWatcher(MYVIBE_HOME, (report) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(VAULT_AUTO_SYNCED_EVENT, report);
+          }
+        }
+      });
+      syncPersonaToRuleFiles(MYVIBE_HOME);
+      startPersonaWatchers();
+      const warmupTimer = setTimeout(() => {
+        try {
+          syncLocalAgentSessions(MYVIBE_HOME);
+        } catch {
+          // 忽略后台多端会话预热异常
+        }
+      }, 1800);
+      if (typeof warmupTimer.unref === "function") warmupTimer.unref();
+      createWindow();
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      app.on("activate", () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      });
+    } catch (err) {
+      appendMainCrashLog("whenReady", err);
+      throw err;
+    }
   });
-});
+}
 
 app.on("before-quit", () => {
   vaultWatcher?.stop();

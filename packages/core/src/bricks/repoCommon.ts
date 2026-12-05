@@ -13,6 +13,7 @@ export const LOCAL_MACHINE_IGNORED_FILES = [
   "ai-gateway.json",
   "dsh-delegate.json",
   "dsh-jobs/",
+  "desktop-launcher.log",
   "desktop-ui-state.json",
   "openers.json",
   "openwith-cache.json",

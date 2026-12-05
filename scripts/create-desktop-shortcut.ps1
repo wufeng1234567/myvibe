@@ -20,14 +20,14 @@ $desktopDir = Join-Path $repoRoot 'apps\desktop'
 $resourcesDir = Join-Path $desktopDir 'resources'
 # 独立图标文件名（与 Folio 完全同源同款），绕过 Windows 资源管理器旧缓存
 $folioIcoPath = Join-Path $resourcesDir 'myvibe-folio.ico'
-$launcherVbs = Join-Path $PSScriptRoot 'launch-desktop-dev.vbs'
+$launcherJs = Join-Path $PSScriptRoot 'launch-desktop-dev.js'
 $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
 
 if (-not (Test-Path $folioIcoPath)) {
   throw "Desktop icon not found: $folioIcoPath"
 }
-if (-not (Test-Path $launcherVbs)) {
-  throw "Hot-reload launcher not found: $launcherVbs"
+if (-not (Test-Path $launcherJs)) {
+  throw "Hot-reload launcher not found: $launcherJs"
 }
 
 $userDesktop = [Environment]::GetFolderPath('Desktop')
@@ -42,7 +42,7 @@ if (Test-Path $shortcutPath) {
 $wsh = New-Object -ComObject WScript.Shell
 $sc = $wsh.CreateShortcut($shortcutPath)
 $sc.TargetPath = $wscriptExe
-$sc.Arguments = "//nologo `"$launcherVbs`""
+$sc.Arguments = "//nologo //E:JScript `"$launcherJs`""
 $sc.WorkingDirectory = $desktopDir
 $sc.IconLocation = "$folioIcoPath,0"
 $sc.Description = "$([char]0x62FE)$([char]0x53F6) $([char]0x00B7) MyVibe $([char]0x672C)$([char]0x5730)$([char]0x53CC)$([char]0x6838)$([char]0x5DE5)$([char]0x4F5C)$([char]0x53F0)$([char]0xFF08)$([char]0x70ED)$([char]0x66F4)$([char]0x65B0)$([char]0xFF09)"
@@ -55,5 +55,5 @@ if (Test-Path $ie4uinit) {
 [Win32ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
 
 Write-Host "ICON_FOLIO_ICO: $folioIcoPath ($((Get-Item $folioIcoPath).Length) bytes)"
-Write-Host "LAUNCHER_VBS: $launcherVbs ($((Get-Item $launcherVbs).Length) bytes)"
+Write-Host "LAUNCHER_JS: $launcherJs ($((Get-Item $launcherJs).Length) bytes)"
 Write-Host "SHORTCUT: $shortcutPath ($((Get-Item $shortcutPath).Length) bytes)"
