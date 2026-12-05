@@ -57,3 +57,10 @@ This skill pairs with the global `myvibe` MCP server (`call_mcp_tool` with `Serv
 
 1. When the user asks to create formatted documents or sample files (`.pdf`, `.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.md`, `.txt`, `.html`, `.xml`, `.json`, `.zip`, `.rar`), call `generate_file(outputPath, title, content, sheets, entries)` directly (or reuse brick `utils/multi-format-file-generator`).
 2. When importing local files or folders into the Vault programmatically, call `ingest_vault_path(paths, sourceMode)` to recursively scan directories and map nested files.
+
+---
+
+## 6. Workflow E: Cross-Agent Offload to DeepSeek Harness (`dsh_status` / `delegate_to_dsh` / `get_dsh_task`)
+
+1. Load skill `dsh-offload` whenever offloading tedious, mechanical, read-only, or disjoint-file side-tasks to spare DeepSeek Harness (`dsh` CLI) capacity.
+2. Call `delegate_to_dsh(task, cwd, background: true)` (defaults to `magpie` / `workbuddy/deepseek-v4.1-flash`) while Antigravity executes primary architectural work, then retrieve via `get_dsh_task(jobId, waitSeconds)` and verify output (pass `sessionId` for targeted rework).

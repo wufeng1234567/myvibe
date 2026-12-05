@@ -27,4 +27,5 @@
 - **User Action Triggers (Any Language)**:
   - Archive/upgrade a brick or record a note (`prefs/`, `pitfalls/`, `patterns/`, `refs/`) -> load `myvibe-workflow`, follow decoupling/template rules, and write to `myvibe`.
   - Proactively record newly stated user habits/aesthetic rules and reusable decoupled UI/utility bricks into `myvibe`, or ask briefly when unsure.
+  - **Idle LLM Offload (`dsh`)**: When handling tedious, mechanical, read-only, or disjoint-file side-tasks (boilerplate tests, batch docs/comments, scans/audits, second-opinion reviews) that benefit from parallel execution, load `dsh-offload` and dispatch via `myvibe` / `delegate_to_dsh` (default `magpie` / `workbuddy/deepseek-v4.1-flash`, pass `background: true` while working on primary tasks; keep core architecture & final review on the main agent).
 <!-- END myvibe-rule -->
