@@ -35,9 +35,64 @@ afterEach(() => {
 });
 
 describe("@myvibe/mcp v0.1.0", () => {
-  it("registers all 25 tools, enforces soft local warnings, and exposes progressive vault, generator, AI gateway & outbound security tools", async () => {
+  it("registers all 28 tools, enforces soft local warnings, and exposes progressive vault, generator, AI gateway, DSH offload & outbound security tools", async () => {
     const dataRoot = makeTempDir("myvibe-mcp-data-");
     const extDir = makeTempDir("myvibe-mcp-ext-");
+    const mockDshPath = path.join(extDir, "mock-dsh.mjs");
+    fs.writeFileSync(
+      mockDshPath,
+      `
+import fs from "node:fs";
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("0.2.1-mcp-mock"); process.exit(0); }
+if (args.includes("--dump-config")) {
+  console.log(\`
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: magpie
+    model: workbuddy/deepseek-v4.1-flash
+- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  config:
+    providers:
+      magpie:
+        displayName: Magpie
+        models:
+          - id: workbuddy/deepseek-v4.1-flash
+            name: Deepseek-V4.1-Flash
+            input: [text, image]
+            reasoningEfforts:
+              low: low
+              high: high
+          - id: workbuddy/glm-5.3-flash
+            name: GLM-5.3-Flash
+            input: [text, image]
+            reasoningEfforts:
+              low: low
+              high: high
+- id: mcp-myvibe
+  name: '@deepseek-ai/dsh-mcp-client'
+  config:
+    serverName: myvibe
+\`);
+  process.exit(0);
+}
+let stdinText = "";
+for await (const chunk of process.stdin) stdinText += chunk.toString("utf8");
+const patchIdx = args.indexOf("--patch");
+const patchContent = patchIdx >= 0 && fs.existsSync(args[patchIdx + 1]) ? fs.readFileSync(args[patchIdx + 1], "utf8") : "";
+const runEmit = () => {
+  console.log(JSON.stringify({ type: "session", sessionId: "session-mcp-dsh-1", cwd: process.cwd() }));
+  console.log(JSON.stringify({ type: "status", phase: "step_start", turn: 1, step: 1 }));
+  console.log(JSON.stringify({ type: "final", text: patchContent }));
+  process.exit(0);
+};
+if (stdinText.includes("BG_DELAY")) setTimeout(runEmit, 120);
+else runEmit();
+`,
+      "utf8"
+    );
 
     // 启动轻量 Mock Magpie 统一网关验证 MCP 多模态工具契约
     const mockGateway = http.createServer((req, res) => {
@@ -129,7 +184,8 @@ describe("@myvibe/mcp v0.1.0", () => {
         ...process.env,
         MYVIBE_HOME: dataRoot,
         MYVIBE_AI_BASE_URL: `http://127.0.0.1:${gwAddr.port}/v1`,
-        MYVIBE_AI_API_KEY: "magpie"
+        MYVIBE_AI_API_KEY: "magpie",
+        MYVIBE_DSH_BIN: mockDshPath
       },
       stderr: "pipe"
     });
@@ -139,21 +195,25 @@ describe("@myvibe/mcp v0.1.0", () => {
       await client.connect(transport);
       const instr = client.getInstructions() || "";
       assert.ok(instr.includes("Layer 1 (Catalog Scan)"), instr);
+      assert.ok(instr.includes("Cross-Agent Idle LLM Offload"), instr);
       assert.ok(instr.includes("[Document Vault (1 local files"), instr);
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 25);
+      assert.equal(names.length, 28);
       assert.deepEqual(names, [
         "analyze_vault_multimodal",
         "bricks_status",
         "check_outbound_security",
+        "delegate_to_dsh",
         "delete_brick",
         "delete_note",
+        "dsh_status",
         "generate_file",
         "get_brick",
         "get_companion_note",
         "get_developer_persona",
+        "get_dsh_task",
         "get_note",
         "ingest_vault_path",
         "list_ai_models",
@@ -368,6 +428,52 @@ describe("@myvibe/mcp v0.1.0", () => {
         arguments: { dimension: "workflow", rule: "" }
       })) as { isError?: boolean };
       assert.equal(badRule.isError, true);
+
+      // Verify DSH offload MCP tools: dsh_status, sync/default delegate_to_dsh, async model override & get_dsh_task
+      const dshStatus = parseJson(await client.callTool({ name: "dsh_status", arguments: { forceRefresh: true } }));
+      assert.equal(dshStatus.installed, true);
+      assert.equal(dshStatus.effectiveDefault.provider, "magpie");
+      assert.equal(dshStatus.effectiveDefault.model, "workbuddy/deepseek-v4.1-flash");
+
+      const dshSync = parseJson(
+        await client.callTool({
+          name: "delegate_to_dsh",
+          arguments: { cwd: extDir, task: "Inspect sample", permissionMode: "read-only" }
+        })
+      );
+      assert.equal(dshSync.status, "completed");
+      assert.equal(dshSync.model, "workbuddy/deepseek-v4.1-flash");
+      assert.ok((dshSync.finalText as string).includes('model: "workbuddy/deepseek-v4.1-flash"'));
+
+      const dshBg = parseJson(
+        await client.callTool({
+          name: "delegate_to_dsh",
+          arguments: {
+            cwd: extDir,
+            task: "BG_DELAY override check",
+            model: "workbuddy/glm-5.3-flash",
+            reasoningEffort: "low",
+            background: true,
+            label: "MCP async test"
+          }
+        })
+      );
+      assert.equal(dshBg.status, "running");
+
+      const dshDone = parseJson(
+        await client.callTool({
+          name: "get_dsh_task",
+          arguments: { jobId: dshBg.jobId, waitSeconds: 5 }
+        })
+      );
+      assert.equal(dshDone.status, "completed");
+      assert.equal(dshDone.model, "workbuddy/glm-5.3-flash");
+      assert.ok((dshDone.finalText as string).includes('model: "workbuddy/glm-5.3-flash"'));
+      assert.ok((dshDone.finalText as string).includes('reasoningEffort: "low"'));
+
+      const dshList = parseJson(await client.callTool({ name: "get_dsh_task", arguments: {} }));
+      assert.equal(dshList.runningCount, 0);
+      assert.ok(dshList.jobs.length >= 2);
     } finally {
       await client.close().catch(() => {});
       mockGateway.close();
