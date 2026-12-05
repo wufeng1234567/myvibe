@@ -75,9 +75,9 @@ Coordinate Antigravity (main architect & integrator) with idle **DeepSeek Harnes
 
 ## 4. Permission Modes & Windows Guardrails
 
-- `"read-only"`: Safest mode for analysis, search, audits, and diff review.
-- `"workspace-write"`: File edits inside `cwd` without shell commands. **Windows note**: in `workspace-write`, `dsh` blocks `pwsh` inside the Windows AppContainer ACL sandbox, so instruct `dsh` to edit files directly without calling `pwsh`.
-- `"danger-full-access"`: Use when `dsh` must run `pnpm test`, `tsc`, `node`, or `git diff` inside `cwd`. Always constrain allowed file paths in the brief and forbid `git push`, `dsh`, and out-of-scope deletes.
+- `"read-only"`: Safest mode for analysis, search, audits, and diff review. On Windows, `delegate_to_dsh` automatically disables `tool-pwsh` and `pwsh-sandbox` via `--patch` so `dsh-sandbox-windows-acl` never triggers or modifies NTFS integrity labels.
+- `"workspace-write"`: File edits inside `cwd` without shell commands. **Windows note**: `delegate_to_dsh` automatically disables `tool-pwsh` and `pwsh-sandbox` via `--patch` in `read-only` and `workspace-write` modes so `dsh-sandbox-windows-acl` never stamps `Low Mandatory Level` onto user workspaces; `dsh` uses filesystem tools (`read`, `write`, `edit`, `glob`, `grep`) directly.
+- `"danger-full-access"`: Use when `dsh` must run `pnpm test`, `tsc`, `node`, or `git diff` inside `cwd` (bypasses the Windows ACL sandbox without modifying directory ACLs). Always constrain allowed file paths in the brief and forbid `git push`, `dsh`, and out-of-scope deletes.
 
 ---
 

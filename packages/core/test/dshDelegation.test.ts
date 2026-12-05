@@ -96,6 +96,12 @@ if (args.includes("--dump-config")) {
   config:
     serverName: myvibe
     transport: stdio
+- id: pwsh-sandbox
+  name: '@deepseek-ai/dsh-pwsh-sandbox'
+  disabled: !!js process.platform !== 'win32'
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
 \`);
   process.exit(0);
 }
@@ -215,6 +221,12 @@ describe("dshDelegate", () => {
   disabled: true
   config:
     serverName: myvibe
+- id: pwsh-sandbox
+  name: '@deepseek-ai/dsh-pwsh-sandbox'
+  disabled: !!js process.platform !== 'win32'
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
 `;
     const parsed = parseDshDumpConfigYaml(yaml);
     assert.deepEqual(parsed.configuredDefault, {
@@ -222,6 +234,7 @@ describe("dshDelegate", () => {
       model: "workbuddy/deepseek-v4.1-flash"
     });
     assert.deepEqual(parsed.myvibeMcpEntryIds, ["mcp-myvibe"]);
+    assert.deepEqual(parsed.winSandboxEntryIds, ["pwsh-sandbox", "tool-pwsh"]);
     assert.equal(parsed.providers.length, 2);
 
     const serialized = JSON.stringify(parsed);
@@ -311,9 +324,25 @@ describe("dshDelegate", () => {
     assert.equal(fs.existsSync(payload1.patchPath), false, "temp patch file must be cleaned up");
     assert.ok(payload1.patchContent.includes('model: "workbuddy/deepseek-v4.1-flash"'));
     assert.ok(payload1.patchContent.includes('- id: "mcp-myvibe"\n  disabled: true'));
+    if (process.platform === "win32") {
+      assert.ok(payload1.patchContent.includes('- id: "pwsh-sandbox"\n  disabled: true'));
+      assert.ok(payload1.patchContent.includes('- id: "tool-pwsh"\n  disabled: true'));
+    }
     assert.equal(payload1.mode, "read-only");
     assert.equal(payload1.depth, "1");
     assert.equal(payload1.hasDelegateTag, true);
+
+    const fullAccessJob = await delegateToDsh(root, {
+      cwd: workDir,
+      task: "Run tests in full access mode",
+      permissionMode: "danger-full-access"
+    });
+    assert.equal(fullAccessJob.status, "completed");
+    const fullPayload = JSON.parse(fullAccessJob.finalText || "{}") as { patchContent: string; mode: string };
+    assert.equal(fullPayload.mode, "danger-full-access");
+    assert.ok(fullPayload.patchContent.includes('- id: "mcp-myvibe"\n  disabled: true'));
+    assert.equal(fullPayload.patchContent.includes("pwsh-sandbox"), false);
+    assert.equal(fullPayload.patchContent.includes("tool-pwsh"), false);
 
     // 2. Explicit model override + reasoningEffort + session continuation
     const overrideJob = await delegateToDsh(root, {
@@ -371,6 +400,12 @@ describe("dshDelegate", () => {
     const afterDefault = await delegateToDsh(root, { cwd: workDir, task: "Default changed" });
     assert.equal(afterDefault.model, "workbuddy/glm-5.3-flash");
     assert.equal(afterDefault.reasoningEffort, "low");
+    assert.equal(afterDefault.permissionMode, "workspace-write");
+    if (process.platform === "win32") {
+      const afterPayload = JSON.parse(afterDefault.finalText || "{}") as { patchContent: string };
+      assert.ok(afterPayload.patchContent.includes('- id: "pwsh-sandbox"\n  disabled: true'));
+      assert.ok(afterPayload.patchContent.includes('- id: "tool-pwsh"\n  disabled: true'));
+    }
   });
 
   it("supports background parallel execution, long-poll completion, cancellation, timeouts, and recursion guard", async () => {

@@ -59,6 +59,7 @@ export interface ParsedDshDumpConfig {
   };
   providers: DshProviderCatalog[];
   myvibeMcpEntryIds: string[];
+  winSandboxEntryIds: string[];
 }
 
 interface LiveDshJob {
@@ -360,9 +361,23 @@ export function parseDshDumpConfigYaml(yamlText: string): ParsedDshDumpConfig {
   let configuredDefault: ParsedDshDumpConfig["configuredDefault"];
   const providers: DshProviderCatalog[] = [];
   const myvibeMcpEntryIds: string[] = [];
+  const winSandboxEntryIds: string[] = [];
 
   for (const entry of topEntries) {
     if (entry.disabled) continue;
+
+    if (
+      entry.id &&
+      (entry.id === "tool-pwsh" ||
+        entry.id === "pwsh-sandbox" ||
+        entry.name.includes("dsh-tool-pwsh") ||
+        entry.name.includes("dsh-pwsh-sandbox"))
+    ) {
+      if (!winSandboxEntryIds.includes(entry.id)) {
+        winSandboxEntryIds.push(entry.id);
+      }
+      continue;
+    }
 
     if (entry.id === "agent-default-model" || entry.name.includes("dsh-agent-default-model")) {
       let provider = "";
@@ -419,7 +434,8 @@ export function parseDshDumpConfigYaml(yamlText: string): ParsedDshDumpConfig {
   return {
     ...(configuredDefault ? { configuredDefault } : {}),
     providers,
-    myvibeMcpEntryIds
+    myvibeMcpEntryIds,
+    winSandboxEntryIds
   };
 }
 
@@ -648,7 +664,7 @@ export function buildDelegatedTaskPrompt(
   ];
   if (opts.permissionMode === "workspace-write" && platform === "win32") {
     lines.push(
-      "Windows workspace-write note: `pwsh` is blocked by the Windows ACL sandbox in this mode; use filesystem tools (`read`, `write`, `edit`, `glob`, `grep`) directly and do NOT call `pwsh`."
+      "Windows workspace-write note: `pwsh` is disabled in this mode to avoid Windows Low-IL ACL changes; use filesystem tools (`read`, `write`, `edit`, `glob`, `grep`) directly and do NOT call `pwsh`."
     );
   } else if (opts.permissionMode === "danger-full-access") {
     lines.push(
@@ -1238,12 +1254,20 @@ export async function delegateToDsh(root: string, req: DelegateToDshRequest): Pr
   const sessionIdArg = req.sessionId?.trim() || "";
   const includeTrace = req.includeTrace !== false;
 
+  const winSandboxDisableIds =
+    process.platform === "win32" && permissionMode !== "danger-full-access"
+      ? dumpState
+        ? dumpState.parsed.winSandboxEntryIds
+        : ["tool-pwsh", "pwsh-sandbox"]
+      : [];
+  const disableEntryIds = [...new Set([...(dumpState?.parsed.myvibeMcpEntryIds || []), ...winSandboxDisableIds])];
+
   const patchPath = path.join(os.tmpdir(), `myvibe-dsh-patch-${jobId}.yml`);
   const patchYaml = buildDshPatchYaml({
     provider: selection.provider,
     model: selection.model,
     reasoningEffort: selection.reasoningEffort,
-    disableEntryIds: dumpState?.parsed.myvibeMcpEntryIds || []
+    disableEntryIds
   });
   fs.writeFileSync(patchPath, patchYaml, "utf8");
 
