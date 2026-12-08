@@ -11,7 +11,16 @@ import {
   getPersonaObservationsPath,
   parseObservationsMarkdown
 } from "../persona/personaFiles.js";
-import type { BrickMeta, CompiledPersonaContext, NoteDomain, NoteMeta } from "../schemas/index.js";
+import { searchDialogues } from "../persona/dialogueHistory.js";
+import type {
+  BrickMeta,
+  CompiledPersonaContext,
+  DialogueSearchHit,
+  NoteDomain,
+  NoteMeta,
+  VaultSearchHit
+} from "../schemas/index.js";
+import { searchVault } from "../vault/vaultStore.js";
 import { readAllBricks } from "./bricksStore.js";
 import { formatNoteDomainLabel, normalizeNoteDomain } from "./noteTaxonomy.js";
 import { readAllNotes } from "./notesStore.js";
@@ -334,6 +343,7 @@ interface PrecisionAsset {
   kind: "brick" | "note";
   meta: BrickMeta | NoteMeta;
   identityTerms: string[];
+  summaryTerms: string[];
   rawPhrases: string[];
   symptomSentences: Array<{ raw: string; terms: string[] }>;
 }
@@ -344,6 +354,7 @@ function buildPrecisionIndex(
     kind: "brick" | "note";
     meta: BrickMeta | NoteMeta;
     title?: string;
+    summary?: string;
     aliases?: string[];
     tags?: string[];
     triggers?: string[];
@@ -376,6 +387,8 @@ function buildPrecisionIndex(
       }
     }
 
+    const summaryTerms = extractTermsFromText(asset.summary || "").filter((t) => !identityTerms.has(t));
+
     const symptomSentences = (Array.isArray(asset.symptoms) ? asset.symptoms : []).map((sym) => ({
       raw: String(sym || ""),
       terms: extractTermsFromText(sym)
@@ -391,6 +404,7 @@ function buildPrecisionIndex(
       kind: asset.kind,
       meta: asset.meta,
       identityTerms: [...identityTerms],
+      summaryTerms,
       rawPhrases: [...rawPhrases],
       symptomSentences
     });
@@ -445,11 +459,13 @@ export interface RecallContextResult {
     projects?: string[];
     score: number;
   }>;
+  vaultHits?: VaultSearchHit[];
+  dialogueHits?: DialogueSearchHit[];
   personaContext?: CompiledPersonaContext;
   compactText: string;
 }
 
-/** 基于透明 IDF 与症状短语双锚点进行精准召回，返回紧凑型摘要供 LLM 二次按需拉取 */
+/** 基于透明 IDF 与症状短语双锚点进行精准召回，可选联合文档台与跨会话永久对话索引作紧凑兜底 */
 export function recallContext(
   root: string,
   {
@@ -458,7 +474,11 @@ export function recallContext(
     stack = [],
     maxBricks = 3,
     maxNotes = 3,
-    excludeKeys = []
+    excludeKeys = [],
+    includeVault = false,
+    includeDialogues = false,
+    maxVault = 3,
+    maxDialogues = 3
   }: {
     query: string;
     cwd?: string;
@@ -466,6 +486,10 @@ export function recallContext(
     maxBricks?: number;
     maxNotes?: number;
     excludeKeys?: string[];
+    includeVault?: boolean;
+    includeDialogues?: boolean;
+    maxVault?: number;
+    maxDialogues?: number;
   }
 ): RecallContextResult {
   const wsContext = detectWorkspaceContext(cwd);
@@ -494,6 +518,7 @@ export function recallContext(
       kind: "brick" as const,
       meta,
       title: meta.title,
+      summary: meta.summary,
       aliases: meta.aliases,
       tags: meta.tags,
       triggers: meta.triggers,
@@ -504,12 +529,56 @@ export function recallContext(
       kind: "note" as const,
       meta,
       title: meta.title,
+      summary: meta.summary,
       aliases: meta.aliases,
       tags: meta.tags,
       triggers: meta.triggers,
       symptoms: meta.symptoms
     }))
   ];
+
+  const appendCrossStoreHits = (
+    baseLines: string[],
+    hasPrimaryHits: boolean
+  ): { vaultHits: VaultSearchHit[]; dialogueHits: DialogueSearchHit[]; lines: string[] } => {
+    const lines = [...baseLines];
+    let vaultHits: VaultSearchHit[] = [];
+    let dialogueHits: DialogueSearchHit[] = [];
+
+    if (includeVault && maxVault > 0) {
+      try {
+        const rawVault = searchVault(root, { query, limit: Math.max(maxVault, 5) });
+        vaultHits = rawVault
+          .filter((h) => h.score >= 6 || (!hasPrimaryHits && h.score >= 1.2))
+          .slice(0, maxVault);
+        for (const v of vaultHits) {
+          const loc = v.matchedLocator ? ` (${v.matchedLocator})` : "";
+          const desc = v.snippet || v.companionPreview || v.resolvedPath;
+          lines.push(`- [Vault File] \`${v.id}\` | ${v.title}${loc} — ${shorten(desc, 90)}`);
+        }
+      } catch {
+        // 忽略文档台检索异常，保证主召回稳定
+      }
+    }
+
+    if (includeDialogues && maxDialogues > 0) {
+      try {
+        const rawDialogues = searchDialogues(root, { query, limit: Math.max(maxDialogues, 5) });
+        dialogueHits = rawDialogues
+          .filter((d) => d.score >= 6 || (!hasPrimaryHits && d.score >= 1.5))
+          .slice(0, maxDialogues);
+        for (const d of dialogueHits) {
+          const ref = d.conversationUri || d.sessionId;
+          const ws = d.workspaceLabel ? ` (${d.workspaceLabel})` : "";
+          lines.push(`- [Past Dialogue] ${ref}${ws} | ${shorten(d.snippet || d.userQuery, 95)}`);
+        }
+      } catch {
+        // 忽略对话历史检索异常，保证主召回稳定
+      }
+    }
+
+    return { vaultHits, dialogueHits, lines };
+  };
 
   if (allAssets.length === 0) {
     const personaCtx = compilePersonaPrompt(root, {
@@ -518,12 +587,16 @@ export function recallContext(
       mode: "contextual",
       maxTokens: 240
     });
+    const baseLines = personaCtx.promptBlock ? [personaCtx.promptBlock] : [];
+    const cross = appendCrossStoreHits(baseLines, false);
     return {
       detectedStack: activeStack,
       bricks: [],
       notes: [],
+      ...(cross.vaultHits.length > 0 ? { vaultHits: cross.vaultHits } : {}),
+      ...(cross.dialogueHits.length > 0 ? { dialogueHits: cross.dialogueHits } : {}),
       ...(personaCtx.promptBlock ? { personaContext: personaCtx } : {}),
-      compactText: personaCtx.promptBlock || ""
+      compactText: cross.lines.join("\n")
     };
   }
 
@@ -562,6 +635,15 @@ export function recallContext(
         if (isUniqueTechnical) {
           hasStrongSingleAnchor = true;
         }
+      }
+    }
+
+    for (const term of asset.summaryTerms) {
+      const idf = idfMap.get(term);
+      if (!idf) continue;
+      if (queryMatchesAnchor(sanitizedLower, term)) {
+        matchedTerms.add(term);
+        queryScore += idf * 0.75;
       }
     }
 
@@ -701,11 +783,16 @@ export function recallContext(
     }
   }
 
+  const hasPrimaryHits = topBricks.length > 0 || topNotes.length > 0;
+  const cross = appendCrossStoreHits(lines, hasPrimaryHits);
+
   return {
     detectedStack: activeStack,
     bricks: topBricks,
     notes: topNotes,
+    ...(cross.vaultHits.length > 0 ? { vaultHits: cross.vaultHits } : {}),
+    ...(cross.dialogueHits.length > 0 ? { dialogueHits: cross.dialogueHits } : {}),
     ...(personaCtx.promptBlock ? { personaContext: personaCtx } : {}),
-    compactText: lines.join("\n")
+    compactText: cross.lines.join("\n")
   };
 }

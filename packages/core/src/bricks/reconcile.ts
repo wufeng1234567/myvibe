@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../db/database.js";
+import { backfillDialogueHistoryFromStreams } from "../persona/dialogueHistory.js";
 import type { ReconcileReport } from "../schemas/index.js";
 import { getBricksRoot, readAllBricks, syncBrickToDb } from "./bricksStore.js";
 import { getNotesRoot, readAllNotes, syncNoteToDb } from "./notesStore.js";
@@ -71,6 +72,12 @@ export function reconcileDiskAssetsToDb(root: string): ReconcileReport {
       deleteAsset.run(assetId);
       removedStale += 1;
     }
+  }
+
+  try {
+    backfillDialogueHistoryFromStreams(root);
+  } catch {
+    // 历史对话回填异常不阻断资产对账启动
   }
 
   return { syncedBricks, syncedNotes, removedStale };

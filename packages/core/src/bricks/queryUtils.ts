@@ -1,7 +1,8 @@
 /**
- * 轻量多语言查询分词与排序工具：支持中英文混排检索，并针对 3 字以上中文词做 2-gram 回退召回。
+ * 轻量多语言查询分词与排序工具：支持中英文混排检索，使用 Intl.Segmenter 切分中文复合词与未登录连续串，并拆解下划线/连字符。
  */
 const CJK_RE = /^[\u4e00-\u9fff]+$/;
+const CJK_WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
 
 export interface ParsedTerms {
   primaryTerms: string[];
@@ -21,18 +22,68 @@ export function parseQueryTerms(rawQuery: string): ParsedTerms {
 
   const primarySet = new Set<string>();
   const bigramSet = new Set<string>();
+  const singleFallback = new Set<string>();
 
   for (const chunk of rawChunks) {
-    const parts = chunk.match(/[\u4e00-\u9fff]+|[a-z0-9_.-]+/g) || [chunk];
+    const parts = chunk.match(/[\u4e00-\u9fff]+|[a-z0-9_]+/g) || [chunk];
     for (const part of parts) {
       if (!part) continue;
-      primarySet.add(part);
-      if (CJK_RE.test(part) && part.length >= 3) {
-        for (let i = 0; i <= part.length - 2; i += 1) {
-          bigramSet.add(part.slice(i, i + 2));
+      if (CJK_RE.test(part)) {
+        const segs: string[] = [];
+        for (const seg of CJK_WORD_SEGMENTER.segment(part)) {
+          if (!seg.isWordLike) continue;
+          const w = seg.segment.trim();
+          if (w) segs.push(w);
+        }
+
+        let singleBuf = "";
+        const flushSingles = (nextWord?: string) => {
+          if (!singleBuf) return;
+          if (singleBuf.length >= 2) {
+            for (let i = 0; i <= singleBuf.length - 2; i += 1) {
+              const bg = singleBuf.slice(i, i + 2);
+              primarySet.add(bg);
+              bigramSet.add(bg);
+            }
+          } else if (nextWord && nextWord.length >= 1) {
+            const bridge = `${singleBuf}${nextWord[0]}`;
+            primarySet.add(bridge);
+            bigramSet.add(bridge);
+          } else {
+            singleFallback.add(singleBuf);
+          }
+          singleBuf = "";
+        };
+
+        for (const w of segs) {
+          if (w.length === 1) {
+            singleBuf += w;
+          } else {
+            flushSingles(w);
+            primarySet.add(w);
+            if (w.length >= 3) {
+              for (let i = 0; i <= w.length - 2; i += 1) {
+                bigramSet.add(w.slice(i, i + 2));
+              }
+            }
+          }
+        }
+        flushSingles();
+      } else {
+        const trimmed = part.replace(/^_+|_+$/g, "");
+        if (!trimmed) continue;
+        primarySet.add(trimmed);
+        if (trimmed.includes("_")) {
+          for (const sp of trimmed.split(/_+/).filter(Boolean)) {
+            bigramSet.add(sp);
+          }
         }
       }
     }
+  }
+
+  if (primarySet.size === 0) {
+    for (const s of singleFallback) primarySet.add(s);
   }
 
   return {

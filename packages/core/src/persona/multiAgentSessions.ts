@@ -12,6 +12,7 @@ import { detectWorkspaceStack } from "../bricks/recall.js";
 import { ensureDataRepoGitignore } from "../bricks/repoCommon.js";
 import type { MultiAgentSyncReport, PersonaDialogueTurn } from "../schemas/index.js";
 import {
+  cacheFullReplyForTurn,
   cleanUserQueryForTransport,
   extractTurnsFromTranscriptTail,
   getPersonaStreamsDir,
@@ -248,7 +249,13 @@ function parseDshSessionRows(rows: Record<string, unknown>[], fallbackId: string
   const workspaceLabel = cwd ? path.basename(path.resolve(cwd)) : undefined;
 
   const turns: PersonaDialogueTurn[] = [];
-  let pendingUser: { key: string; createdAt: string; query: string; hasAttachment: boolean } | null = null;
+  let pendingUser: {
+    key: string;
+    createdAt: string;
+    query: string;
+    hasAttachment: boolean;
+    mentionedFiles: string[];
+  } | null = null;
   let lastReply = "";
 
   const flush = () => {
@@ -258,14 +265,17 @@ function parseDshSessionRows(rows: Record<string, unknown>[], fallbackId: string
       .update(`${sessionId}:${pendingUser.key}:${pendingUser.query.slice(0, 80)}`)
       .digest("hex")
       .slice(0, 12);
+    const turnId = `turn-dsh-${hash}`;
+    cacheFullReplyForTurn(turnId, lastReply);
     turns.push({
-      turnId: `turn-dsh-${hash}`,
+      turnId,
       sessionId,
       createdAt: pendingUser.createdAt,
       sourceAgent: "deepseek-harness",
       ...(workspaceLabel ? { workspaceLabel } : {}),
       workspaceStack,
       ...(pendingUser.hasAttachment ? { hasAttachment: true } : {}),
+      ...(pendingUser.mentionedFiles.length > 0 ? { mentionedFiles: pendingUser.mentionedFiles } : {}),
       userQuery: pendingUser.query,
       assistantSummary: slimAssistantReplyForTransport(lastReply),
       reflected: false
@@ -299,7 +309,8 @@ function parseDshSessionRows(rows: Record<string, unknown>[], fallbackId: string
         key: String(data.id || row.seq || turns.length),
         createdAt: toIsoTimestamp(row.time),
         query: cleaned.text,
-        hasAttachment: cleaned.hasAttachment
+        hasAttachment: cleaned.hasAttachment,
+        mentionedFiles: cleaned.mentionedFiles
       };
       lastReply = "";
       continue;
@@ -354,7 +365,13 @@ function parseWorkBuddyJsonl(rawJsonl: string, fallbackId: string): {
   const workspaceLabel = detectedCwd ? path.basename(path.resolve(detectedCwd)) : undefined;
 
   const turns: PersonaDialogueTurn[] = [];
-  let pendingUser: { key: string; createdAt: string; query: string; hasAttachment: boolean } | null = null;
+  let pendingUser: {
+    key: string;
+    createdAt: string;
+    query: string;
+    hasAttachment: boolean;
+    mentionedFiles: string[];
+  } | null = null;
   let lastReply = "";
 
   const flush = () => {
@@ -364,14 +381,17 @@ function parseWorkBuddyJsonl(rawJsonl: string, fallbackId: string): {
       .update(`${sessionId}:${pendingUser.key}:${pendingUser.query.slice(0, 80)}`)
       .digest("hex")
       .slice(0, 12);
+    const turnId = `turn-wb-${hash}`;
+    cacheFullReplyForTurn(turnId, lastReply);
     turns.push({
-      turnId: `turn-wb-${hash}`,
+      turnId,
       sessionId,
       createdAt: pendingUser.createdAt,
       sourceAgent: "workbuddy",
       ...(workspaceLabel ? { workspaceLabel } : {}),
       workspaceStack,
       ...(pendingUser.hasAttachment ? { hasAttachment: true } : {}),
+      ...(pendingUser.mentionedFiles.length > 0 ? { mentionedFiles: pendingUser.mentionedFiles } : {}),
       userQuery: pendingUser.query,
       assistantSummary: slimAssistantReplyForTransport(lastReply),
       reflected: false
@@ -402,7 +422,8 @@ function parseWorkBuddyJsonl(rawJsonl: string, fallbackId: string): {
         key: String(row.id || i),
         createdAt: toIsoTimestamp(row.timestamp),
         query: cleaned.text,
-        hasAttachment: cleaned.hasAttachment
+        hasAttachment: cleaned.hasAttachment,
+        mentionedFiles: cleaned.mentionedFiles
       };
       lastReply = "";
       continue;

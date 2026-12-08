@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { detectWorkspaceStack } from "../bricks/recall.js";
 import { ensureDataRepoGitignore } from "../bricks/repoCommon.js";
 import type { PersonaDialogueTurn } from "../schemas/index.js";
+import { extractSafeMentionedBasenames, upsertDialogueHistoryTurn } from "./dialogueHistory.js";
 import {
   getPersonaConfig,
   getPersonaRuntimeState,
@@ -19,6 +20,19 @@ import {
   savePersonaRuntimeState,
   withPersonaLock
 } from "./personaConfig.js";
+
+const MAX_FULL_REPLY_CACHE = 200;
+const fullReplyCacheByTurnId = new Map<string, string>();
+
+export function cacheFullReplyForTurn(turnId: string, rawReply: string): void {
+  const clean = slimAssistantReplyForTransport(rawReply, 1200);
+  if (!turnId || !clean) return;
+  if (fullReplyCacheByTurnId.size >= MAX_FULL_REPLY_CACHE) {
+    const oldest = fullReplyCacheByTurnId.keys().next().value;
+    if (oldest) fullReplyCacheByTurnId.delete(oldest);
+  }
+  fullReplyCacheByTurnId.set(turnId, clean);
+}
 
 const STREAMS_DIR_NAME = "persona-streams";
 const ATTACHMENTS_DIR_NAME = "attachments";
@@ -184,14 +198,15 @@ export function isSyntheticSystemQuery(raw: string): boolean {
   );
 }
 
-/** 清洗用户原始提问，剥离宿主注入标签并折叠大段粘贴代码/报错 */
+/** 清洗用户原始提问，剥离宿主注入标签并折叠大段粘贴代码/报错，同时安全提取提及文件名 */
 export function cleanUserQueryForTransport(rawInput: string): {
   text: string;
   hasAttachment: boolean;
   attachmentPaths: string[];
+  mentionedFiles: string[];
 } {
   const raw = String(rawInput || "");
-  if (!raw.trim()) return { text: "", hasAttachment: false, attachmentPaths: [] };
+  if (!raw.trim()) return { text: "", hasAttachment: false, attachmentPaths: [], mentionedFiles: [] };
 
   const attachmentPaths = collectMetadataAttachmentPaths(raw);
   const hasAttachment =
@@ -199,7 +214,7 @@ export function cleanUserQueryForTransport(rawInput: string): {
 
   // 跳过里程碑压缩注入的系统上下文，不当成用户真实提问
   if (/^#\s*Milestone Continuation\b/i.test(raw.trim()) || /<CONTEXT_SUMMARY>/i.test(raw)) {
-    return { text: "", hasAttachment, attachmentPaths };
+    return { text: "", hasAttachment, attachmentPaths, mentionedFiles: [] };
   }
 
   let body = raw;
@@ -214,8 +229,12 @@ export function cleanUserQueryForTransport(rawInput: string): {
       .replace(/<CONTEXT_SUMMARY>[\s\S]*?<\/CONTEXT_SUMMARY>/gi, "");
   }
   if (isSyntheticSystemQuery(body)) {
-    return { text: "", hasAttachment, attachmentPaths };
+    return { text: "", hasAttachment, attachmentPaths, mentionedFiles: [] };
   }
+
+  const mentionedFiles = extractSafeMentionedBasenames(
+    reqMatch ? `${body}\n${raw.match(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/i)?.[0] || ""}` : body
+  );
 
   body = body.replace(/```[\s\S]*?```/g, (block) => {
     const lineCount = block.split(/\r?\n/).length;
@@ -225,17 +244,18 @@ export function cleanUserQueryForTransport(rawInput: string): {
   return {
     text: redactObservationText(body, 780),
     hasAttachment,
-    attachmentPaths
+    attachmentPaths,
+    mentionedFiles
   };
 }
 
 /** 瘦身 AI 最终正式回复：剔除代码块与文件路径链接，仅作背景参照避免喧宾夺主 */
-export function slimAssistantReplyForTransport(rawReply: string): string {
+export function slimAssistantReplyForTransport(rawReply: string, maxLen = 360): string {
   const cleaned = String(rawReply || "")
     .replace(/```[\s\S]*?```/g, "[代码块已省略]")
     .replace(/\[([^\]]+)\]\(file:\/\/\/[^)]+\)/g, "$1")
     .trim();
-  return redactObservationText(cleaned, 360);
+  return redactObservationText(cleaned, maxLen);
 }
 
 function readTailUtf8(filePath: string, maxBytes = TRANSCRIPT_TAIL_BYTES): string {
@@ -309,20 +329,24 @@ export function extractTurnsFromTranscriptTail(
     query: string;
     hasAttachment: boolean;
     attachmentPaths: string[];
+    mentionedFiles: string[];
   } | null = null;
   let lastFinalReply = "";
 
   const flushTurn = () => {
     if (!pendingUser || !pendingUser.query) return;
     const hasAttachment = pendingUser.hasAttachment || pendingUser.attachmentPaths.length > 0;
+    const turnId = `${sessionId}#${pendingUser.stepKey}`;
+    cacheFullReplyForTurn(turnId, lastFinalReply);
     turns.push({
-      turnId: `${sessionId}#${pendingUser.stepKey}`,
+      turnId,
       sessionId,
       createdAt: pendingUser.createdAt,
       workspaceLabel,
       workspaceStack,
       ...(hasAttachment ? { hasAttachment: true } : {}),
       ...(pendingUser.attachmentPaths.length > 0 ? { attachments: pendingUser.attachmentPaths } : {}),
+      ...(pendingUser.mentionedFiles.length > 0 ? { mentionedFiles: pendingUser.mentionedFiles } : {}),
       userQuery: pendingUser.query,
       assistantSummary: slimAssistantReplyForTransport(lastFinalReply),
       reflected: false
@@ -368,7 +392,8 @@ export function extractTurnsFromTranscriptTail(
         createdAt: String(row.created_at || row.timestamp || new Date().toISOString()),
         query: cleaned.text,
         hasAttachment: cleaned.hasAttachment || mediaPaths.length > 0,
-        attachmentPaths: mediaPaths
+        attachmentPaths: mediaPaths,
+        mentionedFiles: cleaned.mentionedFiles
       };
       lastFinalReply = "";
       continue;
@@ -455,6 +480,7 @@ export function extractLatestTurnFromHookPayload(
     workspaceStack: detectWorkspaceStack(cwd),
     ...(hasAttachment ? { hasAttachment: true } : {}),
     ...(cleaned.attachmentPaths.length > 0 ? { attachments: cleaned.attachmentPaths } : {}),
+    ...(cleaned.mentionedFiles.length > 0 ? { mentionedFiles: cleaned.mentionedFiles } : {}),
     userQuery: cleaned.text,
     assistantSummary: "",
     reflected: false
@@ -572,7 +598,7 @@ function pruneOrphanPersonaAttachmentsUnlocked(root: string): void {
 export function ingestDialogueTurn(
   root: string,
   turn: PersonaDialogueTurn,
-  opts: { cwd?: string; attachmentPaths?: string[] } = {}
+  opts: { cwd?: string; attachmentPaths?: string[]; fullAssistantReply?: string } = {}
 ): { recorded: boolean; reason?: string; pendingTurnCount: number; totalPendingCount: number } {
   const absRoot = path.resolve(root);
   const cfg = getPersonaConfig(absRoot);
@@ -608,9 +634,24 @@ export function ingestDialogueTurn(
       workspaceStack: Array.isArray(turn.workspaceStack) ? turn.workspaceStack : [],
       ...(turn.hasAttachment || staged.length > 0 ? { hasAttachment: true } : {}),
       ...(staged.length > 0 ? { attachments: staged } : {}),
+      ...(Array.isArray(turn.mentionedFiles) && turn.mentionedFiles.length > 0
+        ? { mentionedFiles: turn.mentionedFiles.slice(0, 12) }
+        : {}),
       userQuery: turn.userQuery,
       assistantSummary: turn.assistantSummary || "",
       reflected: false
+    };
+
+    const fullAssistantReply = opts.fullAssistantReply || fullReplyCacheByTurnId.get(turn.turnId);
+    const syncToPermanentHistory = (targetTurn: PersonaDialogueTurn) => {
+      try {
+        upsertDialogueHistoryTurn(absRoot, targetTurn, {
+          cwd: opts.cwd,
+          fullAssistantReply
+        });
+      } catch {
+        // 永久对话索引异常不阻断主搬运与画像流程
+      }
     };
 
     const existingIdx = existing.findIndex((t) => t.turnId === turn.turnId);
@@ -631,10 +672,15 @@ export function ingestDialogueTurn(
         nextItem.hasAttachment = true;
         patched = true;
       }
+      if ((!prev.mentionedFiles || prev.mentionedFiles.length === 0) && sanitizedTurn.mentionedFiles) {
+        nextItem.mentionedFiles = sanitizedTurn.mentionedFiles;
+        patched = true;
+      }
       if (patched) {
         existing[existingIdx] = nextItem;
         writeStreamFileAtomic(streamPath, existing);
         pruneOrphanPersonaAttachmentsUnlocked(absRoot);
+        syncToPermanentHistory(nextItem);
       }
       const pendingTurnCount = countAllPendingTurnsUnlocked(absRoot);
       const totalPendingCount = countInboxLinesQuick(absRoot) + pendingTurnCount;
@@ -646,6 +692,7 @@ export function ingestDialogueTurn(
     const pending = updated.filter((t) => !t.reflected).slice(-MAX_PENDING_TURNS_PER_SESSION);
     writeStreamFileAtomic(streamPath, [...reflected, ...pending]);
     pruneOrphanPersonaAttachmentsUnlocked(absRoot);
+    syncToPermanentHistory(sanitizedTurn);
 
     const pendingTurnCount = countAllPendingTurnsUnlocked(absRoot);
     const totalPendingCount = countInboxLinesQuick(absRoot) + pendingTurnCount;

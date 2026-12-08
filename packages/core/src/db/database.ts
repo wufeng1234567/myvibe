@@ -15,7 +15,7 @@ const MAX_FTS_INPUT_CHARS = 120_000;
 const MAX_FTS_TOKENS = 40_000;
 
 /** 当前 SQLite 数据库 Schema 版本号（配合 PRAGMA user_version 与 schema_migrations 审计表做事务升级） */
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;
 
 interface SchemaMigration {
   version: number;
@@ -129,6 +129,90 @@ const SCHEMA_MIGRATIONS: ReadonlyArray<SchemaMigration> = [
         db.exec("ALTER TABLE assets ADD COLUMN pinned_at TEXT NOT NULL DEFAULT ''");
       }
     }
+  },
+  {
+    version: 5,
+    name: "create_dialogue_history_fts_and_retokenize",
+    up: (db, root) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS dialogue_history (
+          turn_id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          source_agent TEXT NOT NULL DEFAULT '',
+          workspace_label TEXT NOT NULL DEFAULT '',
+          workspace_path TEXT NOT NULL DEFAULT '',
+          user_query TEXT NOT NULL,
+          assistant_summary TEXT NOT NULL DEFAULT '',
+          mentioned_files_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_dialogue_history_created ON dialogue_history(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_dialogue_history_session ON dialogue_history(session_id, created_at DESC);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS fts_dialogues USING fts5(
+          turn_id UNINDEXED,
+          session_id UNINDEXED,
+          workspace_tokens,
+          files_tokens,
+          query_tokens,
+          reply_tokens
+        );
+      `);
+
+      // 重建已有资产 FTS 词表，使旧库立即受益于下划线切分、驼峰拆词与未知中文连续串 2-gram 修复
+      const assetRows = db
+        .prepare(
+          `SELECT a.id, a.title, a.companion_note_path, a.companion_preview,
+                  (SELECT GROUP_CONCAT(t.name, char(31))
+                   FROM asset_tags at
+                   INNER JOIN tags t ON t.id = at.tag_id
+                   WHERE at.asset_id = a.id) AS tags_concat
+           FROM assets a`
+        )
+        .all() as Array<{
+        id: string;
+        title: string;
+        companion_note_path: string | null;
+        companion_preview: string;
+        tags_concat: string | null;
+      }>;
+
+      if (assetRows.length > 0) {
+        const selectChunks = db.prepare(
+          "SELECT raw_text FROM extracted_chunks WHERE asset_id = ? ORDER BY chunk_index ASC"
+        );
+        const delFts = db.prepare("DELETE FROM fts_assets WHERE asset_id = ?");
+        const insFts = db.prepare(
+          "INSERT INTO fts_assets (asset_id, title_tokens, tags_tokens, companion_tokens, body_tokens) VALUES (?, ?, ?, ?, ?)"
+        );
+        for (const r of assetRows) {
+          const tags = r.tags_concat ? r.tags_concat.split("\x1f").filter(Boolean) : [];
+          let comp = r.companion_preview || "";
+          if (r.companion_note_path) {
+            const fullComp = path.resolve(root, r.companion_note_path);
+            if (fs.existsSync(fullComp)) {
+              try {
+                comp = fs.readFileSync(fullComp, "utf8");
+              } catch {
+                // 保留 preview 兜底
+              }
+            }
+          }
+          const chunks = selectChunks.all(r.id) as Array<{ raw_text: string }>;
+          const body = chunks.map((c) => c.raw_text).join("\n\n");
+          delFts.run(r.id);
+          insFts.run(
+            r.id,
+            tokenizeForFts(r.title),
+            tokenizeForFts(tags.join(" ")),
+            tokenizeForFts(comp),
+            tokenizeForFts(body)
+          );
+        }
+      }
+    }
   }
 ];
 
@@ -214,6 +298,31 @@ function initSchema(db: DatabaseSync, root: string): void {
       last_synced_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS dialogue_history (
+      turn_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      source_agent TEXT NOT NULL DEFAULT '',
+      workspace_label TEXT NOT NULL DEFAULT '',
+      workspace_path TEXT NOT NULL DEFAULT '',
+      user_query TEXT NOT NULL,
+      assistant_summary TEXT NOT NULL DEFAULT '',
+      mentioned_files_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_dialogue_history_created ON dialogue_history(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_dialogue_history_session ON dialogue_history(session_id, created_at DESC);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS fts_dialogues USING fts5(
+      turn_id UNINDEXED,
+      session_id UNINDEXED,
+      workspace_tokens,
+      files_tokens,
+      query_tokens,
+      reply_tokens
+    );
   `);
 
   const currentVersion = getSchemaVersion(db);
@@ -295,36 +404,98 @@ export function closeAllDatabases(): void {
   void terminateExtractWorker();
 }
 
+const CJK_RUN_OR_ASCII_RE = /[\u4e00-\u9fff]+|[^\u4e00-\u9fff]+/g;
+
+function splitCamelSubTokens(token: string): string[] {
+  const spaced = token
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+  return spaced
+    .split(/\s+/)
+    .map((s) => s.toLowerCase())
+    .filter(Boolean);
+}
+
 /**
  * 将中英文混合文本切分为空格分隔的 FTS5 安全词元：
- * 中文长词额外补充 2-gram 滑窗以提升子串召回，英文复合词按符号拆分子词元。
+ * - 中文词使用 Intl.Segmenter 切词；3 字及以上词元及含单字未登录词的连续汉字串均补充 2-gram 滑窗（保障专名/新词召回）
+ * - 英文与数字以非字母数字（含下划线 `_`）切分，并自动拆出驼峰命名子词元
  */
 export function tokenizeForFts(text: string): string {
-  const raw = String(text || "").slice(0, MAX_FTS_INPUT_CHARS).toLowerCase();
+  const raw = String(text || "").slice(0, MAX_FTS_INPUT_CHARS);
   if (!raw.trim()) return "";
   const tokens: string[] = [];
 
-  for (const seg of CJK_WORD_SEGMENTER.segment(raw)) {
+  const runs = raw.match(CJK_RUN_OR_ASCII_RE) || [];
+  for (const run of runs) {
     if (tokens.length >= MAX_FTS_TOKENS) break;
-    if (!seg.isWordLike) continue;
-    const w = seg.segment.trim();
-    if (!w) continue;
+    if (CJK_RE.test(run)) {
+      const segs: string[] = [];
+      let hasSingleCharSeg = false;
+      for (const seg of CJK_WORD_SEGMENTER.segment(run)) {
+        if (!seg.isWordLike) continue;
+        const w = seg.segment.trim();
+        if (!w) continue;
+        segs.push(w);
+        if (w.length === 1) hasSingleCharSeg = true;
+      }
 
-    if (CJK_RE.test(w)) {
-      tokens.push(w);
-      if (w.length >= 3) {
-        for (let i = 0; i <= w.length - 2; i += 1) {
+      const emittedInRun = new Set<string>();
+      for (const w of segs) {
+        if (tokens.length >= MAX_FTS_TOKENS) break;
+        tokens.push(w);
+        emittedInRun.add(w);
+        if (w.length >= 3) {
+          for (let i = 0; i <= w.length - 2; i += 1) {
+            if (tokens.length >= MAX_FTS_TOKENS) break;
+            const bg = w.slice(i, i + 2);
+            tokens.push(bg);
+            emittedInRun.add(bg);
+          }
+        }
+      }
+      if (hasSingleCharSeg && run.length >= 2) {
+        for (let i = 0; i <= run.length - 2; i += 1) {
           if (tokens.length >= MAX_FTS_TOKENS) break;
-          tokens.push(w.slice(i, i + 2));
+          const bg = run.slice(i, i + 2);
+          if (!emittedInRun.has(bg)) {
+            tokens.push(bg);
+            emittedInRun.add(bg);
+          }
         }
       }
     } else {
-      const clean = w.replace(/[^a-z0-9_]/g, " ").trim();
-      if (clean) {
-        for (const sub of clean.split(/\s+/)) {
-          if (sub) {
-            tokens.push(sub);
+      const asciiParts = run.match(/[a-zA-Z0-9_]+/g) || [];
+      for (const rawPart of asciiParts) {
+        if (tokens.length >= MAX_FTS_TOKENS) break;
+        const trimmed = rawPart.replace(/^_+|_+$/g, "");
+        if (!trimmed) continue;
+        const lowerFull = trimmed.toLowerCase();
+        // 先保留完整下划线标识符（如 uniquetoken_pdf_2026），让 FTS5 unicode61 维持相邻短语位置
+        tokens.push(lowerFull);
+        if (tokens.length >= MAX_FTS_TOKENS) break;
+
+        const seenSub = new Set<string>([lowerFull]);
+        const subParts = trimmed.includes("_")
+          ? trimmed.split(/_+/).filter(Boolean)
+          : [trimmed];
+        for (const sp of subParts) {
+          if (tokens.length >= MAX_FTS_TOKENS) break;
+          const spLower = sp.toLowerCase();
+          if (!seenSub.has(spLower)) {
+            seenSub.add(spLower);
+            tokens.push(spLower);
             if (tokens.length >= MAX_FTS_TOKENS) break;
+          }
+          const camelParts = splitCamelSubTokens(sp);
+          if (camelParts.length > 1) {
+            for (const cp of camelParts) {
+              if (tokens.length >= MAX_FTS_TOKENS) break;
+              if (!seenSub.has(cp)) {
+                seenSub.add(cp);
+                tokens.push(cp);
+              }
+            }
           }
         }
       }
@@ -334,32 +505,146 @@ export function tokenizeForFts(text: string): string {
   return tokens.join(" ");
 }
 
+export interface BuiltFtsMatchQueries {
+  andQuery: string;
+  orQuery: string;
+  relaxedAndQuery: string;
+  primaryTerms: string[];
+  expandedTerms: string[];
+}
+
 /**
- * 构造双引号包裹的 FTS5 `MATCH` 表达式（先精确 AND，无结果时回退 OR），
- * 避免路径斜杠、连字符或标点触发 FTS5 语法报错。
+ * 构造双引号包裹的 FTS5 `MATCH` 表达式：
+ * - `primaryTerms` 仅保留词级主词元（并对未登录单字汉字连续串做成对 2-gram 组合，绝不塞入合法长词的交叉中段 2-gram）
+ * - 提供精确 `andQuery`、宽容 2-gram/驼峰 `relaxedAndQuery` 与降权兜底 `orQuery`
  */
-export function buildFtsMatchQueries(rawQuery: string): { andQuery: string; orQuery: string } {
-  const tokenSet = new Set<string>();
-  for (const t of tokenizeForFts(rawQuery).split(/\s+/)) {
-    const clean = t.replace(/"/g, "").trim();
-    if (clean.length >= 2 || /^[a-z0-9]$/i.test(clean)) {
-      tokenSet.add(clean);
-    }
+export function buildFtsMatchQueries(rawQuery: string): BuiltFtsMatchQueries {
+  const cleanRaw = String(rawQuery || "").trim();
+  if (!cleanRaw) {
+    return { andQuery: "", orQuery: "", relaxedAndQuery: "", primaryTerms: [], expandedTerms: [] };
   }
 
-  if (tokenSet.size === 0) {
-    for (const seg of CJK_WORD_SEGMENTER.segment(String(rawQuery || "").toLowerCase())) {
-      if (seg.isWordLike && seg.segment.trim()) {
-        tokenSet.add(seg.segment.trim().replace(/"/g, ""));
+  const primarySet = new Set<string>();
+  const relaxedSet = new Set<string>();
+  const singleFallbackSet = new Set<string>();
+
+  const runs = cleanRaw.match(CJK_RUN_OR_ASCII_RE) || [];
+  for (const run of runs) {
+    if (CJK_RE.test(run)) {
+      const segs: string[] = [];
+      for (const seg of CJK_WORD_SEGMENTER.segment(run)) {
+        if (!seg.isWordLike) continue;
+        const w = seg.segment.trim();
+        if (w) segs.push(w);
+      }
+
+      let singleBuf = "";
+      const flushSingleBuf = (nextWord?: string) => {
+        if (!singleBuf) return;
+        if (singleBuf.length >= 2) {
+          for (let i = 0; i <= singleBuf.length - 2; i += 1) {
+            const bg = singleBuf.slice(i, i + 2);
+            primarySet.add(bg);
+            relaxedSet.add(bg);
+          }
+        } else if (nextWord && nextWord.length >= 1) {
+          const bridge = `${singleBuf}${nextWord[0]}`;
+          primarySet.add(bridge);
+          relaxedSet.add(bridge);
+        } else {
+          singleFallbackSet.add(singleBuf);
+        }
+        singleBuf = "";
+      };
+
+      for (const w of segs) {
+        if (w.length === 1) {
+          singleBuf += w;
+        } else {
+          flushSingleBuf(w);
+          primarySet.add(w);
+          if (w.length >= 3) {
+            for (let i = 0; i <= w.length - 2; i += 1) {
+              relaxedSet.add(w.slice(i, i + 2));
+            }
+          } else {
+            relaxedSet.add(w);
+          }
+        }
+      }
+      flushSingleBuf();
+    } else {
+      const asciiParts = run.match(/[a-zA-Z0-9_]+/g) || [];
+      for (const rawPart of asciiParts) {
+        const trimmed = rawPart.replace(/^_+|_+$/g, "");
+        if (!trimmed) continue;
+        const lower = trimmed.toLowerCase().replace(/"/g, "");
+        if (!lower) continue;
+        if (lower.length >= 2 || /^[a-z0-9]$/i.test(lower)) {
+          primarySet.add(lower);
+          if (trimmed.includes("_")) {
+            for (const sp of trimmed.split(/_+/).filter(Boolean)) {
+              const spLower = sp.toLowerCase().replace(/"/g, "");
+              if (spLower && (spLower.length >= 2 || /^[a-z0-9]$/i.test(spLower))) {
+                relaxedSet.add(spLower);
+              }
+            }
+          } else {
+            const camel = splitCamelSubTokens(trimmed);
+            if (camel.length > 1) {
+              for (const cp of camel) {
+                if (cp.length >= 2 || /^[a-z0-9]$/i.test(cp)) {
+                  relaxedSet.add(cp);
+                }
+              }
+            } else {
+              relaxedSet.add(lower);
+            }
+          }
+        }
       }
     }
   }
 
-  const quoted = [...tokenSet].slice(0, 12).map((t) => `"${t}"`);
-  if (quoted.length === 0) return { andQuery: "", orQuery: "" };
+  if (primarySet.size === 0) {
+    for (const s of singleFallbackSet) {
+      primarySet.add(s);
+      relaxedSet.add(s);
+    }
+  }
+
+  const primaryTerms = [...primarySet].map((t) => t.replace(/"/g, "")).filter(Boolean).slice(0, 12);
+  const relaxedTerms = [...relaxedSet].map((t) => t.replace(/"/g, "")).filter(Boolean).slice(0, 12);
+  const orSet = new Set<string>(primaryTerms);
+  if (primaryTerms.length <= 3) {
+    for (const rt of relaxedTerms) orSet.add(rt);
+  }
+  const orTerms = [...orSet].slice(0, 12);
+
+  const andQuery = primaryTerms.length > 0 ? primaryTerms.map((t) => `"${t}"`).join(" AND ") : "";
+  const relaxedAndQuery =
+    relaxedTerms.length > 0 && relaxedTerms.join(" ") !== primaryTerms.join(" ")
+      ? relaxedTerms.map((t) => `"${t}"`).join(" AND ")
+      : "";
+  const orQuery = orTerms.length > 0 ? orTerms.map((t) => `"${t}"`).join(" OR ") : "";
+
+  const expandedSet = new Set<string>();
+  for (const rawTok of cleanRaw.toLowerCase().split(/\s+/)) {
+    const t = rawTok.trim();
+    if (t) expandedSet.add(t);
+  }
+  for (const t of primaryTerms) expandedSet.add(t);
+  if (primaryTerms.length <= 2) {
+    for (const t of relaxedTerms) expandedSet.add(t);
+  }
+  const expandedTerms = [...expandedSet].sort((a, b) => b.length - a.length);
+
   return {
-    andQuery: quoted.join(" AND "),
-    orQuery: quoted.join(" OR ")
+    andQuery,
+    orQuery,
+    relaxedAndQuery,
+    primaryTerms,
+    expandedTerms
   };
 }
 

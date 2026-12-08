@@ -11,7 +11,8 @@ export {
   getSchemaVersion,
   registerDbCloseCleanup,
   tokenizeForFts,
-  buildFtsMatchQueries
+  buildFtsMatchQueries,
+  type BuiltFtsMatchQueries
 } from "./db/database.js";
 export {
   checkOutboundRedLight,
@@ -94,10 +95,24 @@ export {
 export {
   classifyExtension,
   extractFileText,
+  isExtractableExtension,
   isHeavyExtractExt,
   type ExtractionResult,
   type RawChunk
 } from "./extractors/extractText.js";
+export {
+  extractDocxSupplementaryText,
+  extractEmlDocument,
+  extractEpubDocument,
+  extractOdtDocument
+} from "./extractors/extraDocsParser.js";
+export { decodeTextBufferSmart } from "./extractors/officeHelpers.js";
+export {
+  extractPptxSlideImageDataUrls,
+  parsePresentationFile,
+  type ParsedPresentationResult,
+  type ParsedSlideItem
+} from "./extractors/presentationParser.js";
 export { buildVaultRichPreview } from "./extractors/renderPreview.js";
 export { sanitizePreviewHtml } from "./extractors/htmlSanitizer.js";
 export { extractFileInBackground, terminateExtractWorker } from "./extractors/workerRunner.js";
@@ -315,4 +330,12 @@ export {
   type LogObservationInput,
   type LogObservationResult
 } from "./persona/personaSignals.js";
+export {
+  backfillDialogueHistoryFromStreams,
+  extractSafeMentionedBasenames,
+  getDialogueHistoryStats,
+  listRecentDialogueRecords,
+  searchDialogues,
+  upsertDialogueHistoryTurn
+} from "./persona/dialogueHistory.js";
 export { runPersonaReflection } from "./persona/personaReflector.js";
