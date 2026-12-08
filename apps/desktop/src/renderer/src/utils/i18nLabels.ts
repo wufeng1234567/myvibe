@@ -22,6 +22,7 @@ export type LineIconName =
   | "file-pdf"
   | "file-word"
   | "file-sheet"
+  | "file-slides"
   | "file-code"
   | "file-archive"
   | "file-globe"
@@ -90,6 +91,7 @@ const FILE_CATEGORY_ICONS: Record<FileCategory, LineIconName> = {
   pdf: "file-pdf",
   word: "file-word",
   excel: "file-sheet",
+  presentation: "file-slides",
   markdown: "file-text",
   text: "file-text",
   html: "file-globe",
@@ -139,6 +141,7 @@ const FILE_CATEGORY_LABELS: Record<FileCategory, string> = {
   pdf: "PDF",
   word: "Word",
   excel: "Excel / 表格",
+  presentation: "PPT / 演示文稿",
   markdown: "Markdown",
   text: "纯文本",
   html: "网页 HTML",

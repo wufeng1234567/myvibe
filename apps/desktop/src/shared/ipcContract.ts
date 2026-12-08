@@ -18,6 +18,7 @@ import type {
   CustomOpenerApp,
   DataRepoGitStatus,
   DataRepoGitSyncResult,
+  DialogueSearchHit,
   DiscoveredGitRepo,
   ExportBundleOptions,
   ExportBundleResult,
@@ -88,6 +89,7 @@ export const IPC_CHANNELS = {
   VAULT_MOVE_FILE: "vault:moveFile",
   VAULT_COPY_PATHS_TO_FOLDER: "vault:copyPathsToFolder",
   VAULT_COPY_BUFFERS_TO_FOLDER: "vault:copyBuffersToFolder",
+  DIALOGUES_SEARCH: "dialogues:search",
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
   FOLDERS_DELETE: "folders:delete",
@@ -344,6 +346,18 @@ export interface IpcContract {
   [IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER]: {
     args: [payload: CopyBuffersToFolderPayload];
     result: VaultAsset[];
+  };
+  [IPC_CHANNELS.DIALOGUES_SEARCH]: {
+    args: [
+      opts: {
+        query: string;
+        workspace?: string;
+        sessionId?: string;
+        sourceAgent?: string;
+        limit?: number;
+      }
+    ];
+    result: DialogueSearchHit[];
   };
   [IPC_CHANNELS.FOLDERS_LIST]: {
     args: [];

@@ -4973,3 +4973,39 @@ html.is-electron .modal-mask {
   color: var(--text-3);
   word-break: break-all;
 }
+
+.ppt-deck-body .ppt-slide-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.ppt-deck-body .ppt-slide-card > h2:first-child {
+  margin-top: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+
+.ppt-deck-body .ppt-notes-box {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-list);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ppt-deck-body .ppt-image-placeholder {
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-list);
+  color: var(--text-3);
+  font-size: 12.5px;
+}

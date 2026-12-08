@@ -374,14 +374,19 @@
       />
     </div>
 
-    <!-- 5. Word (.docx / .doc / .rtf) 排版纸张视图（长文档支持章节大纲联动跳转） -->
-    <div v-else-if="previewKind === 'word_html'" class="doc-stage-with-toc">
+    <!-- 5. Word (.docx / .doc / .rtf / .odt / .epub / .eml) 与演示文稿 (.pptx / .ppt / .odp) 富排版视图 -->
+    <div v-else-if="previewKind === 'word_html' || previewKind === 'presentation'" class="doc-stage-with-toc">
       <div
         ref="highlightHostRef"
         class="inline-preview-box doc-paper"
         @scroll.passive="onDocScroll"
       >
-        <div v-if="detail.preview?.html" class="md-body word-body" v-html="detail.preview.html" />
+        <div
+          v-if="detail.preview?.html"
+          class="md-body"
+          :class="previewKind === 'presentation' ? 'ppt-deck-body' : 'word-body'"
+          v-html="detail.preview.html"
+        />
         <div v-else class="empty-inline-hint">暂无可提取文本内容，可点击右上「打开」查看原件</div>
       </div>
       <aside v-if="tocItems.length >= 2 && tocOpen" class="doc-toc-rail" aria-label="文档大纲">
@@ -714,14 +719,16 @@ const hasDocToc = computed(
   () =>
     !props.editingInline &&
     viewMode.value === "rich" &&
-    ["word_html", "markdown"].includes(previewKind.value) &&
+    ["word_html", "presentation", "markdown"].includes(previewKind.value) &&
     tocItems.value.length >= 2
 );
 
 const supportsTextFind = computed(() => {
   if (props.detail.asset.indexStatus === "error") return false;
   if (viewMode.value === "chunks" || viewMode.value === "source") return true;
-  return ["word_html", "spreadsheet", "markdown", "code", "archive"].includes(previewKind.value);
+  return ["word_html", "presentation", "spreadsheet", "markdown", "code", "archive"].includes(
+    previewKind.value
+  );
 });
 
 const effectiveQuery = computed(() => localFindQuery.value.trim());
@@ -736,7 +743,14 @@ const canMultimodalAnalyze = computed(() => {
   if (props.detail.asset.indexStatus === "missing_source" || props.detail.asset.indexStatus === "error") {
     return false;
   }
-  return (previewKind.value === "image" && !isSvgAsset.value) || previewKind.value === "pdf";
+  const isPptxVisionCapable = [".pptx", ".ppsx", ".potx"].includes(
+    props.detail.asset.ext.toLowerCase()
+  );
+  return (
+    (previewKind.value === "image" && !isSvgAsset.value) ||
+    previewKind.value === "pdf" ||
+    isPptxVisionCapable
+  );
 });
 
 const hasRichAndChunksToggle = computed(
@@ -745,11 +759,12 @@ const hasRichAndChunksToggle = computed(
     (previewKind.value === "html" ||
       isSvgAsset.value ||
       (previewKind.value === "image" && !isSvgAsset.value && props.detail.chunks.length > 0) ||
-      (["pdf", "word_html"].includes(previewKind.value) && props.detail.chunks.length > 0))
+      (["pdf", "word_html", "presentation"].includes(previewKind.value) && props.detail.chunks.length > 0))
 );
 
 const richTabLabel = computed(() => {
   if (previewKind.value === "pdf") return "原版视图";
+  if (previewKind.value === "presentation") return "幻灯片视图";
   if (previewKind.value === "html") return "网页预览";
   if (isSvgAsset.value) return "图形视图";
   if (previewKind.value === "image") return "图片视图";
@@ -953,7 +968,11 @@ function jumpToPdfHighlightedChunks() {
 
 async function extractDomHeadings() {
   await nextTick();
-  if (props.editingInline || viewMode.value !== "rich" || !["word_html", "markdown"].includes(previewKind.value)) {
+  if (
+    props.editingInline ||
+    viewMode.value !== "rich" ||
+    !["word_html", "presentation", "markdown"].includes(previewKind.value)
+  ) {
     tocItems.value = [];
     return;
   }
@@ -1078,7 +1097,7 @@ async function refreshStageHighlights(autoScroll = true) {
 
   // Excel 直达定位：优先切至 matchedLocator 命中的工作表，其次扫描首个含关键词的 Sheet
   if (previewKind.value === "spreadsheet" && sheets.value.length > 1) {
-    const locSheet = props.matchedLocator?.match(/^Sheet:\s*(.+)$/i)?.[1]?.trim();
+    const locSheet = props.matchedLocator?.match(/^Sheet:\s*(.+?)(?:\s+\(Part\s+\d+\/\d+\))?$/i)?.[1]?.trim();
     const locIdx = locSheet
       ? sheets.value.findIndex((s) => s.name.trim().toLowerCase() === locSheet.toLowerCase())
       : -1;
@@ -1165,7 +1184,9 @@ watch(
     if (!seq || seq === prev) return;
     if (props.detail.chunks.length > 0) {
       viewMode.value = "chunks";
-      emit("load-chunk", 0);
+      const mmChunk =
+        props.detail.chunks.find((c) => c.locator.startsWith("多模态解析")) || props.detail.chunks[0];
+      emit("load-chunk", mmChunk.chunkIndex);
     }
   }
 );

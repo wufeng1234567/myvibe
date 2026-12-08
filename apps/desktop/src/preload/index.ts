@@ -49,6 +49,8 @@ const api = {
     invokeIpc(IPC_CHANNELS.VAULT_LIST, ...args),
   searchVault: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_SEARCH]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_SEARCH, ...args),
+  searchDialogues: (...args: IpcContract[typeof IPC_CHANNELS.DIALOGUES_SEARCH]["args"]) =>
+    invokeIpc(IPC_CHANNELS.DIALOGUES_SEARCH, ...args),
   getVaultDetail: (id: string) => invokeIpc(IPC_CHANNELS.VAULT_DETAIL, id),
   readFileChunk: (id: string, chunkIndex: number) =>
     invokeIpc(IPC_CHANNELS.VAULT_READ_CHUNK, id, chunkIndex),

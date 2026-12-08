@@ -105,6 +105,12 @@
       <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
     </template>
 
+    <!-- PPT / 演示文稿 -->
+    <template v-else-if="name === 'file-slides'">
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M12 16v4M8 20h8M7.5 9h9M7.5 12h6" />
+    </template>
+
     <!-- 源码 / XML -->
     <template v-else-if="name === 'file-code'">
       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />

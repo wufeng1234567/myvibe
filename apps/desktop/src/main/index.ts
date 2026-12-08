@@ -112,6 +112,7 @@ import {
   savePersonaMarkdown,
   saveProjectAgentRuleFile,
   scanGitRepoHabits,
+  searchDialogues,
   searchVault,
   startVaultFolderWatcher,
   summarizeVaultFileWithAi,
@@ -669,6 +670,7 @@ function registerIpcHandlers(): void {
   // --- 模块二：文件台 ---
   handleIpc(IPC_CHANNELS.VAULT_LIST, (filters) => listVaultFiles(MYVIBE_HOME, filters || {}));
   handleIpc(IPC_CHANNELS.VAULT_SEARCH, (opts) => searchVault(MYVIBE_HOME, opts));
+  handleIpc(IPC_CHANNELS.DIALOGUES_SEARCH, (opts) => searchDialogues(MYVIBE_HOME, opts));
   handleIpc(IPC_CHANNELS.VAULT_DETAIL, (id) => getVaultFileDetail(MYVIBE_HOME, id));
   handleIpc(IPC_CHANNELS.VAULT_READ_CHUNK, (id, chunkIndex) => readFileChunk(MYVIBE_HOME, id, chunkIndex));
   handleIpc(IPC_CHANNELS.VAULT_INSPECT_PATHS, (rawPaths) => {

@@ -8,7 +8,7 @@
             ref="inputRef"
             :value="query"
             class="global-search-input"
-            placeholder="搜索文件、笔记、代码轮子、画像、Agent 规则或模型..."
+            placeholder="搜索文件、笔记、轮子、历史对话、画像或模型..."
             @compositionstart="composing = true"
             @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onInput(($event.target as HTMLInputElement).value)"
@@ -76,6 +76,7 @@
 import type {
   AgentGlobalRuleEntry,
   BrickMeta,
+  DialogueSearchHit,
   GatewayCatalogResult,
   NoteMeta,
   PersonaOverview,
@@ -112,7 +113,15 @@ import {
 } from "../../utils/workbenchSwrStore.js";
 import LineIcon from "../icons/LineIcon.vue";
 
-type SearchKind = "vault" | "note" | "brick" | "persona" | "agent" | "project-rule" | "ai";
+type SearchKind =
+  | "vault"
+  | "note"
+  | "brick"
+  | "dialogue"
+  | "persona"
+  | "agent"
+  | "project-rule"
+  | "ai";
 
 interface SearchEntryItem {
   uid: string;
@@ -122,6 +131,8 @@ interface SearchEntryItem {
   sub: string;
   badge?: string;
   locator?: string;
+  dialogueUri?: string;
+  dialogueCopyText?: string;
   personaTab?: "rules" | "candidates";
   repoPath?: string;
   fileKey?: ProjectRuleFileKey;
@@ -138,6 +149,7 @@ const emit = defineEmits<{
   (e: "jump-vault", payload: { id: string; query: string; locator?: string }): void;
   (e: "jump-note", id: string): void;
   (e: "jump-brick", id: string): void;
+  (e: "select-dialogue", payload: { title: string; copyText: string; conversationUri?: string }): void;
   (e: "jump-persona", payload: { itemId: string; tab: "rules" | "candidates" }): void;
   (e: "jump-agent", agentId: string): void;
   (e: "jump-project-rule", payload: { repoPath: string; fileKey: ProjectRuleFileKey }): void;
@@ -154,6 +166,7 @@ const recentItems = ref<SearchEntryItem[]>([]);
 const vaultItems = ref<SearchEntryItem[]>([]);
 const noteItems = ref<SearchEntryItem[]>([]);
 const brickItems = ref<SearchEntryItem[]>([]);
+const dialogueItems = ref<SearchEntryItem[]>([]);
 const personaItems = ref<SearchEntryItem[]>([]);
 const agentItems = ref<SearchEntryItem[]>([]);
 const projectRuleItems = ref<SearchEntryItem[]>([]);
@@ -169,6 +182,7 @@ const groupedSections = computed(() => {
     { key: "vault", label: "文件台", items: vaultItems.value },
     { key: "notes", label: "经验笔记", items: noteItems.value },
     { key: "bricks", label: "代码轮子", items: brickItems.value },
+    { key: "dialogues", label: "历史对话", items: dialogueItems.value },
     { key: "persona", label: "开发画像", items: query.value.trim() ? personaItems.value : [] },
     { key: "agents", label: "Agent 规则", items: agentItems.value },
     { key: "project-rules", label: "项目规则", items: projectRuleItems.value },
@@ -186,8 +200,74 @@ function ensureActive() {
   }
 }
 
+const MODAL_CJK_SEG =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter("zh-CN", { granularity: "word" })
+    : null;
+
+function extractMatchLeafTerms(rawQ: string): string[] {
+  const clean = rawQ.trim().toLowerCase();
+  if (!clean) return [];
+  const tokens = clean.split(/[\s,，、;；/|]+/).filter(Boolean);
+  const terms = new Set<string>();
+  for (const tok of tokens) {
+    if (/^[\w.-]+$/.test(tok) && !tok.includes("-")) {
+      const trimmed = tok.replace(/^_+|_+$/g, "");
+      if (trimmed) terms.add(trimmed);
+      continue;
+    }
+    const subParts = tok.match(/[\u4e00-\u9fff]+|[a-z0-9_]+/g) || [tok];
+    for (const sp of subParts) {
+      if (/^[\u4e00-\u9fff]+$/.test(sp)) {
+        if (sp.length <= 2 || !MODAL_CJK_SEG) {
+          terms.add(sp);
+          continue;
+        }
+        const words: string[] = [];
+        for (const seg of MODAL_CJK_SEG.segment(sp)) {
+          if (!seg.isWordLike) continue;
+          const w = seg.segment.trim();
+          if (w) words.push(w);
+        }
+        let singleBuf = "";
+        const flushBuf = (nextWord?: string) => {
+          if (!singleBuf) return;
+          if (singleBuf.length >= 2) {
+            for (let i = 0; i <= singleBuf.length - 2; i += 1) {
+              terms.add(singleBuf.slice(i, i + 2));
+            }
+          } else if (nextWord && nextWord.length >= 1) {
+            terms.add(`${singleBuf}${nextWord[0]}`);
+          } else {
+            terms.add(singleBuf);
+          }
+          singleBuf = "";
+        };
+        for (const w of words) {
+          if (w.length === 1) {
+            singleBuf += w;
+          } else {
+            flushBuf(w);
+            terms.add(w);
+          }
+        }
+        flushBuf();
+      } else {
+        const trimmed = sp.replace(/^_+|_+$/g, "");
+        if (trimmed) terms.add(trimmed);
+      }
+    }
+  }
+  return [...terms];
+}
+
 function includesQ(hay: string, lowerQ: string): boolean {
-  return hay.toLowerCase().includes(lowerQ);
+  const clean = lowerQ.trim();
+  if (!clean) return true;
+  const lowerHay = hay.toLowerCase();
+  if (lowerHay.includes(clean)) return true;
+  const terms = extractMatchLeafTerms(clean);
+  return terms.length > 0 && terms.every((t) => lowerHay.includes(t));
 }
 
 // ───────── 条目映射 ─────────
@@ -229,6 +309,30 @@ function mapBrick(b: BrickMeta): SearchEntryItem {
     sub: b.summary || b.id,
     badge: `v${b.version}`,
     icon: "blocks"
+  };
+}
+
+function mapDialogue(d: DialogueSearchHit): SearchEntryItem {
+  const cleanQ = d.userQuery.replace(/\s+/g, " ").trim();
+  const title = cleanQ.length > 72 ? `${cleanQ.slice(0, 72)}…` : cleanQ || d.sessionId;
+  const dateShort = (d.createdAt || "").slice(0, 10);
+  const badge = [d.workspaceLabel, dateShort].filter(Boolean).join(" · ");
+  const lines = [
+    `用户提问：${cleanQ}`,
+    d.assistantSummary ? `回复摘要：${d.assistantSummary}` : "",
+    d.mentionedFiles.length > 0 ? `提及文件：${d.mentionedFiles.join(", ")}` : "",
+    d.conversationUri ? `会话链接：${d.conversationUri}` : `会话 ID：${d.sessionId}`
+  ].filter(Boolean);
+  return {
+    uid: `dialogue:${d.turnId}`,
+    kind: "dialogue",
+    id: d.turnId,
+    title,
+    sub: d.snippet || d.assistantSummary,
+    badge,
+    dialogueUri: d.conversationUri,
+    dialogueCopyText: lines.join("\n"),
+    icon: "history"
   };
 }
 
@@ -416,6 +520,9 @@ function paintFromCache(q: string) {
     .slice(0, 5)
     .map(mapBrick);
 
+  if (!q) {
+    dialogueItems.value = [];
+  }
   applyPersonaMatches(getCachedPersonaOverview(), q);
   applyAgentMatches(getCachedAgentEntries(), q);
   applyProjectRuleMatches(getCachedAllProjectRules(), q);
@@ -450,7 +557,7 @@ async function runSearch() {
   const q = query.value.trim();
   loading.value = true;
   try {
-    const [vRes, nRes, bRes] = await Promise.all([
+    const [vRes, nRes, bRes, dRes] = await Promise.all([
       q
         ? window.myvibe.searchVault({ query: q, limit: 6 }).catch(() => null)
         : warmVaultItems()
@@ -461,7 +568,10 @@ async function runSearch() {
         .catch(() => null),
       (q ? window.myvibe.listBricks({ query: q }) : warmBricks())
         .then((list) => list.slice(0, 5))
-        .catch(() => null)
+        .catch(() => null),
+      q
+        ? window.myvibe.searchDialogues({ query: q, limit: 6 }).catch(() => null)
+        : Promise.resolve([] as DialogueSearchHit[])
     ]);
 
     if (seq !== searchSeq || query.value.trim() !== q) return;
@@ -469,6 +579,7 @@ async function runSearch() {
     if (vRes) vaultItems.value = vRes.map(mapVault);
     if (nRes) noteItems.value = nRes.map(mapNote);
     if (bRes) brickItems.value = bRes.map(mapBrick);
+    if (dRes) dialogueItems.value = dRes.map(mapDialogue);
     ensureActive();
   } finally {
     if (seq === searchSeq) loading.value = false;
@@ -512,7 +623,7 @@ function moveActive(delta: number) {
 }
 
 function rememberVisit(item: SearchEntryItem) {
-  if (item.kind === "persona" || item.kind === "ai") return;
+  if (item.kind === "persona" || item.kind === "ai" || item.kind === "dialogue") return;
   const baseUid = item.uid.startsWith(RECENT_UID_PREFIX) ? item.uid.slice(RECENT_UID_PREFIX.length) : item.uid;
   recordRecentVisit({
     uid: baseUid,
@@ -534,6 +645,12 @@ function selectEntry(item: SearchEntryItem) {
     emit("jump-vault", { id: item.id, query: q, locator: item.locator });
   } else if (item.kind === "note") {
     emit("jump-note", item.id);
+  } else if (item.kind === "dialogue") {
+    emit("select-dialogue", {
+      title: item.title,
+      copyText: item.dialogueCopyText || `${item.title}\n${item.sub}`,
+      conversationUri: item.dialogueUri
+    });
   } else if (item.kind === "persona") {
     emit("jump-persona", { itemId: item.id, tab: item.personaTab || "rules" });
   } else if (item.kind === "agent") {

@@ -17,14 +17,65 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const CJK_TOKEN_RE = /^[\u4e00-\u9fff]+$/;
+const CJK_OR_ASCII_PART_RE = /[\u4e00-\u9fff]+|[a-zA-Z0-9]+/g;
+const CJK_WORD_SEGMENTER =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter("zh-CN", { granularity: "word" })
+    : null;
+
 export function extractSearchTerms(query: string): string[] {
   const trimmed = String(query || "").trim();
   if (!trimmed) return [];
-  const parts = trimmed
+  const rawParts = trimmed
     .split(/\s+/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const unique = [...new Set(parts)];
+
+  const termSet = new Set<string>();
+  for (const rawPart of rawParts) {
+    termSet.add(rawPart);
+    const subParts = rawPart.match(CJK_OR_ASCII_PART_RE) || [];
+    for (const sp of subParts) {
+      if (CJK_TOKEN_RE.test(sp)) {
+        if (sp.length < 4 || !CJK_WORD_SEGMENTER) {
+          if (sp.length >= 2 && sp !== rawPart) termSet.add(sp);
+          continue;
+        }
+        const words: string[] = [];
+        for (const seg of CJK_WORD_SEGMENTER.segment(sp)) {
+          if (!seg.isWordLike) continue;
+          const w = seg.segment.trim();
+          if (w) words.push(w);
+        }
+        let singleBuf = "";
+        const flushSingleBuf = (nextWord?: string) => {
+          if (!singleBuf) return;
+          if (singleBuf.length >= 2) {
+            for (let i = 0; i <= singleBuf.length - 2; i += 1) {
+              termSet.add(singleBuf.slice(i, i + 2));
+            }
+          } else if (nextWord && nextWord.length >= 1) {
+            termSet.add(`${singleBuf}${nextWord[0]}`);
+          }
+          singleBuf = "";
+        };
+        for (const w of words) {
+          if (w.length === 1) {
+            singleBuf += w;
+          } else {
+            flushSingleBuf(w);
+            if (w.length >= 2) termSet.add(w);
+          }
+        }
+        flushSingleBuf();
+      } else if (sp.length >= 2 && sp !== rawPart) {
+        termSet.add(sp);
+      }
+    }
+  }
+
+  const unique = [...termSet];
   unique.sort((a, b) => b.length - a.length);
   return unique;
 }

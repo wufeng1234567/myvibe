@@ -215,6 +215,7 @@
       @jump-vault="onJumpVault"
       @jump-note="onJumpNote"
       @jump-brick="onJumpBrick"
+      @select-dialogue="onSelectDialogue"
       @jump-persona="onJumpPersona"
       @jump-agent="onJumpAgent"
       @jump-project-rule="onJumpProjectRule"
@@ -410,6 +411,19 @@ function onJumpBrick(id: string) {
   brickTargetId.value = id;
   brickJumpSeq.value = ++jumpSeq;
   activeTab.value = "bricks";
+}
+
+async function onSelectDialogue(payload: {
+  title: string;
+  copyText: string;
+  conversationUri?: string;
+}) {
+  try {
+    await navigator.clipboard.writeText(payload.copyText);
+    showToast(payload.conversationUri ? "已复制历史对话摘要与会话链接" : "已复制历史对话摘要");
+  } catch {
+    showToast(payload.conversationUri ? `会话链接：${payload.conversationUri}` : payload.title);
+  }
 }
 
 function onJumpPersona(payload: { itemId: string; tab: "rules" | "candidates" }) {

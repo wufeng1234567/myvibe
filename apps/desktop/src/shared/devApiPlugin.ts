@@ -247,6 +247,7 @@ export function myvibeDevApiPlugin(): Plugin {
               }),
             [IPC_CHANNELS.VAULT_LIST]: (filters) => core.listVaultFiles(root, filters || {}),
             [IPC_CHANNELS.VAULT_SEARCH]: (opts) => core.searchVault(root, opts),
+            [IPC_CHANNELS.DIALOGUES_SEARCH]: (opts) => core.searchDialogues(root, opts),
             [IPC_CHANNELS.VAULT_DETAIL]: (id) => core.getVaultFileDetail(root, id),
             [IPC_CHANNELS.VAULT_READ_CHUNK]: (id, chunkIndex) => core.readFileChunk(root, id, chunkIndex),
             [IPC_CHANNELS.VAULT_INSPECT_PATHS]: (rawPaths: string[]) => {

@@ -499,6 +499,7 @@ const CATEGORY_ORDER: FileCategory[] = [
   "pdf",
   "word",
   "excel",
+  "presentation",
   "markdown",
   "text",
   "code",

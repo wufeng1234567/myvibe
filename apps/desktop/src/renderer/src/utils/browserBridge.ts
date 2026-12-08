@@ -46,6 +46,7 @@ export function ensureBrowserBridge(): void {
 
     listVaultFiles: (...args) => postBridge(IPC_CHANNELS.VAULT_LIST, ...args),
     searchVault: (...args) => postBridge(IPC_CHANNELS.VAULT_SEARCH, ...args),
+    searchDialogues: (...args) => postBridge(IPC_CHANNELS.DIALOGUES_SEARCH, ...args),
     getVaultDetail: (id) => postBridge(IPC_CHANNELS.VAULT_DETAIL, id),
     readFileChunk: (id, chunkIndex) => postBridge(IPC_CHANNELS.VAULT_READ_CHUNK, id, chunkIndex),
     inspectPaths: (paths) => postBridge(IPC_CHANNELS.VAULT_INSPECT_PATHS, paths),
