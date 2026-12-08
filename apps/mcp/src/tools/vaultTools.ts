@@ -33,16 +33,32 @@ const FORMAT_ENUM = z.enum([
   "rar"
 ]);
 
+const CATEGORY_ENUM = z.enum([
+  "pdf",
+  "word",
+  "excel",
+  "presentation",
+  "markdown",
+  "text",
+  "html",
+  "xml",
+  "code",
+  "archive",
+  "image",
+  "other"
+]);
+
 export function registerVaultTools(server: McpServer, root: string): void {
   server.registerTool(
     "search_vault",
     {
       title: "Full-Text Search Local Document Vault",
       description:
-        "Search managed and linked local documents (.docx, .doc, .xlsx, .xls, .pdf, .html, .xml, .md, .txt, .zip, .rar, code) and companion notes via SQLite FTS5 BM25.",
+        "Search managed and linked local documents (.pptx, .ppt, .odp, .docx, .doc, .odt, .xlsx, .xls, .ods, .csv, .tsv, .pdf, .epub, .eml, .html, .xml, .md, .txt, .zip, .rar, code) and companion notes via SQLite FTS5 BM25.",
       inputSchema: {
         query: z.string().describe("Search keywords in any language"),
         subKind: z.enum(["light_text", "heavy_doc"]).optional().describe("Filter light text vs heavy docs"),
+        category: CATEGORY_ENUM.optional().describe("Optional file category filter"),
         tag: z.string().optional().describe("Optional tag filter"),
         limit: z.number().int().min(1).max(50).optional().default(15)
       }
@@ -207,7 +223,7 @@ export function registerVaultTools(server: McpServer, root: string): void {
     {
       title: "Read Document Text Chunk (Read-Only)",
       description:
-        "Read a specific extracted text slice (by chunkIndex, 0-based) for any vault document, including page-level .pdf, sheet-level .xlsx/.xls, or section-level .docx/.doc/.html text.",
+        "Read a specific extracted text slice (by chunkIndex, 0-based) for any vault document, including slide-level .pptx/.ppt/.odp, page-level .pdf, chapter-level .epub, sheet-level .xlsx/.xls/.ods, or section-level .docx/.doc/.odt/.html/.eml text.",
       inputSchema: {
         id: z.string().describe("Vault document ID (e.g. 'doc_...')"),
         chunkIndex: z.number().int().min(0).optional().default(0).describe("Zero-based chunk index")

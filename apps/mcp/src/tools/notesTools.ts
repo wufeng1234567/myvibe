@@ -132,24 +132,44 @@ export function registerNotesTools(server: McpServer, root: string): void {
   server.registerTool(
     "recall_context",
     {
-      title: "Precision Recall Across Bricks & Notes",
+      title: "Precision Recall Across Bricks, Notes, Vault & Dialogues",
       description:
-        "Precision lookup across bricks and knowledge notes with workspace tech-stack tie-breaking. Returns compact IDs and one-line summaries.",
+        "Precision lookup across bricks and knowledge notes with workspace tech-stack tie-breaking and optional Document Vault + cross-session dialogue fallback. Returns compact IDs and one-line summaries.",
       inputSchema: {
         intent: z.string().describe("User goal, feature description, or error symptom"),
         cwd: z.string().optional().describe("Optional workspace path for tech-stack detection"),
         stack: z.array(z.string()).optional().default([]).describe("Explicit tech stack hints"),
         maxBricks: z.number().int().min(0).max(10).optional().default(3),
-        maxNotes: z.number().int().min(0).max(10).optional().default(3)
+        maxNotes: z.number().int().min(0).max(10).optional().default(3),
+        includeVault: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe("Include high-confidence Document Vault matches as fallback/context"),
+        includeDialogues: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe("Include high-confidence cross-session dialogue history matches")
       }
     },
-    async ({ intent, cwd, stack, maxBricks, maxNotes }) => {
+    async ({ intent, cwd, stack, maxBricks, maxNotes, includeVault, includeDialogues }) => {
       try {
         ensureRepoInitialized(root);
         ensureNotesInitialized(root);
-        const res = recallContext(root, { query: intent, cwd, stack, maxBricks, maxNotes });
+        const res = recallContext(root, {
+          query: intent,
+          cwd,
+          stack,
+          maxBricks,
+          maxNotes,
+          includeVault,
+          includeDialogues
+        });
         if (!res.compactText) {
-          return { content: [{ type: "text" as const, text: "No relevant bricks or notes found." }] };
+          return {
+            content: [{ type: "text" as const, text: "No relevant bricks, notes, vault files, or past dialogues found." }]
+          };
         }
         const stackHeader =
           res.detectedStack.length > 0 ? `Detected stack: ${res.detectedStack.join(", ")}\n` : "";

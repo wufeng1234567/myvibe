@@ -13,6 +13,69 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_ENTRY = path.resolve(__dirname, "../../dist/index.js");
 const tempDirs: string[] = [];
 
+function createMinimalZipBuffer(entries: Array<{ name: string; data: Buffer | string }>): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    crcTable[i] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer): number => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i += 1) {
+      c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const dataBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, "utf8");
+    const crc = crc32(dataBuf);
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x0800, 6);
+    localHeader.writeUInt16LE(0, 8);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(dataBuf.length, 18);
+    localHeader.writeUInt32LE(dataBuf.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0x0800, 8);
+    centralHeader.writeUInt16LE(0, 10);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(dataBuf.length, 20);
+    centralHeader.writeUInt32LE(dataBuf.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    localParts.push(localHeader, nameBuf, dataBuf);
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + dataBuf.length;
+  }
+
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   tempDirs.push(dir);
@@ -35,7 +98,7 @@ afterEach(() => {
 });
 
 describe("@myvibe/mcp v0.1.0", () => {
-  it("registers all 28 tools, enforces soft local warnings, and exposes progressive vault, generator, AI gateway, DSH offload & outbound security tools", async () => {
+  it("registers all 29 tools, enforces soft local warnings, and exposes progressive vault, dialogue search, generator, AI gateway, DSH offload & outbound security tools", async () => {
     const dataRoot = makeTempDir("myvibe-mcp-data-");
     const extDir = makeTempDir("myvibe-mcp-ext-");
     const mockDshPath = path.join(extDir, "mock-dsh.mjs");
@@ -194,13 +257,14 @@ else runEmit();
     try {
       await client.connect(transport);
       const instr = client.getInstructions() || "";
-      assert.ok(instr.includes("Layer 1 (Catalog Scan)"), instr);
+      assert.ok(instr.includes("Layer 1 (Catalog Scan & Local-First Lookup)"), instr);
+      assert.ok(instr.includes("search_dialogues"), instr);
       assert.ok(instr.includes("Cross-Agent Idle LLM Offload"), instr);
       assert.ok(instr.includes("[Document Vault (1 local files"), instr);
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 28);
+      assert.equal(names.length, 29);
       assert.deepEqual(names, [
         "analyze_vault_multimodal",
         "bricks_status",
@@ -228,6 +292,7 @@ else runEmit();
         "save_companion_note",
         "save_note",
         "save_persona_rule",
+        "search_dialogues",
         "search_vault",
         "sync_dialogue_turn"
       ]);
@@ -474,6 +539,99 @@ else runEmit();
       const dshList = parseJson(await client.callTool({ name: "get_dsh_task", arguments: {} }));
       assert.equal(dshList.runningCount, 0);
       assert.ok(dshList.jobs.length >= 2);
+
+      // Verify PPTX ingestion, presentation category filtering, slide locator, search_dialogues & recall_context fallbacks
+      const pptxPath = path.join(extDir, "媒体运营实战课.pptx");
+      const pptxBuf = createMinimalZipBuffer([
+        {
+          name: "ppt/presentation.xml",
+          data: '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>'
+        },
+        {
+          name: "ppt/_rels/presentation.xml.rels",
+          data: '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>'
+        },
+        {
+          name: "ppt/slides/slide1.xml",
+          data: '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>媒体运营实战课</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:txBody><a:p><a:r><a:t>聚焦高校交流与内容传播矩阵</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>'
+        },
+        {
+          name: "ppt/slides/_rels/slide1.xml.rels",
+          data: '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>'
+        },
+        {
+          name: "ppt/notesSlides/notesSlide1.xml",
+          data: '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>内部口播提醒</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>'
+        }
+      ]);
+      fs.writeFileSync(pptxPath, pptxBuf);
+
+      const pptxIngest = parseJson(
+        await client.callTool({
+          name: "ingest_vault_path",
+          arguments: { paths: [pptxPath], sourceMode: "linked" }
+        })
+      );
+      assert.equal(pptxIngest.imported.length, 1);
+      const pptxAssetId = pptxIngest.imported[0].id as string;
+      assert.equal(pptxIngest.imported[0].category, "presentation");
+
+      const pptxSearch = parseJson(
+        await client.callTool({
+          name: "search_vault",
+          arguments: { query: "媒体运营实战课 内部口播提醒", category: "presentation" }
+        })
+      );
+      assert.equal(pptxSearch.count, 1);
+      assert.equal(pptxSearch.hits[0].id, pptxAssetId);
+      assert.ok(String(pptxSearch.hits[0].matchedLocator).startsWith("Slide 1"), String(pptxSearch.hits[0].matchedLocator));
+      assert.ok(pptxSearch.hits[0].snippet.length > 0);
+
+      const pptxChunk = parseJson(
+        await client.callTool({
+          name: "read_file_chunk",
+          arguments: { id: pptxAssetId, chunkIndex: 0 }
+        })
+      );
+      assert.ok(pptxChunk.rawText.includes("媒体运营实战课"));
+      assert.ok(pptxChunk.rawText.includes("内部口播提醒"));
+
+      const antigravitySessionId = "a1b2c3d4-e5f6-4789-8abc-def012345678";
+      const fileMentionSync = parseJson(
+        await client.callTool({
+          name: "sync_dialogue_turn",
+          arguments: {
+            sessionId: antigravitySessionId,
+            sourceAgent: "antigravity",
+            workspace: "media-ops-prep",
+            userQuery: "帮我查一下 C:\\Users\\demo\\Desktop\\海狮育才中心_高校交流分享_2026.pptx 的媒体运营准备",
+            assistantReply: "已总结媒体运营考核要点与自媒体宣推组分工。"
+          }
+        })
+      );
+      assert.equal(fileMentionSync.recorded, true);
+
+      const dialogueByFile = parseJson(
+        await client.callTool({
+          name: "search_dialogues",
+          arguments: { query: "海狮育才中心_高校交流分享_2026.pptx" }
+        })
+      );
+      assert.equal(dialogueByFile.count, 1);
+      assert.equal(dialogueByFile.hits[0].sessionId, antigravitySessionId);
+      assert.equal(dialogueByFile.hits[0].conversationUri, `conversation://${antigravitySessionId}`);
+      assert.ok((dialogueByFile.hits[0].mentionedFiles as string[]).includes("海狮育才中心_高校交流分享_2026.pptx"));
+
+      const recallAllRes = (await client.callTool({
+        name: "recall_context",
+        arguments: { intent: "媒体运营", includeVault: true, includeDialogues: true }
+      })) as { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+      assert.ok(!recallAllRes.isError);
+      const recallAllText = recallAllRes.content?.[0]?.text || "";
+      assert.ok(recallAllText.includes("[Vault File]"), recallAllText);
+      assert.ok(recallAllText.includes("媒体运营实战课.pptx"), recallAllText);
+      assert.ok(recallAllText.includes("[Past Dialogue]"), recallAllText);
+      assert.ok(recallAllText.includes(`conversation://${antigravitySessionId}`), recallAllText);
     } finally {
       await client.close().catch(() => {});
       mockGateway.close();

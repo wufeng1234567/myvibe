@@ -3,8 +3,10 @@
 
 - **Layer 1 (Catalog Scan)**:
   - Check the inline `[Local Catalog]` and `[Document Vault]` summary in the `myvibe` MCP server instructions first; skip immediately on unrelated tasks.
-  - If the bricks/notes catalog is summarized (> 30 assets) or deeper matching is needed, call `recall_context` (or `list_bricks` / `list_notes`).
-  - For local documents (`.docx`, `.pdf`, `.html`, `.md`, etc.), call `search_vault` ONLY when the user asks about their personal files or documents.
+  - When the user references prior work, training/notes, or personal files, follow **Local-First Lookup**: Workspace -> `recall_context` / `search_vault` / `search_dialogues` -> Web search.
+  - If the bricks/notes catalog is summarized (> 30 assets) or deeper matching is needed, call `recall_context` (auto-includes top Vault & dialogue fallback hits by default; or call `list_bricks` / `list_notes`).
+  - For local documents (`.pptx`, `.ppt`, `.odp`, `.odt`, `.docx`, `.doc`, `.pdf`, `.xlsx`, `.ods`, `.csv`, `.tsv`, `.epub`, `.eml`, `.html`, `.md`, GBK/UTF-16/UTF-8 text), call `search_vault` ONLY when relevant to the user's question or files.
+  - Call `search_dialogues` when recalling past sessions, decisions, or file names discussed previously across sessions (persists permanently even after persona-stream pruning).
 - **Layer 2 (On-Demand Spec / Note / Companion Inspection)**:
   - Only when semantically relevant, fetch details instead of guessing:
     - `[Preference]` (`prefs/*`): call `get_note` and follow the user's UI/UX, product, writing, versioning, and coding rules strictly.

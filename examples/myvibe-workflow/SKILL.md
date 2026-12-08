@@ -45,11 +45,13 @@ This skill pairs with the global `myvibe` MCP server (`call_mcp_tool` with `Serv
 
 ---
 
-## 4. Workflow C: Document Vault Read-Only Search (`search_vault` -> `read_file_chunk`)
+## 4. Workflow C: Local-First Lookup, Document Vault & Cross-Session Dialogue Search
 
-1. Never dump large external documents into context blindly.
-2. Call `search_vault(query)` first to review BM25 snippets and `get_companion_note(id)` for user annotations.
-3. Call `read_file_chunk(id, chunkIndex)` one page/section at a time. Never overwrite heavy binary originals (`.docx` / `.pdf`).
+1. When the user references prior work, training prep, or personal documents, search locally before going to the web: Workspace -> `recall_context` (returns notes/bricks plus automatic Vault & dialogue fallbacks) -> `search_vault` / `search_dialogues` -> Web search.
+2. Never dump large external documents into context blindly.
+3. Call `search_vault(query, category?)` first to inspect multi-word CJK/English FTS5 snippets and locators across `.pptx`/`.ppt`/`.odp` (`presentation`), `.odt`/`.docx`/`.doc`/`.rtf`, `.pdf`, `.xlsx`/`.ods`/`.csv`/`.tsv`, `.epub`, `.eml`, `.html`, `.md`, and GBK/UTF-16/UTF-8 text files, plus `get_companion_note(id)` for user annotations.
+4. Call `read_file_chunk(id, chunkIndex)` one page/slide/sheet/section at a time. Never overwrite heavy binary originals (`.docx` / `.pptx` / `.pdf`).
+5. Call `search_dialogues(query)` to recall previous sessions by topic, workspace, or mentioned filename basename; records persist permanently in SQLite FTS5 even after reflection pruning.
 
 ---
 

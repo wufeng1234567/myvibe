@@ -11,6 +11,7 @@ import {
   ingestDialogueTurn,
   logPersonaObservation,
   runPersonaReflection,
+  searchDialogues,
   slimAssistantReplyForTransport,
   upsertPersonaProfileRule
 } from "@myvibe/core";
@@ -230,11 +231,16 @@ export function registerPersonaTools(server: McpServer, root: string): void {
             ...(args.hasAttachment || cleaned.hasAttachment || candidatePaths.length > 0
               ? { hasAttachment: true }
               : {}),
+            ...(cleaned.mentionedFiles.length > 0 ? { mentionedFiles: cleaned.mentionedFiles } : {}),
             userQuery: cleaned.text,
             assistantSummary: slimAssistantReplyForTransport(args.assistantReply || ""),
             reflected: false
           },
-          { cwd: args.cwd, attachmentPaths: candidatePaths }
+          {
+            cwd: args.cwd,
+            attachmentPaths: candidatePaths,
+            fullAssistantReply: slimAssistantReplyForTransport(args.assistantReply || "", 1200)
+          }
         );
         return okJson(res);
       } catch (err) {
@@ -271,6 +277,33 @@ export function registerPersonaTools(server: McpServer, root: string): void {
           estimatedTokens: ov.estimatedTokens,
           profileItems: ov.profileItems
         });
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "search_dialogues",
+    {
+      title: "Search Cross-Session Dialogue History",
+      description:
+        "Search permanent cross-session dialogue history (user prompts, assistant summaries, mentioned filenames, and workspace labels) via SQLite FTS5.",
+      inputSchema: {
+        query: z.string().min(1).describe("Search keywords or mentioned filename in any language"),
+        workspace: z.string().optional().describe("Optional workspace folder name filter"),
+        sessionId: z.string().optional().describe("Optional conversation/session ID filter"),
+        sourceAgent: z
+          .string()
+          .optional()
+          .describe("Optional client filter such as antigravity, deepseek-harness, claude-code, or workbuddy"),
+        limit: z.number().int().min(1).max(50).optional().default(10)
+      }
+    },
+    async (args) => {
+      try {
+        const hits = searchDialogues(root, args);
+        return okJson({ count: hits.length, hits });
       } catch (err) {
         return errText(err);
       }
