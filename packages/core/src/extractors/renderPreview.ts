@@ -7,26 +7,29 @@ import fs from "node:fs";
 import path from "node:path";
 import type { VaultRichPreview } from "../schemas/index.js";
 import { listArchiveEntries } from "./archiveParser.js";
+import { extractEmlDocument, extractEpubDocument, extractOdtDocument } from "./extraDocsParser.js";
 import { describeFileType } from "./fileTypes.js";
 import {
+  decodeTextBufferSmart,
   extractLegacyWordDoc,
   parseSpreadsheetFile,
   renderDocxPreviewHtml,
   sanitizePreviewHtml
 } from "./officeHelpers.js";
+import { parsePresentationFile } from "./presentationParser.js";
 
 const MAX_INLINE_PREVIEW_BYTES = 5 * 1024 * 1024;
 
 function readSafeUtf8Slice(filePath: string, maxBytes = MAX_INLINE_PREVIEW_BYTES): string {
   const stat = fs.statSync(filePath);
   if (stat.size <= maxBytes) {
-    return fs.readFileSync(filePath, "utf8");
+    return decodeTextBufferSmart(fs.readFileSync(filePath));
   }
   const fd = fs.openSync(filePath, "r");
   try {
     const buf = Buffer.alloc(maxBytes);
     const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
-    return `${buf.toString("utf8", 0, bytesRead)}\n\n... [文件较大，预览已截断前 5MB]`;
+    return `${decodeTextBufferSmart(buf.subarray(0, bytesRead))}\n\n... [文件较大，预览已截断前 5MB]`;
   } finally {
     fs.closeSync(fd);
   }
@@ -55,13 +58,37 @@ export async function buildVaultRichPreview(filePath: string): Promise<VaultRich
       return { kind: "word_html", html };
     }
 
-    if (ext === ".xlsx" || ext === ".xls" || ext === ".csv") {
+    if (ext === ".xlsx" || ext === ".xls" || ext === ".ods" || ext === ".csv" || ext === ".tsv") {
       const { sheets } = parseSpreadsheetFile(filePath);
       return {
         kind: "spreadsheet",
         sheets,
-        ...(ext === ".csv" ? { text: readSafeUtf8Slice(filePath) } : {})
+        ...(ext === ".csv" || ext === ".tsv" ? { text: readSafeUtf8Slice(filePath) } : {})
       };
+    }
+
+    if (ext === ".pptx" || ext === ".ppsx" || ext === ".potx" || ext === ".ppt" || ext === ".odp") {
+      const parsed = parsePresentationFile(filePath);
+      return {
+        kind: "presentation",
+        html: parsed.html,
+        text: parsed.fullText
+      };
+    }
+
+    if (ext === ".odt") {
+      const odt = extractOdtDocument(filePath);
+      return { kind: "word_html", html: odt.html, text: odt.text };
+    }
+
+    if (ext === ".epub") {
+      const epub = extractEpubDocument(filePath);
+      return { kind: "word_html", html: epub.html, text: epub.fullText };
+    }
+
+    if (ext === ".eml") {
+      const eml = extractEmlDocument(filePath);
+      return { kind: "word_html", html: eml.html, text: eml.text };
     }
 
     if (desc.category === "markdown") {

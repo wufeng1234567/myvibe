@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getDatabase, upsertFtsEntry } from "../db/database.js";
 import { describeFileType } from "../extractors/fileTypes.js";
+import { extractPptxSlideImageDataUrls } from "../extractors/presentationParser.js";
 import type {
   GatewayContentPart,
   NoteTopic,
@@ -21,6 +22,7 @@ import { fetchGatewayModels, invokeGatewayChat } from "../ai/magpieGateway.js";
 import { getVaultFileDetail, saveCompanionNote } from "./vaultStore.js";
 
 const RASTER_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+const PPTX_VISION_EXTS = new Set([".pptx", ".ppsx", ".potx"]);
 const VALID_NOTE_TOPICS = new Set<NoteTopic>(["prefs", "pitfalls", "patterns", "refs"]);
 
 const MODE_PROMPTS: Record<VaultMultimodalMode, string> = {
@@ -56,10 +58,23 @@ async function buildVisualPartsForAsset(
 ): Promise<{ visualParts: GatewayContentPart[]; resolvedModel?: string }> {
   const isImage = RASTER_IMAGE_EXTS.has(ext);
   const isPdf = ext === ".pdf";
-  if (!isImage && !isPdf) {
+  const isPptx = PPTX_VISION_EXTS.has(ext);
+  if (!isImage && !isPdf && !isPptx) {
     return { visualParts: [], resolvedModel: requestedModel };
   }
   const stat = fs.statSync(resolvedPath);
+
+  if (isPptx) {
+    const slideUrls = extractPptxSlideImageDataUrls(resolvedPath, { maxImages: maxPages });
+    return {
+      visualParts: slideUrls.map((dataUrl) => ({
+        type: "image_url" as const,
+        dataUrl,
+        detail: "high" as const
+      })),
+      resolvedModel: requestedModel
+    };
+  }
 
   if (isImage) {
     if (stat.size > 15 * 1024 * 1024) {
@@ -230,7 +245,8 @@ export async function analyzeVaultFileWithMultimodal(
   const ext = (asset.ext || path.extname(asset.resolvedPath)).toLowerCase();
   const isImage = RASTER_IMAGE_EXTS.has(ext);
   const isPdf = ext === ".pdf";
-  if (!isImage && !isPdf) {
+  const isPptx = PPTX_VISION_EXTS.has(ext);
+  if (!isImage && !isPdf && !isPptx) {
     throw new Error(`当前格式（${ext || "未知"}）暂不需要视觉多模态解析`);
   }
 
@@ -246,6 +262,9 @@ export async function analyzeVaultFileWithMultimodal(
     requestedModel,
     maxPages
   );
+  if (visualParts.length === 0) {
+    throw new Error("该演示文稿中未检测到可供多模态识别的嵌入图片");
+  }
   const parts: GatewayContentPart[] = [{ type: "text", text: userPrompt }, ...visualParts];
 
   const chatRes = await invokeGatewayChat(root, {
@@ -270,7 +289,7 @@ export async function analyzeVaultFileWithMultimodal(
       )
       .all(asset.id) as Array<{ locator: string; raw_text: string; token_estimate: number }>;
     const preserveNormalChunks =
-      isPdf && asset.indexStatus !== "scanned_no_text" && existingNormalChunks.length > 0;
+      (isPdf || isPptx) && asset.indexStatus !== "scanned_no_text" && existingNormalChunks.length > 0;
 
     const tokenEst = Math.max(1, Math.ceil(cleanContent.length / 3));
     const insertStmt = db.prepare(

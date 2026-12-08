@@ -7,9 +7,10 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import mammoth from "mammoth";
+import { parseDocument } from "htmlparser2";
 import * as XLSX from "xlsx";
 import type { SpreadsheetCellMerge, SpreadsheetSheetPreview } from "../schemas/index.js";
-import { type CellRangeResolver, extractXlsxChartsBySheetName } from "./chartParser.js";
+import { type CellRangeResolver, extractXlsxChartsBySheetName, readZipEntriesMap } from "./chartParser.js";
 import { sanitizePreviewHtml } from "./htmlSanitizer.js";
 import { preprocessDocxOmmlForHtml } from "./ommlParser.js";
 
@@ -35,6 +36,50 @@ function escapeHtml(raw: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function countReplacementChars(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 0xfffd) count += 1;
+  }
+  return count;
+}
+
+/** 智能解码文本缓冲区：支持 UTF-8 / UTF-16 BOM，并在 UTF-8 出现乱码替换符时自动回退 GB18030/GBK */
+export function decodeTextBufferSmart(buf: Buffer): string {
+  if (!buf || buf.length === 0) return "";
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString("utf8");
+  }
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString("utf16le");
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const body = Buffer.from(buf.subarray(2));
+    for (let i = 0; i + 1 < body.length; i += 2) {
+      const tmp = body[i];
+      body[i] = body[i + 1];
+      body[i + 1] = tmp;
+    }
+    return body.toString("utf16le");
+  }
+
+  const utf8 = buf.toString("utf8");
+  const utf8Bad = countReplacementChars(utf8);
+  if (utf8Bad === 0) return utf8;
+
+  for (const enc of ["gb18030", "gbk"] as const) {
+    try {
+      const decoded = new TextDecoder(enc).decode(buf);
+      if (countReplacementChars(decoded) < utf8Bad) {
+        return decoded;
+      }
+    } catch {
+      // 运行时不支持该编码时跳过
+    }
+  }
+  return utf8;
 }
 
 function stripRtfToPlainText(rtf: string): string {
@@ -330,7 +375,106 @@ function createWorkbookRangeResolver(workbook: XLSX.WorkBook): CellRangeResolver
   };
 }
 
-/** 解析 `.xlsx` / `.xls` / `.csv` 工作簿为多 Sheet 预览矩阵（含合并单元格、内嵌统计图表与未缓存公式求值） */
+function readOdsSpreadsheetFallback(
+  buf: Buffer,
+  { maxRows, maxCols }: { maxRows: number; maxCols: number }
+): {
+  sheets: SpreadsheetSheetPreview[];
+  sheetTexts: Array<{ sheetName: string; text: string }>;
+} | null {
+  try {
+    const entries = readZipEntriesMap(buf, (name) => name === "content.xml");
+    const contentBuf = entries.get("content.xml");
+    if (!contentBuf) return null;
+
+    interface OdsNode {
+      type?: string;
+      name?: string;
+      data?: string;
+      attribs?: Record<string, string>;
+      children?: OdsNode[];
+    }
+    const local = (n = "") => {
+      const idx = n.indexOf(":");
+      return idx >= 0 ? n.slice(idx + 1) : n;
+    };
+    const collectBy = (node: OdsNode | undefined, target: string, out: OdsNode[] = []): OdsNode[] => {
+      if (!node?.children) return out;
+      for (const ch of node.children) {
+        if (ch.type === "tag") {
+          if (local(ch.name) === target) out.push(ch);
+          collectBy(ch, target, out);
+        }
+      }
+      return out;
+    };
+    const collectText = (node: OdsNode | undefined): string => {
+      if (!node) return "";
+      if (node.type === "text") return node.data || "";
+      return (node.children || []).map(collectText).join("");
+    };
+
+    const doc = parseDocument(contentBuf.toString("utf8"), { xmlMode: true }) as unknown as OdsNode;
+    const tables = collectBy(doc, "table");
+    if (tables.length === 0) return null;
+
+    const sheets: SpreadsheetSheetPreview[] = [];
+    const sheetTexts: Array<{ sheetName: string; text: string }> = [];
+
+    tables.forEach((tbl, tIdx) => {
+      const sheetName = tbl.attribs?.["table:name"] || `Sheet${tIdx + 1}`;
+      const rows: string[][] = [];
+      for (const tr of tbl.children || []) {
+        if (tr.type !== "tag" || local(tr.name) !== "table-row") continue;
+        const rowCells: string[] = [];
+        for (const tc of tr.children || []) {
+          if (tc.type !== "tag") continue;
+          const lname = local(tc.name);
+          if (lname !== "table-cell" && lname !== "covered-table-cell") continue;
+          const pTexts = collectBy(tc, "p")
+            .map((p) => collectText(p).replace(/\s+/g, " ").trim())
+            .filter(Boolean);
+          const cellVal =
+            pTexts.join("\n") ||
+            tc.attribs?.["office:string-value"] ||
+            tc.attribs?.["office:value"] ||
+            tc.attribs?.["office:date-value"] ||
+            "";
+          const repeatCols = Math.min(20, Math.max(1, Number(tc.attribs?.["table:number-columns-repeated"] || 1) || 1));
+          for (let r = 0; r < repeatCols; r += 1) {
+            rowCells.push(cellVal);
+          }
+        }
+        while (rowCells.length > 0 && !rowCells[rowCells.length - 1]) rowCells.pop();
+        if (rowCells.length > 0) rows.push(rowCells);
+        if (rows.length >= 1000) break;
+      }
+
+      const totalRows = rows.length;
+      const totalCols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+      const cappedCols = Math.min(totalCols, maxCols);
+      const previewRows = rows.slice(0, maxRows).map((r) => {
+        const out: string[] = [];
+        for (let c = 0; c < cappedCols; c += 1) out.push(r[c] ?? "");
+        return out;
+      });
+      sheets.push({ name: sheetName, totalRows, totalCols, rows: previewRows });
+
+      const textLines = rows
+        .map((r) => r.map((c) => c.trim()).filter(Boolean).join(" | "))
+        .filter(Boolean);
+      if (textLines.length > 0) {
+        sheetTexts.push({ sheetName, text: textLines.join("\n") });
+      }
+    });
+
+    return sheets.length > 0 ? { sheets, sheetTexts } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 解析 `.xlsx` / `.xls` / `.ods` / `.csv` / `.tsv` 工作簿为多 Sheet 预览矩阵（含合并单元格、内嵌统计图表与未缓存公式求值） */
 export function parseSpreadsheetFile(
   filePath: string,
   { maxRows = 160, maxCols = 36 }: { maxRows?: number; maxCols?: number } = {}
@@ -341,12 +485,31 @@ export function parseSpreadsheetFile(
   const buf = fs.readFileSync(filePath);
   const lower = filePath.toLowerCase();
   const isCsv = lower.endsWith(".csv");
+  const isTsv = lower.endsWith(".tsv");
   const isXlsx = lower.endsWith(".xlsx");
-  const workbook = isCsv
-    ? XLSX.read(buf.toString("utf8").replace(/^\uFEFF/, ""), { type: "string" })
-    : XLSX.read(buf, { type: "buffer", cellDates: true, cellFormula: true, sheetStubs: true });
+  const isOds = lower.endsWith(".ods");
 
-  if (!isCsv) {
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = isCsv
+      ? XLSX.read(decodeTextBufferSmart(buf).replace(/^\uFEFF/, ""), { type: "string" })
+      : isTsv
+        ? XLSX.read(decodeTextBufferSmart(buf).replace(/^\uFEFF/, ""), { type: "string", FS: "\t" })
+        : XLSX.read(buf, { type: "buffer", cellDates: true, cellFormula: true, sheetStubs: true });
+  } catch (err) {
+    if (isOds) {
+      const fallback = readOdsSpreadsheetFallback(buf, { maxRows, maxCols });
+      if (fallback) return fallback;
+    }
+    throw err;
+  }
+
+  if (isOds && workbook.SheetNames.length === 0) {
+    const fallback = readOdsSpreadsheetFallback(buf, { maxRows, maxCols });
+    if (fallback) return fallback;
+  }
+
+  if (!isCsv && !isTsv) {
     hydrateUncachedWorkbookFormulas(workbook);
   }
 

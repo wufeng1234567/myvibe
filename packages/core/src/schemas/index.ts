@@ -22,6 +22,7 @@ export type FileCategory =
   | "pdf"
   | "word"
   | "excel"
+  | "presentation"
   | "markdown"
   | "text"
   | "html"
@@ -266,6 +267,7 @@ export interface VaultRichPreview {
     | "pdf"
     | "word_html"
     | "spreadsheet"
+    | "presentation"
     | "markdown"
     | "code"
     | "html"
@@ -702,6 +704,8 @@ export interface PersonaDialogueTurn {
   hasAttachment?: boolean;
   /** 本地安全暂存的截图附件文件名列表（仅 hex 哈希 basename，不存储宿主机原始绝对路径） */
   attachments?: string[];
+  /** 对话中提及的本地文件名列表（仅保留安全文件名 basename，不含用户名或绝对目录路径） */
+  mentionedFiles?: string[];
   userQuery: string;
   assistantSummary: string;
   reflected: boolean;
@@ -1003,4 +1007,34 @@ export interface DelegateToDshRequest {
   label?: string;
   profile?: string;
   includeTrace?: boolean;
+}
+
+/** 永久存入 SQLite 的跨会话问答档案记录（独立于 persona-streams 滑动窗口，不随反刍裁剪删除） */
+export interface DialogueHistoryRecord {
+  turnId: string;
+  sessionId: string;
+  sourceAgent: string;
+  workspaceLabel: string;
+  workspacePath: string;
+  userQuery: string;
+  assistantSummary: string;
+  mentionedFiles: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 跨会话对话 FTS5 检索命中条目 */
+export interface DialogueSearchHit {
+  turnId: string;
+  sessionId: string;
+  sourceAgent: string;
+  workspaceLabel: string;
+  mentionedFiles: string[];
+  userQuery: string;
+  assistantSummary: string;
+  snippet: string;
+  matchedIn: "query" | "reply" | "file" | "workspace";
+  score: number;
+  createdAt: string;
+  conversationUri?: string;
 }

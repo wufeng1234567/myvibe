@@ -73,8 +73,11 @@ function collectText(node: XmlNode | undefined): string {
   return (node.children || []).map(collectText).join("");
 }
 
-/** 从 ZIP 二进制 Buffer 解压全部文本条目（纯内存零落盘） */
-export function readZipEntriesMap(zipBuf: Buffer): Map<string, Buffer> {
+/** 从 ZIP 二进制 Buffer 按需解压条目（纯内存零落盘；传入 filter 时跳过未匹配大体积二进制条目） */
+export function readZipEntriesMap(
+  zipBuf: Buffer,
+  filter?: (name: string) => boolean
+): Map<string, Buffer> {
   const map = new Map<string, Buffer>();
   const minEocd = 22;
   if (zipBuf.length < minEocd || zipBuf.readUInt32LE(0) !== 0x04034b50) return map;
@@ -103,9 +106,23 @@ export function readZipEntriesMap(zipBuf: Buffer): Map<string, Buffer> {
     const commentLen = zipBuf.readUInt16LE(ptr + 32);
     const localOffset = zipBuf.readUInt32LE(ptr + 42);
 
-    const name = zipBuf.subarray(ptr + 46, ptr + 46 + nameLen).toString("utf8");
+    const flags = zipBuf.readUInt16LE(ptr + 8);
+    const rawNameBuf = zipBuf.subarray(ptr + 46, ptr + 46 + nameLen);
+    const name =
+      (flags & 0x0800) !== 0
+        ? rawNameBuf.toString("utf8")
+        : (() => {
+            const u8 = rawNameBuf.toString("utf8");
+            if (!u8.includes("\ufffd")) return u8;
+            try {
+              return new TextDecoder("gbk").decode(rawNameBuf);
+            } catch {
+              return u8;
+            }
+          })();
     ptr += 46 + nameLen + extraLen + commentLen;
 
+    if (filter && !filter(name)) continue;
     if (localOffset + 30 > zipBuf.length) continue;
     const lNameLen = zipBuf.readUInt16LE(localOffset + 26);
     const lExtraLen = zipBuf.readUInt16LE(localOffset + 28);

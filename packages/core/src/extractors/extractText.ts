@@ -14,9 +14,16 @@ import fs from "node:fs";
 import path from "node:path";
 import type { FileCategory, IndexStatus, OpenMode, VaultSubKind } from "../schemas/index.js";
 import { listArchiveEntries } from "./archiveParser.js";
+import {
+  extractDocxSupplementaryText,
+  extractEmlDocument,
+  extractEpubDocument,
+  extractOdtDocument
+} from "./extraDocsParser.js";
 import { describeFileType } from "./fileTypes.js";
-import { extractLegacyWordDoc, parseSpreadsheetFile } from "./officeHelpers.js";
+import { decodeTextBufferSmart, extractLegacyWordDoc, parseSpreadsheetFile } from "./officeHelpers.js";
 import { preprocessDocxOmmlBuffer } from "./ommlParser.js";
+import { parsePresentationFile } from "./presentationParser.js";
 
 const MAX_LIGHT_TEXT_BYTES = 5 * 1024 * 1024;
 const SKIP_HTML_TAGS = new Set(["script", "style", "svg", "noscript", "template"]);
@@ -26,6 +33,15 @@ const HEAVY_EXTRACT_EXTS = new Set([
   ".rtf",
   ".xlsx",
   ".xls",
+  ".ods",
+  ".pptx",
+  ".ppsx",
+  ".potx",
+  ".ppt",
+  ".odp",
+  ".odt",
+  ".epub",
+  ".eml",
   ".pdf",
   ".html",
   ".htm",
@@ -38,6 +54,12 @@ const HEAVY_EXTRACT_EXTS = new Set([
 
 export function isHeavyExtractExt(ext: string): boolean {
   return HEAVY_EXTRACT_EXTS.has(ext.toLowerCase());
+}
+
+/** 判定扩展名是否具备文本提取/目录索引能力（供巡检自愈旧版 unsupported_binary 记录） */
+export function isExtractableExtension(ext: string): boolean {
+  const norm = ext.startsWith(".") ? ext.toLowerCase() : `.${ext.toLowerCase()}`;
+  return describeFileType(norm).openMode === "inline_edit" || HEAVY_EXTRACT_EXTS.has(norm);
 }
 
 export interface RawChunk {
@@ -195,13 +217,13 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
         try {
           const buf = Buffer.alloc(MAX_LIGHT_TEXT_BYTES);
           const bytesRead = fs.readSync(fd, buf, 0, MAX_LIGHT_TEXT_BYTES, 0);
-          const text = buf.toString("utf8", 0, bytesRead);
+          const text = decodeTextBufferSmart(buf.subarray(0, bytesRead));
           return { indexStatus: "ready", fullText: text, chunks: chunkLines(text) };
         } finally {
           fs.closeSync(fd);
         }
       }
-      const rawText = fs.readFileSync(filePath, "utf8");
+      const rawText = decodeTextBufferSmart(fs.readFileSync(filePath));
       const text =
         ext === ".svg"
           ? rawText
@@ -212,9 +234,12 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
     }
 
     if (ext === ".docx") {
-      const buf = preprocessDocxOmmlBuffer(fs.readFileSync(filePath));
+      const rawDocxBuf = fs.readFileSync(filePath);
+      const buf = preprocessDocxOmmlBuffer(rawDocxBuf);
       const res = await mammoth.extractRawText({ buffer: buf });
-      const text = String(res.value || "").trim();
+      const baseText = String(res.value || "").trim();
+      const extraText = extractDocxSupplementaryText(rawDocxBuf);
+      const text = [baseText, extraText].filter(Boolean).join("\n\n").trim();
       if (!text) {
         return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
       }
@@ -237,19 +262,134 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
       };
     }
 
-    if (ext === ".xlsx" || ext === ".xls") {
+    if (ext === ".xlsx" || ext === ".xls" || ext === ".ods") {
       const { sheetTexts } = parseSpreadsheetFile(filePath);
       if (sheetTexts.length === 0) {
         return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
       }
-      const chunks: RawChunk[] = sheetTexts.map((st, idx) => ({
-        chunkIndex: idx,
-        locator: `Sheet: ${st.sheetName}`,
-        rawText: st.text.slice(0, 4000),
-        tokenEstimate: estimateTokens(st.text.slice(0, 4000))
-      }));
+      // 按 4000 字上限切分超长工作表为多段，防止单表后半部分行无法落入 extracted_chunks 与搜索定位
+      const chunks: RawChunk[] = [];
+      for (const st of sheetTexts) {
+        const capped = st.text.slice(0, 60_000);
+        if (capped.length <= 4000) {
+          chunks.push({
+            chunkIndex: chunks.length,
+            locator: `Sheet: ${st.sheetName}`,
+            rawText: capped,
+            tokenEstimate: estimateTokens(capped)
+          });
+          continue;
+        }
+        const parts: string[] = [];
+        let cursor = 0;
+        while (cursor < capped.length) {
+          let end = Math.min(capped.length, cursor + 4000);
+          if (end < capped.length) {
+            const nl = capped.lastIndexOf("\n", end);
+            if (nl > cursor + 1000) end = nl;
+          }
+          const seg = capped.slice(cursor, end).trim();
+          if (seg) parts.push(seg);
+          cursor = end;
+          if (cursor < capped.length && capped[cursor] === "\n") cursor += 1;
+        }
+        parts.forEach((seg, pIdx) => {
+          chunks.push({
+            chunkIndex: chunks.length,
+            locator: parts.length > 1 ? `Sheet: ${st.sheetName} (${pIdx + 1}/${parts.length})` : `Sheet: ${st.sheetName}`,
+            rawText: seg,
+            tokenEstimate: estimateTokens(seg)
+          });
+        });
+      }
       const fullText = sheetTexts.map((st) => `[${st.sheetName}]\n${st.text}`).join("\n\n");
       return { indexStatus: "ready", fullText, chunks };
+    }
+
+    if (ext === ".pptx" || ext === ".ppsx" || ext === ".potx" || ext === ".ppt" || ext === ".odp") {
+      const parsed = parsePresentationFile(filePath);
+      if (parsed.slides.length === 0) {
+        return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
+      }
+      const hasRealText = parsed.slides.some((s) => Boolean(s.title || s.bodyText || s.notesText));
+      if (!hasRealText) {
+        return {
+          indexStatus: "scanned_no_text",
+          ...(parsed.detectedTitle ? { detectedTitle: parsed.detectedTitle } : {}),
+          fullText: "",
+          chunks: []
+        };
+      }
+      const chunks: RawChunk[] = parsed.slides.map((s) => {
+        const loc = s.title ? `Slide ${s.slideNumber} · ${s.title}` : `Slide ${s.slideNumber}`;
+        const lines = [
+          s.title || "",
+          s.bodyText || (s.imageCount > 0 ? `[纯图幻灯片：含 ${s.imageCount} 张图片]` : ""),
+          s.notesText ? `[演讲备注] ${s.notesText}` : ""
+        ].filter(Boolean);
+        const rawText = lines.join("\n").trim() || `[Slide ${s.slideNumber}]`;
+        return {
+          chunkIndex: s.slideNumber - 1,
+          locator: loc,
+          rawText,
+          tokenEstimate: estimateTokens(rawText)
+        };
+      });
+      return {
+        indexStatus: "ready",
+        ...(parsed.detectedTitle ? { detectedTitle: parsed.detectedTitle } : {}),
+        fullText: parsed.fullText,
+        chunks
+      };
+    }
+
+    if (ext === ".odt") {
+      const odt = extractOdtDocument(filePath);
+      if (!odt.text) {
+        return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
+      }
+      return {
+        indexStatus: "ready",
+        ...(odt.detectedTitle ? { detectedTitle: odt.detectedTitle } : {}),
+        fullText: odt.text,
+        chunks: chunkTextByParagraphs(odt.text, "Section")
+      };
+    }
+
+    if (ext === ".epub") {
+      const epub = extractEpubDocument(filePath);
+      if (!epub.fullText) {
+        return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
+      }
+      const chunks: RawChunk[] = [];
+      for (const ch of epub.chapters) {
+        const seg = ch.text.slice(0, 6000);
+        chunks.push({
+          chunkIndex: chunks.length,
+          locator: ch.locator,
+          rawText: seg,
+          tokenEstimate: estimateTokens(seg)
+        });
+      }
+      return {
+        indexStatus: "ready",
+        ...(epub.detectedTitle ? { detectedTitle: epub.detectedTitle } : {}),
+        fullText: epub.fullText,
+        chunks
+      };
+    }
+
+    if (ext === ".eml") {
+      const eml = extractEmlDocument(filePath);
+      if (!eml.text) {
+        return { indexStatus: "scanned_no_text", fullText: "", chunks: [] };
+      }
+      return {
+        indexStatus: "ready",
+        ...(eml.detectedTitle ? { detectedTitle: eml.detectedTitle } : {}),
+        fullText: eml.text,
+        chunks: chunkTextByParagraphs(eml.text, "Section")
+      };
     }
 
     if (ext === ".pdf") {

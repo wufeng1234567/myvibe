@@ -54,7 +54,26 @@ const CODE_EXT_LABELS: Record<string, { label: string; lang: string; mime?: stri
   ".toml": { label: "TOML 配置", lang: "toml" },
   ".ini": { label: "INI 配置", lang: "ini" },
   ".conf": { label: "配置文件", lang: "ini" },
-  ".env": { label: "环境变量", lang: "dotenv" }
+  ".env": { label: "环境变量", lang: "dotenv" },
+  ".jsonl": { label: "JSON Lines", lang: "json", mime: "application/x-ndjson" },
+  ".ndjson": { label: "NDJSON 数据", lang: "json", mime: "application/x-ndjson" },
+  ".rst": { label: "reStructuredText", lang: "rst" },
+  ".tex": { label: "LaTeX 文档", lang: "latex" },
+  ".org": { label: "Org-mode 文档", lang: "org" },
+  ".properties": { label: "Properties 配置", lang: "ini" },
+  ".gradle": { label: "Gradle 脚本", lang: "groovy" },
+  ".graphql": { label: "GraphQL Schema", lang: "graphql" },
+  ".gql": { label: "GraphQL 查询", lang: "graphql" },
+  ".prisma": { label: "Prisma Schema", lang: "prisma" },
+  ".proto": { label: "Protobuf 定义", lang: "protobuf" },
+  ".tf": { label: "Terraform 配置", lang: "hcl" },
+  ".hcl": { label: "HCL 配置", lang: "hcl" },
+  ".svelte": { label: "Svelte 组件", lang: "svelte" },
+  ".astro": { label: "Astro 组件", lang: "astro" },
+  ".lua": { label: "Lua 脚本", lang: "lua" },
+  ".dart": { label: "Dart 源码", lang: "dart" },
+  ".scala": { label: "Scala 源码", lang: "scala" },
+  ".r": { label: "R 脚本", lang: "r" }
 };
 
 const SPECIAL_TYPES: Record<string, Omit<FileTypeDescriptor, "ext">> = {
@@ -107,6 +126,77 @@ const SPECIAL_TYPES: Record<string, Omit<FileTypeDescriptor, "ext">> = {
     subKind: "light_text",
     openMode: "inline_edit",
     mimeType: "text/csv; charset=utf-8"
+  },
+  ".tsv": {
+    category: "excel",
+    formatLabel: "TSV 表格",
+    language: "tsv",
+    subKind: "light_text",
+    openMode: "inline_edit",
+    mimeType: "text/tab-separated-values; charset=utf-8"
+  },
+  ".ods": {
+    category: "excel",
+    formatLabel: "ODS 表格",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/vnd.oasis.opendocument.spreadsheet"
+  },
+  ".pptx": {
+    category: "presentation",
+    formatLabel: "PowerPoint 演示文稿",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+  },
+  ".ppsx": {
+    category: "presentation",
+    formatLabel: "PowerPoint 放映/模板",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.slideshow"
+  },
+  ".potx": {
+    category: "presentation",
+    formatLabel: "PowerPoint 放映/模板",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.template"
+  },
+  ".ppt": {
+    category: "presentation",
+    formatLabel: "PowerPoint (.ppt)",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/vnd.ms-powerpoint"
+  },
+  ".odp": {
+    category: "presentation",
+    formatLabel: "ODP 演示文稿",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/vnd.oasis.opendocument.presentation"
+  },
+  ".odt": {
+    category: "word",
+    formatLabel: "ODT 文档",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/vnd.oasis.opendocument.text"
+  },
+  ".epub": {
+    category: "word",
+    formatLabel: "EPUB 电子书",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "application/epub+zip"
+  },
+  ".eml": {
+    category: "text",
+    formatLabel: "EML 邮件",
+    subKind: "heavy_doc",
+    openMode: "external_app",
+    mimeType: "message/rfc822"
   },
   ".md": {
     category: "markdown",
