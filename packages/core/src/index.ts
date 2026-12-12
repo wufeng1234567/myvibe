@@ -10,6 +10,7 @@ export {
   getDatabase,
   getSchemaVersion,
   registerDbCloseCleanup,
+  runInImmediateTransaction,
   tokenizeForFts,
   buildFtsMatchQueries,
   type BuiltFtsMatchQueries
@@ -126,6 +127,7 @@ export {
   copyBuffersToVaultFolder,
   copyPathsToVaultFolder,
   copyVaultFileToFolder,
+  countVaultFiles,
   createVaultCustomFolder,
   createVaultTextFile,
   deleteVaultCustomFolder,
@@ -144,6 +146,7 @@ export {
   listVaultCustomFolders,
   listVaultFiles,
   listWatchedFolders,
+  migrateLegacyManagedBlobs,
   moveVaultFileToFolder,
   normalizeCandidatePath,
   readFileChunk,
@@ -152,6 +155,8 @@ export {
   relocateVaultFile,
   relocateVaultFileSmart,
   removeWatchedFolder,
+  resolveManagedSubDirAbsPath,
+  resolveVaultFolderPath,
   saveCompanionNote,
   saveLightTextContent,
   searchVault,
@@ -220,11 +225,14 @@ export {
   type ResolvedDshRuntime
 } from "./ai/dshDelegate.js";
 export {
+  canAttemptAutoReflection,
   classifyGatewayError,
+  getPersonaCircuitCooldownMs,
   getPersonaConfig,
   getPersonaConfigPath,
   getPersonaRuntimePath,
   getPersonaRuntimeState,
+  isGatewayRecoverablePersonaError,
   isWorkspaceExcluded,
   redactCredentialPhrases,
   redactObservationText,
@@ -338,4 +346,42 @@ export {
   searchDialogues,
   upsertDialogueHistoryTurn
 } from "./persona/dialogueHistory.js";
-export { runPersonaReflection } from "./persona/personaReflector.js";
+export {
+  isPersonaReflecting,
+  probeAndRecoverPersonaGateway,
+  runPersonaReflection
+} from "./persona/personaReflector.js";
+export {
+  BUILTIN_PRACTICE_PROBLEMS,
+  PRACTICE_SUBMISSION_CAP,
+  deleteCustomPracticeProblem,
+  ensurePracticeInitialized,
+  exportPracticePitfallNote,
+  generatePracticeFromSources,
+  getDefaultPracticeSettings,
+  getPracticeDir,
+  getPracticeProblem,
+  getPracticeProblemDetail,
+  getPracticeProgress,
+  getPracticeSettings,
+  judgeAndRecordPractice,
+  judgePracticeCode,
+  listPracticeProblems,
+  listPracticeSubmissions,
+  markPracticeSolutionViewed,
+  recordPracticeSubmission,
+  resetPracticeDraft,
+  resolveJudgeWorkerPath,
+  runPracticeScratchpad,
+  saveCustomPracticeProblem,
+  savePracticeDraft,
+  savePracticeSettings,
+  shutdownPracticeJudgeJobs,
+  startBlindRetry,
+  type ExportPracticePitfallPayload,
+  type GeneratePracticeResult,
+  type JudgeAndRecordPracticeInput,
+  type JudgeAndRecordPracticeResult,
+  type JudgePracticeCodeInput,
+  type RecordPracticeSubmissionInput
+} from "./practice/index.js";
