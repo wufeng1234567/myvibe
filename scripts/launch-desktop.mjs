@@ -27,6 +27,9 @@ const MAX_LOG_BYTES = 256 * 1024;
 const KEEP_LOG_BYTES = 64 * 1024;
 const DEV_EARLY_EXIT_MS = 12_000;
 const FALLBACK_EARLY_EXIT_MS = 8_000;
+const ELECTRON_STARTED_RE = /starting electron app/i;
+const STARTUP_CRASH_RE =
+  /(?:cannot find module|syntaxerror|referenceerror|typeerror|err_module_not_found|failed to load|eaddrinuse|smoke_load_fail|uncaughtexception|fatal error)/i;
 
 function trimLogIfOversized() {
   try {
@@ -173,10 +176,14 @@ function launchHotReloadDev() {
   }
 
   const startedAt = Date.now();
+  let electronStarted = false;
   let outputTail = "";
   const appendTail = (chunk) => {
     appendLog(chunk);
     outputTail = (outputTail + chunk).slice(-1500);
+    if (!electronStarted && ELECTRON_STARTED_RE.test(outputTail)) {
+      electronStarted = true;
+    }
   };
 
   appendLog(`[dev] spawning electron-vite dev --watch (${viteCli})`);
@@ -197,14 +204,30 @@ function launchHotReloadDev() {
     launchPrebuiltFallback(`electron-vite spawn error: ${err.message}`);
   });
 
-  child.on("close", (code) => {
+  child.on("close", (code, signal) => {
     const elapsedMs = Date.now() - startedAt;
-    appendLog(`[dev] electron-vite exited (code=${String(code)}, elapsed=${elapsedMs}ms)`);
+    appendLog(
+      `[dev] electron-vite exited (code=${String(code)}, signal=${String(signal)}, elapsed=${elapsedMs}ms, electronStarted=${electronStarted})`
+    );
     if (code === 0) {
       process.exit(0);
     }
-    if (elapsedMs < DEV_EARLY_EXIT_MS && hasPrebuiltArtifacts()) {
-      launchPrebuiltFallback(`electron-vite exited early with code ${String(code)} (${elapsedMs}ms)`);
+
+    const hasExplicitStartupCrash = STARTUP_CRASH_RE.test(outputTail);
+    // 正常运行超过启动窗口后退出（Windows 托盘退出/热重载终止常映射为 code=1），静默结束绝不误弹“启动失败”
+    if (elapsedMs >= DEV_EARLY_EXIT_MS && (electronStarted || !hasExplicitStartupCrash)) {
+      process.exit(typeof code === "number" ? code : 0);
+    }
+    // Electron 已成功拉起且输出无致命启动报错（用户打开后很快主动关闭），同样静默退出
+    if (electronStarted && !hasExplicitStartupCrash) {
+      process.exit(typeof code === "number" ? code : 0);
+    }
+
+    // 仅在 Electron 未能启动的早退阶段或检测到明确启动期崩溃时，尝试降级预构建或弹出错误提示
+    if (hasPrebuiltArtifacts()) {
+      launchPrebuiltFallback(
+        `electron-vite startup failure (code=${String(code)}, elapsed=${elapsedMs}ms, electronStarted=${electronStarted})`
+      );
       return;
     }
     const hex = typeof code === "number" ? ` / 0x${(code >>> 0).toString(16).toUpperCase()}` : "";
