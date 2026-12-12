@@ -1,0 +1,42 @@
+/* 托盘快捷小窗全局作用域样式（仅在 html.is-tray-popover 下生效，类名统一 tray- 前缀） */
+html.is-tray-popover,
+html.is-tray-popover body,
+html.is-tray-popover #app {
+  height: 100%;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+html.is-tray-popover body {
+  user-select: none;
+}
+
+/* 仅悬停时浮现的 4px 细滚动条 */
+.tray-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.tray-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tray-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 4px;
+}
+
+.tray-scroll:hover::-webkit-scrollbar-thumb {
+  background: #d3d6de;
+}
+
+.tray-scroll:hover::-webkit-scrollbar-thumb:hover {
+  background: #b7bcc6;
+}
+
+html.is-tray-popover .micro-tip-bubble {
+  max-width: 300px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

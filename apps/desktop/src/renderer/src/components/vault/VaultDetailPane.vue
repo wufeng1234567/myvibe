@@ -112,6 +112,16 @@
                 <span>{{ aiDistilling ? 'AI 提炼中…' : 'AI 智能提炼笔记' }}</span>
               </button>
 
+              <button
+                v-if="detail.asset.indexStatus !== 'missing_source'"
+                type="button"
+                class="action-menu-item"
+                @click="runMenuAction(() => $emit('practice-from-vault', { vaultId: detail!.asset.id, vaultTitle: detail!.asset.title }))"
+              >
+                <LineIcon name="code" :size="14" />
+                <span>出古法编程题</span>
+              </button>
+
               <div class="action-menu-sep" />
 
               <button
@@ -276,6 +286,7 @@ const emit = defineEmits<{
   (e: "ai-summarize"): void;
   (e: "ai-distill-note"): void;
   (e: "distill-note"): void;
+  (e: "practice-from-vault", payload: { vaultId: string; vaultTitle: string }): void;
   (e: "notify", msg: string, isError?: boolean): void;
   (e: "update:inlineDraft", value: string): void;
   (e: "update:companionDraft", value: string): void;

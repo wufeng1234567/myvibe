@@ -1,0 +1,88 @@
+/* 画像页各子面板共享的局部样式（以 <style scoped src> 方式引入，每个子组件各自获得 scope 属性） */
+.persona-compact-btn,
+.persona-head-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.persona-head-btn.btn-icon-only {
+  width: 28px;
+  padding: 0;
+}
+
+.persona-seg-group {
+  height: 28px;
+  padding: 2px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+
+.persona-seg-group .seg-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.persona-pane-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+@container (max-width: 640px) {
+  .persona-pane-head {
+    align-items: flex-start;
+  }
+  .persona-pane-title-group,
+  .persona-head-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+.persona-item-top {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.persona-rule-tags {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 24px;
+}
+
+.persona-rule-card-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  min-height: 24px;
+}
+
+.persona-hit-count {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+}
+
+.persona-card-icon-btn {
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+}

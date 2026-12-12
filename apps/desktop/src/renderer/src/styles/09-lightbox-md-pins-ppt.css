@@ -1,0 +1,537 @@
+/* ==========================================================================
+   全局图片灯箱（ImageLightbox）
+   ========================================================================== */
+.mv-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10010;
+  background: rgba(10, 14, 22, 0.88);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Electron Windows 启用 42px titleBarOverlay，原生窗口控制按钮恒在顶层不可被 DOM 覆盖：
+   灯箱与全局弹窗遮罩统一从 42px 顶栏下沿铺开，杜绝右上角原生按钮遮挡灯箱控件与放大图片，并消除暗底白块割裂 */
+html.is-electron .mv-lightbox-backdrop,
+.mv-lightbox-backdrop.is-electron,
+html.is-electron .modal-mask {
+  top: var(--topbar-height, 42px);
+}
+
+.mv-lightbox-toolbar {
+  flex: none;
+  height: 52px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: linear-gradient(to bottom, rgba(10, 14, 22, 0.72), rgba(10, 14, 22, 0));
+}
+
+.mv-lightbox-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mv-lightbox-title {
+  color: #f8fafc;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mv-lightbox-sub {
+  color: rgba(226, 232, 240, 0.68);
+  font-size: 12px;
+  flex: none;
+}
+
+.mv-lightbox-counter {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mv-lightbox-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mv-lightbox-tool-btn {
+  height: 30px;
+  min-width: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 23, 42, 0.7);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.mv-lightbox-tool-btn.is-reset {
+  min-width: 48px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mv-lightbox-tool-btn.is-close {
+  margin-left: 4px;
+}
+
+.mv-lightbox-tool-btn:hover:not(:disabled) {
+  background: rgba(30, 41, 59, 0.94);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.mv-lightbox-tool-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.mv-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 12px 76px;
+}
+
+.mv-lightbox-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.48);
+  transform-origin: center center;
+  will-change: transform;
+  transition: transform 0.14s ease;
+  cursor: zoom-in;
+}
+
+.mv-lightbox-img.is-zoomed {
+  cursor: grab;
+}
+
+.mv-lightbox-img.is-dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+.mv-lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.62);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.mv-lightbox-nav.is-prev {
+  left: 18px;
+}
+
+.mv-lightbox-nav.is-next {
+  right: 18px;
+}
+
+.mv-lightbox-nav:hover {
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(255, 255, 255, 0.48);
+}
+
+.mv-lightbox-nav:active {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.mv-lightbox-strip-wrap {
+  flex: none;
+  padding: 10px 24px 16px;
+  display: flex;
+  justify-content: center;
+}
+
+.mv-lightbox-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(820px, calc(100vw - 48px));
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+}
+
+.mv-lightbox-strip::-webkit-scrollbar {
+  height: 4px;
+}
+
+.mv-lightbox-strip::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mv-lightbox-strip::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.26);
+  border-radius: 999px;
+}
+
+.mv-lightbox-thumb {
+  flex: none;
+  width: 48px;
+  height: 36px;
+  padding: 0;
+  border-radius: 5px;
+  border: 2px solid transparent;
+  overflow: hidden;
+  opacity: 0.55;
+  cursor: pointer;
+  background: #0f172a;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.mv-lightbox-thumb:hover {
+  opacity: 0.9;
+}
+
+.mv-lightbox-thumb.is-active {
+  opacity: 1;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.mv-lightbox-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* ==========================================================================
+   Markdown 编辑态插图缩略图栏与分屏实时预览
+   ========================================================================== */
+.vault-md-editor-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vault-md-split-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.vault-md-textarea {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.vault-md-split-preview {
+  height: 100%;
+  min-width: 0;
+}
+
+.md-editor-img-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-list);
+  min-height: 44px;
+}
+
+.md-editor-img-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.md-editor-img-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px 0;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.md-editor-img-list:hover {
+  scrollbar-color: rgba(22, 29, 41, 0.22) transparent;
+}
+
+.md-editor-img-chip {
+  flex: none;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 4px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.md-editor-img-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.md-editor-img-thumb {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  color: var(--text-3);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  cursor: zoom-in;
+}
+
+.md-editor-img-thumb:disabled {
+  cursor: default;
+}
+
+.md-editor-img-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.md-editor-img-meta {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+
+.md-editor-img-name {
+  max-width: 148px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-editor-img-sub {
+  font-size: 10px;
+  line-height: 1.1;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.md-editor-img-del {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.md-editor-img-del:hover {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+@media (max-width: 900px) {
+  .vault-md-split-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(220px, 1fr) minmax(220px, 1fr);
+  }
+}
+
+/* ==========================================================================
+   文件台单文件置顶：悬停/选中/已置顶态图钉按钮、顶部已置顶折叠组与详情顶栏按钮
+   ========================================================================== */
+.row-pin-btn {
+  width: 0;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: width 0.12s ease, opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.compact-file-row:hover .row-pin-btn,
+.compact-file-row.selected .row-pin-btn,
+.row-pin-btn.is-pinned {
+  width: 20px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.row-pin-btn:hover {
+  background: rgba(22, 29, 41, 0.08);
+  color: var(--text-1);
+}
+
+.row-pin-btn.is-pinned {
+  color: #b45309;
+}
+
+.row-pin-btn.is-pinned:hover {
+  background: rgba(180, 83, 9, 0.1);
+  color: #92400e;
+}
+
+.pinned-quick-section {
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.btn.is-pinned-action {
+  background: #fef3c7;
+  border-color: #f5d08a;
+  color: #92400e;
+}
+
+.btn.is-pinned-action:hover {
+  background: #fde68a;
+  border-color: #f59e0b;
+  color: #78350f;
+}
+
+.missing-source-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.missing-source-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.missing-source-empty .missing-source-path {
+  max-width: min(560px, 90%);
+  font-size: 12px;
+  color: var(--text-3);
+  word-break: break-all;
+}
+
+.ppt-deck-body .ppt-slide-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  background: var(--bg-canvas);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.ppt-deck-body .ppt-slide-card > h2:first-child {
+  margin-top: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+
+.ppt-deck-body .ppt-notes-box {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-list);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ppt-deck-body .ppt-image-placeholder {
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-list);
+  color: var(--text-3);
+  font-size: 12.5px;
+}

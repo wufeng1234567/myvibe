@@ -1,0 +1,356 @@
+/* ==========================================================================
+   本机 AI 客户端全局规则一级分栏工作台与全局骨架屏/旋转动画
+   ========================================================================== */
+.agent-list-card {
+  padding: 9px 11px;
+  margin-bottom: 6px;
+}
+
+.list-scroll > .agent-list-card:first-child {
+  margin-top: 8px;
+}
+
+.agent-card-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.agent-icon-frame {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.agent-icon-img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  border-radius: 5px;
+  display: block;
+}
+
+.agent-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.agent-card-path {
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-detail-icon-frame {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.agent-detail-icon-img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 6px;
+  display: block;
+}
+
+.global-search-agent-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  border-radius: 4px;
+  display: block;
+}
+
+.persona-agent-status {
+  flex: none;
+  font-size: 10.5px;
+}
+
+.persona-agent-status.is-synced {
+  background: var(--btn-ink);
+  border-color: var(--btn-ink);
+  color: #ffffff;
+}
+
+.persona-agent-status.is-existing {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.persona-agent-status.is-installed {
+  background: var(--bg-canvas);
+  border-color: var(--border-strong);
+  color: var(--text-2);
+}
+
+.persona-agent-status.is-absent {
+  opacity: 0.6;
+}
+
+.btn.is-sync-active {
+  background: var(--bg-subtle);
+  border-color: var(--btn-ink);
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.agent-path-bar {
+  min-height: 36px;
+  padding: 6px 24px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.agent-path-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.agent-path-icon {
+  color: var(--text-3);
+  flex: none;
+}
+
+.agent-path-text {
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--text-2);
+  user-select: all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.agent-path-meta {
+  font-size: 11.5px;
+  color: var(--text-3);
+  flex: none;
+  white-space: nowrap;
+}
+
+.agent-path-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.agent-path-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.agent-path-btn:hover {
+  background: var(--bg-canvas);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+
+.agent-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.agent-prose-wrap {
+  max-width: 860px;
+}
+
+.agent-prose-wrap.is-wide {
+  max-width: none;
+}
+
+.agent-raw-viewer {
+  margin: 0;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.agent-editor-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.agent-editor-textarea {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  resize: none;
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 14px 16px;
+}
+
+.persona-agent-readonly {
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-sidebar);
+}
+
+.persona-inline-code {
+  font-family: Consolas, "Cascadia Code", ui-monospace, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+}
+
+@keyframes mv-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes mv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.is-spinning {
+  animation: mv-spin 0.85s linear infinite;
+}
+
+.mv-sk {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #eef0f4 25%, #f7f8fa 50%, #eef0f4 75%);
+  background-size: 200% 100%;
+  animation: mv-shimmer 1.35s ease-in-out infinite;
+}
+
+.mv-sk-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  flex: none;
+}
+
+.mv-sk-icon-lg {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  flex: none;
+}
+
+.mv-sk-title {
+  height: 14px;
+}
+
+.mv-sk-pill {
+  width: 44px;
+  height: 18px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.mv-sk-path {
+  height: 11px;
+  margin-top: 7px;
+}
+
+.agent-skeleton-card {
+  pointer-events: none;
+}
+
+.agent-doc-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-top: 4px;
+}
+
+.mv-sk-line {
+  height: 14px;
+  border-radius: 6px;
+}
+
+.vault-skeleton-row {
+  pointer-events: none;
+}
+
+.vault-sk-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex: none;
+}

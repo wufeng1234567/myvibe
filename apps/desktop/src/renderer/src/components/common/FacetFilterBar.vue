@@ -141,7 +141,8 @@
  * - 外部仅保留「左侧主范围胶囊」+「右侧单个筛选按钮」，严格 30px 等高单行不折行
  * - 点击「筛选」在单一浮层内切换「格式 / 目录」等多维度多选条件与视图开关，彻底消除多按钮杂乱与错位
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
+import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import type {
   ActiveFacetValues,
   FacetDimension,
@@ -281,14 +282,14 @@ function onDocKeyDown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+useActiveDomListeners(() => {
   document.addEventListener("mousedown", onDocPointerDown);
   document.addEventListener("keydown", onDocKeyDown);
-});
-
-onBeforeUnmount(() => {
-  document.removeEventListener("mousedown", onDocPointerDown);
-  document.removeEventListener("keydown", onDocKeyDown);
+  return () => {
+    document.removeEventListener("mousedown", onDocPointerDown);
+    document.removeEventListener("keydown", onDocKeyDown);
+    isOpen.value = false;
+  };
 });
 </script>
 

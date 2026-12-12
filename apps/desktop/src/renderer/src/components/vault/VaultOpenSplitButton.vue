@@ -59,8 +59,9 @@
  * - 列表按后缀缓存（内存 + 主进程磁盘缓存），同类型文件秒显。
  */
 import type { OpenerOption } from "../../../../shared/ipcContract.js";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onDeactivated, ref, watch } from "vue";
 import LineIcon from "../icons/LineIcon.vue";
+import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 
 const isElectron = window.myvibe.isElectron !== false;
 
@@ -211,13 +212,17 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => {
+// KeepAlive 切走时解绑全局监听并收起菜单，避免后台页面响应点击/Esc
+useActiveDomListeners(() => {
   document.addEventListener("mousedown", onDocMouseDown);
   window.addEventListener("keydown", onKeyDown, true);
+  return () => {
+    document.removeEventListener("mousedown", onDocMouseDown);
+    window.removeEventListener("keydown", onKeyDown, true);
+  };
 });
 
-onBeforeUnmount(() => {
-  document.removeEventListener("mousedown", onDocMouseDown);
-  window.removeEventListener("keydown", onKeyDown, true);
+onDeactivated(() => {
+  menuOpen.value = false;
 });
 </script>

@@ -1,0 +1,120 @@
+/* ==========================================================================
+   多视口专业自适应：紧凑笔记本 / 半屏平板 / 窄屏主从切换
+   ========================================================================== */
+@media (max-width: 1180px) {
+  .list-pane {
+    width: var(--list-pane-width, 300px);
+  }
+  .list-toolbar {
+    padding: 10px 12px;
+  }
+  .detail-header {
+    padding: 10px 18px;
+  }
+  .detail-scroll,
+  .vault-detail-body {
+    padding: 18px 20px;
+  }
+}
+
+@media (max-width: 900px) {
+  .list-pane {
+    width: var(--list-pane-width, 280px);
+  }
+  .list-toolbar {
+    padding: 10px 10px;
+  }
+  .chip {
+    padding: 0 8.5px;
+  }
+  .detail-header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 780px) {
+  .topbar-brand-title,
+  .topbar-kbd {
+    display: none;
+  }
+  .topbar-drag-spacer {
+    min-width: 0;
+  }
+  .topbar-nav {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .topbar-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .topbar-tab {
+    padding: 0 7px;
+    font-size: 12.5px;
+  }
+}
+
+@media (max-width: 680px) {
+  .topbar {
+    gap: 6px;
+  }
+  .topbar.is-browser {
+    padding-right: 12px;
+  }
+  .topbar-search-text,
+  .topbar-settings-text,
+  .topbar-drag-spacer {
+    display: none;
+  }
+  .topbar-actions {
+    margin-left: auto;
+  }
+  .list-pane {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    border-right: none;
+    flex: 1;
+  }
+  .mv-pane-resizer {
+    display: none !important;
+  }
+  .split-pane.has-detail .list-pane {
+    display: none;
+  }
+  .split-pane:not(.has-detail) .detail-pane {
+    display: none;
+  }
+  .detail-header {
+    padding: 10px 14px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .detail-header-left {
+    display: contents;
+  }
+  .btn.mobile-back-btn {
+    display: inline-flex;
+    order: 1;
+  }
+  .detail-header-actions {
+    order: 2;
+    margin-left: auto;
+  }
+  .detail-header-main {
+    order: 3;
+    flex: 0 0 100%;
+  }
+  .form-grid-2,
+  .action-grid,
+  .action-footer {
+    grid-template-columns: 1fr;
+  }
+  .export-page {
+    padding: 16px;
+  }
+  .detail-scroll,
+  .vault-detail-body {
+    padding: 16px;
+  }
+}

@@ -6,21 +6,6 @@
     @dragleave.self="onPaneDragLeave"
     @drop="onPaneDrop"
   >
-    <input
-      ref="browserFileInputRef"
-      type="file"
-      multiple
-      style="display: none"
-      @change="onBrowserFilesChosen"
-    />
-    <input
-      ref="browserDirInputRef"
-      type="file"
-      webkitdirectory
-      multiple
-      style="display: none"
-      @change="onBrowserFilesChosen"
-    />
 
     <div class="list-toolbar">
       <!-- 搜索框 + 右侧紧凑导入/刷新图标（合并到一行，避免单独占行显得突兀） -->
@@ -166,69 +151,21 @@
           <template #icon>
             <LineIcon name="pin" :size="13" />
           </template>
-          <div
+          <VaultFileRow
             v-for="entry in pinnedDecoratedItems"
             :key="`pinned-${entry.item.id}`"
-            class="compact-file-row pinned-quick-row"
-            :class="{
-              selected: selectedId === entry.item.id,
-              'is-drag-source': draggingFile?.id === entry.item.id,
-              'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
-            }"
-            :title="entry.item.resolvedPath"
-            draggable="true"
-            @dragstart="onFileDragStart($event, entry)"
-            @dragend="onFileDragEnd"
-            @click="handleSelectFile(entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
-            @contextmenu.prevent.stop="openCtxForFile($event, entry)"
-          >
-            <span class="file-type-icon">
-              <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
-            </span>
-            <div class="compact-file-main">
-              <div class="compact-file-top">
-                <span class="compact-file-name">{{ entry.shortName }}</span>
-                <button
-                  type="button"
-                  class="row-pin-btn is-pinned"
-                  data-tip="取消置顶"
-                  aria-label="取消置顶"
-                  @dragstart.stop.prevent
-                  @click.stop="$emit('toggle-pin', entry.item.id)"
-                >
-                  <LineIcon name="pin" :size="12" />
-                </button>
-                <span
-                  v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
-                  class="hit-count-pill"
-                >
-                  {{ entry.item.matchCount }} 处
-                </span>
-                <span
-                  v-if="entry.item.indexStatus === 'missing_source'"
-                  class="badge danger"
-                  style="padding: 0 5px; font-size: 10px"
-                >
-                  断链
-                </span>
-              </div>
-              <div class="compact-file-meta">
-                <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
-                <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
-                  · {{ formatFileSize(entry.item.fileSize) }}
-                </span>
-                <span> · {{ entry.folder.label }}</span>
-                <span v-if="isSearchActive && entry.item.matchedLocator" class="hit-locator-tag">
-                  · {{ entry.item.matchedLocator }}
-                </span>
-              </div>
-              <div
-                v-if="isSearchActive && entry.item.snippet && entry.item.matchedIn !== 'title'"
-                class="search-hit-snippet"
-                v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
-              />
-            </div>
-          </div>
+            :entry="entry"
+            variant="pinned"
+            :selected="selectedId === entry.item.id"
+            :is-drag-source="draggingFile?.id === entry.item.id"
+            :is-search-active="isSearchActive"
+            :search-query="searchQuery"
+            @drag-start="onFileDragStart"
+            @drag-end="onFileDragEnd"
+            @select="handleSelectFile"
+            @contextmenu-file="openCtxForFile"
+            @toggle-pin="$emit('toggle-pin', $event)"
+          />
         </CollapsibleFolderSection>
 
         <VaultFolderTreeNode
@@ -258,219 +195,74 @@
 
       <!-- 模式 B：平铺列表视图 -->
       <template v-else>
-        <div
+        <VaultFileRow
           v-for="entry in flatDecoratedItems"
           :key="entry.item.id"
-          class="compact-file-row flat-row"
-          :class="{
-            selected: selectedId === entry.item.id,
-            'is-drag-source': draggingFile?.id === entry.item.id,
-            'has-hit-snippet': isSearchActive && Boolean(entry.item.snippet) && entry.item.matchedIn !== 'title'
-          }"
-          :title="entry.item.resolvedPath"
-          draggable="true"
-          @dragstart="onFileDragStart($event, entry)"
-          @dragend="onFileDragEnd"
-          @click="handleSelectFile(entry.item.id, isSearchActive ? entry.item.matchedLocator : undefined)"
-          @contextmenu.prevent="openCtxForFile($event, entry)"
-        >
-          <span class="file-type-icon">
-            <LineIcon :name="getFileCategoryIcon(entry.item.category)" :size="14" />
-          </span>
-          <div class="compact-file-main">
-            <div class="compact-file-top">
-              <span class="compact-file-name">{{ entry.shortName }}</span>
-              <button
-                type="button"
-                class="row-pin-btn"
-                :class="{ 'is-pinned': Boolean(entry.item.pinned) }"
-                :data-tip="entry.item.pinned ? '取消置顶' : '置顶文件'"
-                :aria-label="entry.item.pinned ? '取消置顶' : '置顶文件'"
-                @dragstart.stop.prevent
-                @click.stop="$emit('toggle-pin', entry.item.id)"
-              >
-                <LineIcon name="pin" :size="12" />
-              </button>
-              <span
-                v-if="isSearchActive && entry.item.matchCount && entry.item.matchCount > 0"
-                class="hit-count-pill"
-              >
-                {{ entry.item.matchCount }} 处
-              </span>
-              <span
-                class="source-tag"
-                :class="[
-                  entry.item.indexStatus === 'missing_source'
-                    ? 'is-danger'
-                    : entry.folder.isManaged
-                      ? 'is-managed'
-                      : 'is-linked'
-                ]"
-              >
-                {{
-                  entry.item.indexStatus === 'missing_source'
-                    ? '断链'
-                    : entry.folder.isManaged
-                      ? '本地'
-                      : '外链'
-                }}
-              </span>
-            </div>
-            <div class="compact-file-meta">
-              <span>{{ entry.item.formatLabel || entry.item.ext || '文件' }}</span>
-              <span v-if="'fileSize' in entry.item && entry.item.fileSize > 0">
-                · {{ formatFileSize(entry.item.fileSize) }}
-              </span>
-              <span> · {{ entry.folder.label }}</span>
-              <span v-if="isSearchActive && entry.item.matchedLocator" class="hit-locator-tag">
-                · {{ entry.item.matchedLocator }}
-              </span>
-            </div>
-            <div
-              v-if="isSearchActive && entry.item.snippet && entry.item.matchedIn !== 'title'"
-              class="search-hit-snippet"
-              v-html="highlightPlainTextToHtml(entry.item.snippet, searchQuery)"
-            />
-          </div>
-        </div>
+          :entry="entry"
+          variant="flat"
+          :selected="selectedId === entry.item.id"
+          :is-drag-source="draggingFile?.id === entry.item.id"
+          :is-search-active="isSearchActive"
+          :search-query="searchQuery"
+          @drag-start="onFileDragStart"
+          @drag-end="onFileDragEnd"
+          @select="handleSelectFile"
+          @contextmenu-file="openCtxForFile"
+          @toggle-pin="$emit('toggle-pin', $event)"
+        />
       </template>
     </div>
-    <!-- 右键气泡菜单：挂载至 body 并限制视口边界，按文件/文件夹/空白区分上下文操作 -->
-    <Teleport to="body">
-      <div v-if="ctxMenu" class="ctx-overlay" @mousedown.self="ctxMenu = null" @contextmenu.prevent>
-        <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
-          <template v-if="ctxMenu.kind === 'file'">
-            <button type="button" class="action-menu-item" @click="ctxCopyFile">
-              <LineIcon name="clipboard" :size="14" />
-              <span>复制文件</span>
-            </button>
-            <button type="button" class="action-menu-item" @click="ctxTogglePin">
-              <LineIcon name="pin" :size="14" />
-              <span>{{ ctxMenu.file.pinned ? '取消置顶' : '置顶文件' }}</span>
-            </button>
-            <div class="action-menu-sep" />
-            <template v-if="ctxMenu.file.indexStatus !== 'missing_source'">
-              <button type="button" class="action-menu-item" @click="ctxOpenFile">
-                <LineIcon name="external" :size="14" />
-                <span>默认程序打开</span>
-              </button>
-              <button type="button" class="action-menu-item" @click="ctxRevealFile">
-                <LineIcon name="folder-open" :size="14" />
-                <span>打开所在文件夹</span>
-              </button>
-            </template>
-            <button
-              v-else
-              type="button"
-              class="action-menu-item"
-              @click="ctxRelocateFile"
-            >
-              <LineIcon name="wrench" :size="14" />
-              <span>重新关联原件</span>
-            </button>
-            <button type="button" class="action-menu-item" @click="ctxCopyPath(ctxMenu.file.resolvedPath, '已复制文件路径')">
-              <LineIcon name="clipboard" :size="14" />
-              <span>复制文件路径</span>
-            </button>
-            <div class="action-menu-sep" />
-            <button type="button" class="action-menu-item" @click="ctxNewText">
-              <LineIcon name="file-text" :size="14" />
-              <span>在此目录新建文本</span>
-            </button>
-            <button type="button" class="action-menu-item" @click="ctxNewFolder">
-              <LineIcon name="folder-plus" :size="14" />
-              <span>在此目录新建文件夹</span>
-            </button>
-            <div class="action-menu-sep" />
-            <button type="button" class="action-menu-item is-danger" @click="ctxDeleteFile">
-              <LineIcon name="trash" :size="14" />
-              <span>移除文件</span>
-            </button>
-          </template>
-
-          <template v-else-if="ctxMenu.kind === 'folder'">
-            <button type="button" class="action-menu-item" @click="ctxPasteToTarget">
-              <LineIcon name="clipboard" :size="14" />
-              <span>粘贴到此目录</span>
-            </button>
-            <div class="action-menu-sep" />
-            <button type="button" class="action-menu-item" @click="ctxNewText">
-              <LineIcon name="file-text" :size="14" />
-              <span>新建文本文件</span>
-            </button>
-            <button type="button" class="action-menu-item" @click="ctxNewFolder">
-              <LineIcon name="folder-plus" :size="14" />
-              <span>新建文件夹</span>
-            </button>
-            <template v-if="!ctxMenu.target.isManaged && ctxMenu.target.dirPath">
-              <button type="button" class="action-menu-item" @click="ctxOpenDir">
-                <LineIcon name="folder-open" :size="14" />
-                <span>在资源管理器中打开</span>
-              </button>
-              <button type="button" class="action-menu-item" @click="ctxCopyPath(ctxMenu.target.dirPath, '已复制目录路径')">
-                <LineIcon name="clipboard" :size="14" />
-                <span>复制目录路径</span>
-              </button>
-            </template>
-            <template v-if="ctxMenu.canDeleteEmpty">
-              <div class="action-menu-sep" />
-              <button type="button" class="action-menu-item is-danger" @click="ctxDeleteEmptyFolder">
-                <LineIcon name="trash" :size="14" />
-                <span>移除此空文件夹</span>
-              </button>
-            </template>
-          </template>
-
-          <template v-else>
-            <button type="button" class="action-menu-item" @click="ctxPasteToTarget">
-              <LineIcon name="clipboard" :size="14" />
-              <span>粘贴到此目录</span>
-            </button>
-            <div class="action-menu-sep" />
-            <button type="button" class="action-menu-item" @click="ctxNewText">
-              <LineIcon name="file-text" :size="14" />
-              <span>新建文本文件</span>
-            </button>
-            <button type="button" class="action-menu-item" @click="ctxNewFolder">
-              <LineIcon name="folder-plus" :size="14" />
-              <span>新建文件夹</span>
-            </button>
-          </template>
-        </div>
-      </div>
-    </Teleport>
+    <VaultContextMenu
+      :menu="ctxMenu"
+      @close="ctxMenu = null"
+      @copy-file="$emit('copy-file', $event)"
+      @toggle-pin="$emit('toggle-pin', $event)"
+      @open-item="$emit('open-item', $event)"
+      @reveal-item="$emit('reveal-item', $event)"
+      @relocate-item="$emit('relocate-item', $event)"
+      @delete-item="$emit('delete-item', $event)"
+      @paste-to-folder="$emit('paste-to-folder', $event)"
+      @create-text="$emit('create-text', $event)"
+      @new-folder="$emit('new-folder', $event)"
+      @open-dir="$emit('open-dir', $event)"
+      @copy-dir-path="$emit('copy-dir-path', $event)"
+      @delete-folder="$emit('delete-folder', $event)"
+      @notify="(msg, isError) => $emit('notify', msg, isError)"
+    />
   </aside>
 </template>
 
 <script setup lang="ts">
 /**
- * 文件台左侧极简检索与分组列表面板：
- * - 移除多余路径输入框与快捷键按钮，统一合并至单入口 `FacetFilterBar`
+ * 文件台左侧检索与分组列表面板（编排层）：
+ * - 搜索 / 范围 / 多维筛选统一合并至单入口 `FacetFilterBar`，支持「目录分组树 / 平铺」两种视图
  * - 采用无边框吸顶折叠组件 `CollapsibleFolderSection`，大文件夹内自带限高与悬停透明细滚动条
+ * - 文件行 `VaultFileRow`、右键菜单 `VaultContextMenu`、拖拽逻辑 `useVaultDragDrop` 均已拆出，本文件只负责状态编排
+ * - props / emits / defineExpose 为 VaultView 的契约，请勿随意改动
  */
-import type { FileCategory, VaultAsset, VaultSearchHit } from "@myvibe/core";
 import type { CreatedFolder } from "../../../../shared/ipcContract.js";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { highlightPlainTextToHtml } from "../../utils/highlight.js";
-import {
-  formatFileCategory,
-  formatFileSize,
-  getFileCategoryIcon
-} from "../../utils/i18nLabels.js";
+import type { VaultTargetFolder } from "@myvibe/core";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import CollapsibleFolderSection from "../common/CollapsibleFolderSection.vue";
 import FacetFilterBar from "../common/FacetFilterBar.vue";
-import type {
-  ActiveFacetValues,
-  FacetDimension,
-  FacetScopeItem
-} from "../common/facetFilterTypes.js";
+import type { ActiveFacetValues, FacetScopeItem } from "../common/facetFilterTypes.js";
 import LineIcon from "../icons/LineIcon.vue";
+import VaultContextMenu, {
+  buildFileCtxMenu,
+  buildFolderCtxMenu,
+  buildRootCtxMenu,
+  type CtxCreateTarget,
+  type CtxMenuState
+} from "./VaultContextMenu.vue";
+import VaultFileRow from "./VaultFileRow.vue";
 import VaultFolderTreeNode from "./VaultFolderTreeNode.vue";
+import { useVaultDragDrop } from "./useVaultDragDrop.js";
+import { useVaultFacetDimensions } from "./useVaultFacets.js";
+import { normalizeFolderKey, useVaultFolderExpansion } from "./useVaultFolderExpansion.js";
 import {
   buildVaultFolderTree,
-  collectSubtreeKeys,
-  compareNaturalText,
   comparePinnedEntries,
   compareVaultFileEntries,
   computeVaultScopeItems,
@@ -480,37 +272,10 @@ import {
   flattenFolderTree,
   getPinnedDecoratedItems
 } from "./vaultTreeBuilder.js";
-import type {
-  DecoratedEntry,
-  FolderIdentity,
-  FolderTreeNode,
-  VaultDisplayItem
-} from "./vaultTreeTypes.js";
-import {
-  VAULT_INTERNAL_DRAG_MIME,
-  canDropVaultFileOnFolder,
-  type VaultDragPayload,
-  type VaultFolderTarget
-} from "./vaultTransferRules.js";
+import type { DecoratedEntry, FolderTreeNode, VaultDisplayItem } from "./vaultTreeTypes.js";
+import type { VaultFolderTarget } from "./vaultTransferRules.js";
 
 export type { VaultDisplayItem };
-
-const CATEGORY_ORDER: FileCategory[] = [
-  "pdf",
-  "word",
-  "excel",
-  "presentation",
-  "markdown",
-  "text",
-  "code",
-  "html",
-  "xml",
-  "image",
-  "archive",
-  "other"
-];
-
-const isElectron = window.myvibe.isElectron !== false;
 
 const props = defineProps<{
   searchQuery: string;
@@ -543,61 +308,23 @@ const emit = defineEmits<{
   (e: "reveal-item", id: string): void;
   (e: "relocate-item", id: string): void;
   (e: "delete-item", id: string): void;
-  (e: "open-dir", dirPath: string): void;
+  (e: "open-dir", target: VaultTargetFolder): void;
+  (e: "copy-dir-path", target: VaultTargetFolder): void;
   (e: "delete-folder", key: string): void;
   (e: "notify", msg: string, isError?: boolean): void;
 }>();
 
-function normalizeFolderKey(raw: string): string {
-  return String(raw || "")
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/\/+$/, "")
-    .toLowerCase();
-}
-
-const dragging = ref(false);
 const createdFolders = ref<CreatedFolder[]>([]);
 const createdFolderKeySet = computed(() => new Set(createdFolders.value.map((f) => normalizeFolderKey(f.key))));
 const selectedFolderKey = ref<string | null>(null);
 
-type CtxCreateTarget = { isManaged: boolean; dirPath: string; label: string };
-type CtxMenuState =
-  | {
-      x: number;
-      y: number;
-      kind: "file";
-      target: CtxCreateTarget;
-      file: { id: string; resolvedPath: string; indexStatus: VaultAsset["indexStatus"]; pinned: boolean };
-    }
-  | {
-      x: number;
-      y: number;
-      kind: "folder";
-      target: CtxCreateTarget;
-      pasteTarget: VaultFolderTarget;
-      folderKey: string;
-      canDeleteEmpty: boolean;
-    }
-  | {
-      x: number;
-      y: number;
-      kind: "root";
-      target: CtxCreateTarget;
-      pasteTarget: VaultFolderTarget;
-    };
 const ctxMenu = ref<CtxMenuState | null>(null);
 const newMenuOpen = ref(false);
 const newEntryRef = ref<HTMLElement | null>(null);
 const savedVaultPane = getUiSessionState().vault;
-const hasStoredExpandedKeys = Array.isArray(savedVaultPane?.expandedGroupKeys);
 const groupedView = ref(savedVaultPane?.groupedView ?? true);
 const activeScope = ref(savedVaultPane?.activeScope || "all");
 const selectedFacets = ref<ActiveFacetValues>({ format: [], folder: [] });
-const expandedGroupKeys = ref<Set<string>>(
-  new Set(hasStoredExpandedKeys ? savedVaultPane!.expandedGroupKeys : [])
-);
-const hasInitializedCollapse = ref(hasStoredExpandedKeys);
 const pinnedGroupExpanded = ref(savedVaultPane?.pinnedGroupExpanded ?? true);
 
 watch([groupedView, activeScope, pinnedGroupExpanded], ([grouped, scope, pinnedOpen]) => {
@@ -610,22 +337,6 @@ watch([groupedView, activeScope, pinnedGroupExpanded], ([grouped, scope, pinnedO
   });
 });
 
-watch(
-  expandedGroupKeys,
-  (keys) => {
-    const isFiltering =
-      Boolean(props.searchQuery.trim()) ||
-      (selectedFacets.value.format?.length || 0) > 0 ||
-      (selectedFacets.value.folder?.length || 0) > 0;
-    if (isFiltering || !hasInitializedCollapse.value) return;
-    patchUiSessionState({
-      vault: { expandedGroupKeys: [...keys].slice(0, 200) }
-    });
-  }
-);
-
-const browserFileInputRef = ref<HTMLInputElement | null>(null);
-const browserDirInputRef = ref<HTMLInputElement | null>(null);
 const isComposing = ref(false);
 let searchDebounce: number | undefined;
 
@@ -639,66 +350,7 @@ const scopeFiltered = computed(() =>
   filterVaultDecorated(allDecorated.value, { activeScope: activeScope.value })
 );
 
-const facetDimensions = computed<FacetDimension[]>(() => {
-  const formatCounts = new Map<FileCategory, number>();
-  const folderMap = new Map<string, { folder: FolderIdentity; count: number }>();
-
-  const selectedFolders = selectedFacets.value.folder || [];
-  const selectedFormats = selectedFacets.value.format || [];
-
-  for (const entry of scopeFiltered.value) {
-    if (selectedFolders.length === 0 || selectedFolders.includes(entry.folder.key)) {
-      const cat = entry.item.category || "other";
-      formatCounts.set(cat, (formatCounts.get(cat) || 0) + 1);
-    }
-    if (selectedFormats.length === 0 || selectedFormats.includes(entry.item.category || "other")) {
-      const prev = folderMap.get(entry.folder.key);
-      if (prev) prev.count += 1;
-      else folderMap.set(entry.folder.key, { folder: entry.folder, count: 1 });
-    }
-  }
-
-  const formatOptions = CATEGORY_ORDER.filter(
-    (cat) => (formatCounts.get(cat) || 0) > 0 || selectedFormats.includes(cat)
-  ).map((cat) => ({
-    value: cat,
-    label: formatFileCategory(cat),
-    count: formatCounts.get(cat) || 0
-  }));
-
-  const folderOptions = [...folderMap.values()]
-    .sort((a, b) => {
-      if (a.folder.isManaged !== b.folder.isManaged) return a.folder.isManaged ? -1 : 1;
-      if (a.folder.key === "managed:__root") return -1;
-      if (b.folder.key === "managed:__root") return 1;
-      return b.count - a.count || compareNaturalText(a.folder.label, b.folder.label);
-    })
-    .map(({ folder, count }) => ({
-      value: folder.key,
-      label: folder.label,
-      hint: folder.fullHint,
-      count,
-      group: folder.isManaged ? "本地托管" : "外部文件夹"
-    }));
-
-  return [
-    {
-      key: "format",
-      label: "格式",
-      multiple: true,
-      searchable: false,
-      options: formatOptions
-    },
-    {
-      key: "folder",
-      label: "目录",
-      multiple: true,
-      searchable: folderOptions.length > 6,
-      searchPlaceholder: "搜索目录名...",
-      options: folderOptions
-    }
-  ];
-});
+const facetDimensions = useVaultFacetDimensions(scopeFiltered, selectedFacets);
 
 const filteredDecorated = computed<DecoratedEntry[]>(() =>
   filterVaultDecorated(allDecorated.value, {
@@ -742,6 +394,16 @@ const folderTree = computed<FolderTreeNode[]>(() => {
 });
 
 const allFolderNodesFlat = computed<FolderTreeNode[]>(() => flattenFolderTree(folderTree.value));
+
+const { expandedGroupKeys, allGroupsExpanded, expandKeys, toggleGroupCollapse, toggleAllGroups, expandFolderKey } =
+  useVaultFolderExpansion({
+    searchQuery: () => props.searchQuery,
+    selectedId: () => props.selectedId,
+    selectedFacets,
+    folderTree,
+    allFolderNodesFlat,
+    filteredCount: () => filteredDecorated.value.length
+  });
 
 const selectedFolderTarget = computed<VaultFolderTarget | null>(() => {
   if (!selectedFolderKey.value) return null;
@@ -792,70 +454,6 @@ const hasAnyFilterActive = computed(
     isSearchActive.value
 );
 
-watch(
-  [folderTree, () => props.selectedId, () => props.searchQuery, selectedFacets],
-  ([roots]) => {
-    if (roots.length === 0) return;
-    const isActivelyFiltering =
-      Boolean(props.searchQuery.trim()) ||
-      (selectedFacets.value.format?.length || 0) > 0 ||
-      (selectedFacets.value.folder?.length || 0) > 0;
-
-    if (isActivelyFiltering) {
-      expandedGroupKeys.value = new Set(allFolderNodesFlat.value.map((g) => g.key));
-      return;
-    }
-
-    if (!hasInitializedCollapse.value) {
-      hasInitializedCollapse.value = true;
-      if (roots.length >= 3 && filteredDecorated.value.length > 25) {
-        const activePath = props.selectedId ? findAncestorPathKeys(roots, props.selectedId) : null;
-        expandedGroupKeys.value = new Set(activePath || [roots[0].key]);
-      } else {
-        expandedGroupKeys.value = new Set(allFolderNodesFlat.value.map((g) => g.key));
-      }
-      return;
-    }
-
-    if (props.selectedId) {
-      const ownerPath = findAncestorPathKeys(roots, props.selectedId);
-      if (ownerPath && ownerPath.some((k) => !expandedGroupKeys.value.has(k))) {
-        const next = new Set(expandedGroupKeys.value);
-        for (const k of ownerPath) next.add(k);
-        expandedGroupKeys.value = next;
-      }
-    }
-  },
-  { immediate: true }
-);
-
-const allGroupsExpanded = computed(
-  () =>
-    allFolderNodesFlat.value.length > 0 &&
-    allFolderNodesFlat.value.every((g) => expandedGroupKeys.value.has(g.key))
-);
-
-function toggleGroupCollapse(node: FolderTreeNode) {
-  const next = new Set(expandedGroupKeys.value);
-  if (next.has(node.key)) {
-    // 根目录/父目录收起时，连带收起下方所有子目录
-    for (const k of collectSubtreeKeys(node)) {
-      next.delete(k);
-    }
-  } else {
-    next.add(node.key);
-  }
-  expandedGroupKeys.value = next;
-}
-
-function toggleAllGroups() {
-  if (allGroupsExpanded.value) {
-    expandedGroupKeys.value = new Set();
-  } else {
-    expandedGroupKeys.value = new Set(allFolderNodesFlat.value.map((g) => g.key));
-  }
-}
-
 function resetAllFilters() {
   if (searchDebounce) window.clearTimeout(searchDebounce);
   isComposing.value = false;
@@ -865,15 +463,6 @@ function resetAllFilters() {
     emit("update:searchQuery", "");
     emit("reload");
   }
-}
-
-function triggerPickFiles() {
-  emit("pick-files");
-}
-
-function onMenuPickAny() {
-  newMenuOpen.value = false;
-  emit("pick-any");
 }
 
 function onMenuPickFiles() {
@@ -896,14 +485,6 @@ function onMenuNewFolder() {
   emit("new-folder", currentCreateTarget.value);
 }
 
-function onCreateTextInFolder(grp: FolderTreeNode) {
-  emit("create-text", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
-}
-
-function onCreateFolderInFolder(grp: FolderTreeNode) {
-  emit("new-folder", { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label });
-}
-
 function handleSelectFile(id: string, matchedLocator?: string) {
   selectedFolderKey.value = null;
   emit("select-item", id, matchedLocator);
@@ -912,31 +493,6 @@ function handleSelectFile(id: string, matchedLocator?: string) {
 function onFolderHeaderToggle(grp: FolderTreeNode) {
   selectedFolderKey.value = grp.key;
   toggleGroupCollapse(grp);
-}
-
-function expandFolderKey(key: string) {
-  const targetNorm = normalizeFolderKey(key);
-  if (!targetNorm) return;
-  const findChain = (nodes: FolderTreeNode[]): string[] | null => {
-    for (const n of nodes) {
-      if (normalizeFolderKey(n.key) === targetNorm) return [n.key];
-      const sub = findChain(n.children);
-      if (sub) return [n.key, ...sub];
-    }
-    return null;
-  };
-  const chain = findChain(folderTree.value) || [targetNorm];
-  const next = new Set(expandedGroupKeys.value);
-  let changed = false;
-  for (const k of chain) {
-    if (!next.has(k)) {
-      next.add(k);
-      changed = true;
-    }
-  }
-  if (changed) {
-    expandedGroupKeys.value = next;
-  }
 }
 
 async function revealTransferResult(asset: VaultDisplayItem, targetKey?: string) {
@@ -971,19 +527,7 @@ async function revealTransferResult(asset: VaultDisplayItem, targetKey?: string)
   await nextTick();
 
   const ownerPath = findAncestorPathKeys(folderTree.value, asset.id);
-  if (ownerPath && ownerPath.length > 0) {
-    const next = new Set(expandedGroupKeys.value);
-    let changed = false;
-    for (const k of ownerPath) {
-      if (!next.has(k)) {
-        next.add(k);
-        changed = true;
-      }
-    }
-    if (changed) {
-      expandedGroupKeys.value = next;
-    }
-  }
+  if (ownerPath && ownerPath.length > 0) expandKeys(ownerPath);
 
   expandFolderKey(actualKey);
   if (targetNorm && targetNorm !== actualNorm && targetKey) {
@@ -1009,137 +553,21 @@ function selectFolderKey(key: string | null) {
   if (key) expandFolderKey(key);
 }
 
-function clampCtxPos(clientX: number, clientY: number, menuHeight = 140): { x: number; y: number } {
-  const w = typeof window !== "undefined" ? window.innerWidth : 1280;
-  const h = typeof window !== "undefined" ? window.innerHeight : 800;
-  return {
-    x: Math.max(8, Math.min(clientX, w - 196)),
-    y: Math.max(8, Math.min(clientY, h - menuHeight))
-  };
-}
-
 function openCtxForFolder(e: MouseEvent, grp: FolderTreeNode) {
   e.preventDefault();
   selectedFolderKey.value = grp.key;
   const canDeleteEmpty = grp.totalCount === 0 && createdFolderKeySet.value.has(normalizeFolderKey(grp.key));
-  const estHeight = 132 + (!grp.isManaged && grp.dirPath ? 68 : 0) + (canDeleteEmpty ? 42 : 0);
-  const pos = clampCtxPos(e.clientX, e.clientY, estHeight);
-  ctxMenu.value = {
-    x: pos.x,
-    y: pos.y,
-    kind: "folder",
-    target: { isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label },
-    pasteTarget: { key: grp.key, isManaged: grp.isManaged, dirPath: grp.dirPath, label: grp.label },
-    folderKey: grp.key,
-    canDeleteEmpty
-  };
+  ctxMenu.value = buildFolderCtxMenu(e, grp, canDeleteEmpty);
 }
 
 function openCtxForFile(e: MouseEvent, entry: DecoratedEntry) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY, 326);
-  ctxMenu.value = {
-    x: pos.x,
-    y: pos.y,
-    kind: "file",
-    target: { isManaged: entry.folder.isManaged, dirPath: entry.folder.dirPath, label: entry.folder.label },
-    file: {
-      id: entry.item.id,
-      resolvedPath: entry.item.resolvedPath,
-      indexStatus: entry.item.indexStatus,
-      pinned: Boolean(entry.item.pinned)
-    }
-  };
+  ctxMenu.value = buildFileCtxMenu(e, entry);
 }
 
 function openCtxRoot(e: MouseEvent) {
   e.preventDefault();
-  const pos = clampCtxPos(e.clientX, e.clientY, 132);
-  ctxMenu.value = {
-    x: pos.x,
-    y: pos.y,
-    kind: "root",
-    target: { isManaged: true, dirPath: "", label: "本地托管库" },
-    pasteTarget: { key: "managed:__root", isManaged: true, dirPath: "", label: "本地托管库" }
-  };
-}
-
-function ctxCopyFile() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "file") emit("copy-file", m.file.id);
-}
-
-function ctxPasteToTarget() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m && (m.kind === "folder" || m.kind === "root")) {
-    emit("paste-to-folder", m.pasteTarget);
-  }
-}
-
-function ctxNewText() {
-  const target = ctxMenu.value?.target;
-  ctxMenu.value = null;
-  if (target) emit("create-text", target);
-}
-
-function ctxNewFolder() {
-  const target = ctxMenu.value?.target;
-  ctxMenu.value = null;
-  if (target) emit("new-folder", target);
-}
-
-function ctxTogglePin() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "file") emit("toggle-pin", m.file.id);
-}
-
-function ctxOpenFile() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "file") emit("open-item", m.file.id);
-}
-
-function ctxRevealFile() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "file") emit("reveal-item", m.file.id);
-}
-
-function ctxRelocateFile() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "file") emit("relocate-item", m.file.id);
-}
-
-function ctxDeleteFile() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "file") emit("delete-item", m.file.id);
-}
-
-function ctxOpenDir() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "folder" && m.target.dirPath) emit("open-dir", m.target.dirPath);
-}
-
-function ctxDeleteEmptyFolder() {
-  const m = ctxMenu.value;
-  ctxMenu.value = null;
-  if (m?.kind === "folder") emit("delete-folder", m.folderKey);
-}
-
-async function ctxCopyPath(text: string, okMsg: string) {
-  ctxMenu.value = null;
-  try {
-    await navigator.clipboard.writeText(text);
-    emit("notify", okMsg);
-  } catch {
-    emit("notify", "剪贴板写入失败", true);
-  }
+  ctxMenu.value = buildRootCtxMenu(e);
 }
 
 async function loadCreatedFolders() {
@@ -1158,23 +586,7 @@ function onDocMouseDownNew(e: MouseEvent) {
   }
 }
 
-function triggerPickFolder() {
-  if (isElectron) {
-    emit("pick-folder");
-  } else {
-    browserDirInputRef.value?.click();
-  }
-}
-
-function onBrowserFilesChosen(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const chosen = Array.from(input.files || []);
-  input.value = "";
-  if (chosen.length > 0) {
-    emit("upload-browser-files", chosen);
-  }
-}
-
+/** 搜索防抖：180ms 内连续输入只触发一次后端检索 */
 function scheduleReload() {
   if (searchDebounce) window.clearTimeout(searchDebounce);
   searchDebounce = window.setTimeout(() => {
@@ -1208,228 +620,51 @@ function onEnterReload() {
   emit("reload");
 }
 
-const draggingFile = ref<VaultDragPayload | null>(null);
-const dropTargetFolderKey = ref<string | null>(null);
-const dropMode = ref<"move" | "copy">("move");
-let autoExpandTimer: number | undefined;
-let autoExpandTargetKey = "";
-let clearDropTimer: number | undefined;
-
-function cancelAutoExpand() {
-  if (autoExpandTimer) {
-    window.clearTimeout(autoExpandTimer);
-    autoExpandTimer = undefined;
-  }
-  autoExpandTargetKey = "";
-}
-
-function cancelClearDropTarget() {
-  if (clearDropTimer) {
-    window.clearTimeout(clearDropTimer);
-    clearDropTimer = undefined;
-  }
-}
-
-function scheduleClearDropTarget(leavingKey: string) {
-  cancelClearDropTarget();
-  clearDropTimer = window.setTimeout(() => {
-    clearDropTimer = undefined;
-    if (dropTargetFolderKey.value === leavingKey) {
-      dropTargetFolderKey.value = null;
-      cancelAutoExpand();
-    }
-  }, 45);
-}
-
-function clearDragState() {
-  dragging.value = false;
-  draggingFile.value = null;
-  dropTargetFolderKey.value = null;
-  dropMode.value = "move";
-  cancelAutoExpand();
-  cancelClearDropTarget();
-}
-
-function isExternalFileDrag(e: DragEvent): boolean {
-  if (draggingFile.value) return false;
-  const types = e.dataTransfer?.types;
-  if (!types) return false;
-  const arr = Array.from(types);
-  return arr.includes("Files") && !arr.includes(VAULT_INTERNAL_DRAG_MIME);
-}
-
-function readInternalDragPayload(e: DragEvent): VaultDragPayload | null {
-  if (draggingFile.value) return draggingFile.value;
-  try {
-    const raw = e.dataTransfer?.getData(VAULT_INTERNAL_DRAG_MIME);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<VaultDragPayload>;
-    if (parsed.id && parsed.folderKey) {
-      return {
-        id: String(parsed.id),
-        folderKey: String(parsed.folderKey),
-        shortName: String(parsed.shortName || "")
-      };
-    }
-  } catch {
-    // Ignore malformed payload
-  }
-  return null;
-}
-
-function onFileDragStart(e: DragEvent, entry: DecoratedEntry) {
-  const payload: VaultDragPayload = {
-    id: entry.item.id,
-    folderKey: entry.folder.key,
-    shortName: entry.shortName
-  };
-  draggingFile.value = payload;
-  dragging.value = false;
-  dropTargetFolderKey.value = null;
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = "copyMove";
-    e.dataTransfer.setData(VAULT_INTERNAL_DRAG_MIME, JSON.stringify(payload));
-    e.dataTransfer.setData("text/plain", entry.shortName);
-  }
-}
-
-function onFileDragEnd() {
-  clearDragState();
-}
-
-function scheduleFolderAutoExpand(node: FolderTreeNode) {
-  if (expandedGroupKeys.value.has(node.key)) {
-    cancelAutoExpand();
-    return;
-  }
-  if (autoExpandTargetKey === node.key && autoExpandTimer) return;
-  cancelAutoExpand();
-  autoExpandTargetKey = node.key;
-  autoExpandTimer = window.setTimeout(() => {
-    autoExpandTimer = undefined;
-    autoExpandTargetKey = "";
-    expandFolderKey(node.key);
-  }, 550);
-}
-
-function onFolderDragOver(e: DragEvent, node: FolderTreeNode, zone: "header" | "body") {
-  cancelClearDropTarget();
-  if (draggingFile.value) {
-    const mode: "move" | "copy" = e.ctrlKey || e.metaKey ? "copy" : "move";
-    if (!canDropVaultFileOnFolder(draggingFile.value, node.key, mode)) {
-      e.stopPropagation();
-      dropTargetFolderKey.value = null;
-      cancelAutoExpand();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    dragging.value = false;
-    dropTargetFolderKey.value = node.key;
-    dropMode.value = mode;
-    if (e.dataTransfer) e.dataTransfer.dropEffect = mode;
-    if (zone === "header") scheduleFolderAutoExpand(node);
-    else cancelAutoExpand();
-    return;
-  }
-
-  if (isExternalFileDrag(e)) {
-    e.preventDefault();
-    e.stopPropagation();
-    dragging.value = false;
-    dropTargetFolderKey.value = node.key;
-    dropMode.value = "copy";
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-    if (zone === "header") scheduleFolderAutoExpand(node);
-    else cancelAutoExpand();
-  }
-}
-
-function onFolderDragLeave(e: DragEvent, node: FolderTreeNode) {
-  const current = e.currentTarget as HTMLElement | null;
-  const related = e.relatedTarget as Node | null;
-  const sectionEl = current?.closest(".vault-tree-section");
-  if (sectionEl && related && sectionEl.contains(related)) {
-    return;
-  }
-  scheduleClearDropTarget(node.key);
-}
-
-function onFolderDrop(e: DragEvent, node: FolderTreeNode) {
-  const target: VaultFolderTarget = {
-    key: node.key,
-    isManaged: node.isManaged,
-    dirPath: node.dirPath,
-    label: node.label
-  };
-
-  const internal = readInternalDragPayload(e);
-  if (internal) {
-    e.preventDefault();
-    e.stopPropagation();
-    const mode: "move" | "copy" = e.ctrlKey || e.metaKey ? "copy" : "move";
-    const allowed = canDropVaultFileOnFolder(internal, node.key, mode);
-    clearDragState();
-    if (!allowed) return;
-    if (mode === "copy") {
-      emit("copy-file-to-folder", { id: internal.id, target });
-    } else {
-      emit("move-file", { id: internal.id, target });
-    }
-    return;
-  }
-
-  const files = Array.from(e.dataTransfer?.files || []);
-  clearDragState();
-  if (files.length === 0) return;
-  e.preventDefault();
-  e.stopPropagation();
-  const paths = files.map((f) => window.myvibe.getPathForFile(f)).filter(Boolean);
-  emit("drop-external-to-folder", { paths, files, target });
-}
-
-function onPaneDragOver(e: DragEvent) {
-  if (!isExternalFileDrag(e)) return;
-  e.preventDefault();
-  dragging.value = true;
-  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-}
-
-function onPaneDragLeave() {
-  dragging.value = false;
-}
-
-function onPaneDrop(e: DragEvent) {
-  const wasInternal = Boolean(readInternalDragPayload(e));
-  clearDragState();
-  if (wasInternal) return;
-  e.preventDefault();
-  const files = Array.from(e.dataTransfer?.files || []);
-  if (files.length === 0) return;
-
-  const paths = files.map((f) => window.myvibe.getPathForFile(f)).filter(Boolean);
-  if (paths.length > 0) {
-    emit("submit-paths", paths);
-  } else {
-    emit("upload-browser-files", files);
-  }
-}
+const {
+  dragging,
+  draggingFile,
+  dropTargetFolderKey,
+  dropMode,
+  clearDragState,
+  onFileDragStart,
+  onFileDragEnd,
+  onFolderDragOver,
+  onFolderDragLeave,
+  onFolderDrop,
+  onPaneDragOver,
+  onPaneDragLeave,
+  onPaneDrop
+} = useVaultDragDrop({
+  isFolderExpanded: (key) => expandedGroupKeys.value.has(key),
+  expandFolderKey,
+  onMoveFile: (payload) => emit("move-file", payload),
+  onCopyFileToFolder: (payload) => emit("copy-file-to-folder", payload),
+  onDropExternalToFolder: (payload) => emit("drop-external-to-folder", payload),
+  onSubmitPaths: (paths) => emit("submit-paths", paths),
+  onUploadBrowserFiles: (files) => emit("upload-browser-files", files)
+});
 
 defineExpose({ expandFolderKey, selectFolderKey, revealTransferResult, revealFolderKey });
 
-onMounted(() => {
+// 全局 mousedown 仅在页面激活期间监听（KeepAlive 缓存时自动解绑），用于点击外部收起「添加」菜单
+useActiveDomListeners(() => {
   document.addEventListener("mousedown", onDocMouseDownNew);
+  return () => document.removeEventListener("mousedown", onDocMouseDownNew);
+});
+
+onMounted(() => {
   void loadCreatedFolders();
 });
 
-watch(
-  () => props.items,
-  () => {
-    void loadCreatedFolders();
-  }
-);
+// 切走（KeepAlive 失活）时收起 Teleport 到 body 的右键菜单与「添加」菜单，并重置拖拽态
+onDeactivated(() => {
+  ctxMenu.value = null;
+  newMenuOpen.value = false;
+  clearDragState();
+});
 
+// 目录列表仅在显式变更（foldersVersion 递增 / reveal / 新建删除）时重新拉取；
+// 不再随 props.items（搜索按键）变化而重复请求。
 watch(
   () => props.foldersVersion,
   () => {
@@ -1447,6 +682,5 @@ watch(
 onBeforeUnmount(() => {
   if (searchDebounce) window.clearTimeout(searchDebounce);
   clearDragState();
-  document.removeEventListener("mousedown", onDocMouseDownNew);
 });
 </script>
