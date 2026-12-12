@@ -72,6 +72,7 @@ export function ensureBrowserBridge(): void {
     listFolders: () => postBridge(IPC_CHANNELS.FOLDERS_LIST),
     createFolder: (...args) => postBridge(IPC_CHANNELS.FOLDERS_CREATE, ...args),
     deleteFolder: (key) => postBridge(IPC_CHANNELS.FOLDERS_DELETE, key),
+    resolveFolderPath: (target) => postBridge(IPC_CHANNELS.FOLDERS_RESOLVE_PATH, target),
     listWatchedFolders: () => postBridge(IPC_CHANNELS.WATCHED_FOLDERS_LIST),
     removeWatchedFolder: (dirPath) => postBridge(IPC_CHANNELS.WATCHED_FOLDERS_REMOVE, dirPath),
 
@@ -164,6 +165,25 @@ export function ensureBrowserBridge(): void {
     saveNote: (...args) => postBridge(IPC_CHANNELS.NOTES_SAVE, ...args),
     deleteNote: (id) => postBridge(IPC_CHANNELS.NOTES_DELETE, id),
 
+    listPracticeProblems: (...args) => postBridge(IPC_CHANNELS.PRACTICE_LIST, ...args),
+    getPracticeDetail: (problemId) => postBridge(IPC_CHANNELS.PRACTICE_GET_DETAIL, problemId),
+    savePracticeDraft: (problemId, code, elapsedSeconds) =>
+      postBridge(IPC_CHANNELS.PRACTICE_SAVE_DRAFT, problemId, code, elapsedSeconds),
+    resetPracticeDraft: (problemId) => postBridge(IPC_CHANNELS.PRACTICE_RESET_DRAFT, problemId),
+    judgePractice: (input) => postBridge(IPC_CHANNELS.PRACTICE_JUDGE, input),
+    markPracticeSolutionViewed: (problemId) =>
+      postBridge(IPC_CHANNELS.PRACTICE_MARK_SOLUTION_VIEWED, problemId),
+    startPracticeBlindRetry: (problemId) =>
+      postBridge(IPC_CHANNELS.PRACTICE_START_BLIND_RETRY, problemId),
+    exportPracticePitfall: (payload) => postBridge(IPC_CHANNELS.PRACTICE_EXPORT_PITFALL, payload),
+    deleteCustomPracticeProblem: (problemId) =>
+      postBridge(IPC_CHANNELS.PRACTICE_DELETE_CUSTOM, problemId),
+    getPracticeSettings: () => postBridge(IPC_CHANNELS.PRACTICE_GET_SETTINGS),
+    savePracticeSettings: (patch) => postBridge(IPC_CHANNELS.PRACTICE_SAVE_SETTINGS, patch),
+    generatePracticeProblems: (payload) => postBridge(IPC_CHANNELS.PRACTICE_GENERATE, payload),
+    runPracticeScratchpad: (input) => postBridge(IPC_CHANNELS.PRACTICE_RUN_SCRATCHPAD, input),
+    onPracticeGenProgress: () => () => {},
+
     exportBundle: (...args) => postBridge(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
     importBundle: (srcDir) => postBridge(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
     getDataRepoGitStatus: () => postBridge(IPC_CHANNELS.DATA_REPO_GIT_STATUS),
@@ -173,9 +193,10 @@ export function ensureBrowserBridge(): void {
       postBridge(IPC_CHANNELS.SHELL_OPEN_WITH_APP, assetId, appPath),
     openAssetWithDialog: (assetId) => postBridge(IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG, assetId),
     revealAsset: (assetId) => postBridge(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
-    openDirectory: (dirPath) => postBridge(IPC_CHANNELS.SHELL_OPEN_DIR, dirPath),
+    openDirectory: (target) => postBridge(IPC_CHANNELS.SHELL_OPEN_DIR, target),
     openDataDir: () => postBridge(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
     popupMenu: (menuKey, x, y) => postBridge(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
+    windowAction: (action) => postBridge(IPC_CHANNELS.WINDOW_ACTION, action),
     getInitialUiState: () => {
       try {
         const raw = window.localStorage.getItem("myvibe:desktop-ui-state:v1");
@@ -188,6 +209,15 @@ export function ensureBrowserBridge(): void {
     saveUiState: (patch) => postBridge(IPC_CHANNELS.UI_STATE_SAVE, patch),
     saveUiStateSync: () => true,
     onLayoutReset: () => () => {},
+    onNavigateTab: () => () => {},
+    openMainWorkbench: async () => {
+      if (typeof window !== "undefined" && window.location.search.includes("window=tray")) {
+        window.location.href = "/";
+      }
+      return true;
+    },
+    hideTrayWindow: async () => true,
+    onTrayJump: () => () => {},
     pickFiles: () => postBridge(IPC_CHANNELS.DIALOG_PICK_FILES),
     pickDirectory: (title) => postBridge(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)
   };

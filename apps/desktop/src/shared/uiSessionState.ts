@@ -1,22 +1,24 @@
 /**
  * 桌面端跨重启「离开前画面」完整会话状态架构与纯函数内核：
- * - 统一管理窗口几何与最大化、侧边栏伸缩/宽度、各页面分栏宽度、当前页签及六大工作台选中与筛选状态
+ * - 统一管理窗口几何与最大化、侧边栏伸缩/宽度、各页面分栏宽度、当前页签及八大工作台选中与筛选状态
  * - 零 Electron/Vue 运行时依赖，供主进程 `desktop-ui-state.json` 读写与单测复用
  */
 import fs from "node:fs";
 import path from "node:path";
 
-export type DesktopTabId = "vault" | "bricks" | "notes" | "persona" | "agents" | "ai" | "export";
+export type DesktopTabId =
+  | "vault"
+  | "bricks"
+  | "notes"
+  | "practice"
+  | "persona"
+  | "agents"
+  | "ai"
+  | "export";
 
-const VALID_TABS = new Set<DesktopTabId>([
-  "vault",
-  "bricks",
-  "notes",
-  "persona",
-  "agents",
-  "ai",
-  "export"
-]);
+const VALID_TABS: readonly DesktopTabId[] = [
+  "vault", "bricks", "notes", "practice", "persona", "agents", "ai", "export"
+];
 
 export interface WindowBoundsState {
   x?: number;
@@ -80,6 +82,25 @@ export interface AiUiSessionState {
   selectedModelId?: string | null;
 }
 
+export interface PracticeUiSessionState {
+  selectedProblemId?: string | null;
+  category?: "all" | "ts_basics" | "node_engineering" | "algorithm";
+  difficulty?: "all" | "easy" | "medium" | "hard";
+  sourceType?: "all" | "builtin" | "ai_generated";
+  statusFilter?: "all" | "unsolved" | "solved" | "solution_viewed" | "blind_mastered";
+  searchQuery?: string;
+  detailTab?: "prompt" | "solution" | "submissions";
+  timerDurationMin?: number;
+  listCollapsed?: boolean;
+  problemDrawerOpen?: boolean;
+  problemDrawerMode?: "floating" | "docked";
+  editorFullscreen?: boolean;
+  lastGenDifficulty?: "easy" | "medium" | "hard";
+  lastGenCount?: number;
+  lastGenModel?: string;
+  workspaceMode?: "problems" | "scratchpad";
+}
+
 export interface DesktopUiSessionState {
   version: 1;
   window?: WindowBoundsState;
@@ -90,6 +111,7 @@ export interface DesktopUiSessionState {
   vault?: VaultUiSessionState;
   bricks?: BricksUiSessionState;
   notes?: NotesUiSessionState;
+  practice?: PracticeUiSessionState;
   persona?: PersonaUiSessionState;
   agents?: AgentsUiSessionState;
   ai?: AiUiSessionState;
@@ -105,6 +127,7 @@ export interface DesktopUiSessionPatch {
   vault?: Partial<VaultUiSessionState>;
   bricks?: Partial<BricksUiSessionState>;
   notes?: Partial<NotesUiSessionState>;
+  practice?: Partial<PracticeUiSessionState>;
   persona?: Partial<PersonaUiSessionState>;
   agents?: Partial<AgentsUiSessionState>;
   ai?: Partial<AiUiSessionState>;
@@ -132,6 +155,10 @@ function cleanNullableId(v: unknown): string | null | undefined {
     return trimmed ? trimmed.slice(0, 512) : null;
   }
   return undefined;
+}
+
+function pickEnum<T extends string>(v: unknown, allowed: readonly T[]): T | undefined {
+  return typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : undefined;
 }
 
 function cleanStrArray(v: unknown, maxItems = 300): string[] | undefined {
@@ -186,20 +213,13 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
   const win = sanitizeWindowBounds(r.window);
   if (win) base.window = win;
 
-  if (typeof r.activeTab === "string" && VALID_TABS.has(r.activeTab as DesktopTabId)) {
-    base.activeTab = r.activeTab as DesktopTabId;
-  }
-  if (typeof r.sidebarCollapsed === "boolean") {
-    base.sidebarCollapsed = r.sidebarCollapsed;
-  }
+  const activeTab = pickEnum(r.activeTab, VALID_TABS);
+  if (activeTab) base.activeTab = activeTab;
+  if (typeof r.sidebarCollapsed === "boolean") base.sidebarCollapsed = r.sidebarCollapsed;
   const sidebarWidth = finiteInt(r.sidebarWidth, 120, 600);
-  if (sidebarWidth !== undefined) {
-    base.sidebarWidth = sidebarWidth;
-  }
+  if (sidebarWidth !== undefined) base.sidebarWidth = sidebarWidth;
   const paneWidths = sanitizePaneWidths(r.paneWidths);
-  if (paneWidths) {
-    base.paneWidths = paneWidths;
-  }
+  if (paneWidths) base.paneWidths = paneWidths;
 
   if (r.vault && typeof r.vault === "object") {
     const v = r.vault as Record<string, unknown>;
@@ -210,9 +230,7 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (typeof v.groupedView === "boolean") vaultOut.groupedView = v.groupedView;
     const activeScope = cleanStr(v.activeScope, 32);
     if (activeScope !== undefined) vaultOut.activeScope = activeScope;
-    if (typeof v.pinnedGroupExpanded === "boolean") {
-      vaultOut.pinnedGroupExpanded = v.pinnedGroupExpanded;
-    }
+    if (typeof v.pinnedGroupExpanded === "boolean") vaultOut.pinnedGroupExpanded = v.pinnedGroupExpanded;
     const expanded = cleanStrArray(v.expandedGroupKeys, 300);
     if (expanded !== undefined) vaultOut.expandedGroupKeys = expanded;
     if (Object.keys(vaultOut).length > 0) base.vault = vaultOut;
@@ -237,12 +255,10 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (selectedId !== undefined) notesOut.selectedId = selectedId;
     const topic = cleanStr(n.topic, 32);
     if (topic !== undefined) notesOut.topic = topic;
-    if (n.editorMode === "edit" || n.editorMode === "split" || n.editorMode === "preview") {
-      notesOut.editorMode = n.editorMode;
-    }
-    if (n.groupMode === "domain" || n.groupMode === "project" || n.groupMode === "flat") {
-      notesOut.groupMode = n.groupMode;
-    }
+    const editorMode = pickEnum(n.editorMode, ["edit", "split", "preview"] as const);
+    if (editorMode) notesOut.editorMode = editorMode;
+    const groupMode = pickEnum(n.groupMode, ["domain", "project", "flat"] as const);
+    if (groupMode) notesOut.groupMode = groupMode;
     const expandedGroups = cleanStrArray(n.expandedGroups, 128);
     if (expandedGroups !== undefined) notesOut.expandedGroups = expandedGroups;
     if (n.facets && typeof n.facets === "object") {
@@ -250,52 +266,73 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
       const facetsOut: Record<string, string[]> = {};
       for (const dimKey of ["domain", "project", "stack", "tag"] as const) {
         const cleaned = cleanStrArray(facetsRaw[dimKey], 64);
-        if (cleaned && cleaned.length > 0) {
-          facetsOut[dimKey] = cleaned;
-        }
+        if (cleaned && cleaned.length > 0) facetsOut[dimKey] = cleaned;
       }
-      if (Object.keys(facetsOut).length > 0) {
-        notesOut.facets = facetsOut;
-      }
+      if (Object.keys(facetsOut).length > 0) notesOut.facets = facetsOut;
     }
     if (Object.keys(notesOut).length > 0) base.notes = notesOut;
+  }
+
+  if (r.practice && typeof r.practice === "object") {
+    const pr = r.practice as Record<string, unknown>;
+    const practiceOut: PracticeUiSessionState = {};
+    const selectedProblemId = cleanNullableId(pr.selectedProblemId);
+    if (selectedProblemId !== undefined) practiceOut.selectedProblemId = selectedProblemId;
+    const category = pickEnum(pr.category, ["all", "ts_basics", "node_engineering", "algorithm"] as const);
+    if (category) practiceOut.category = category;
+    const difficulty = pickEnum(pr.difficulty, ["all", "easy", "medium", "hard"] as const);
+    if (difficulty) practiceOut.difficulty = difficulty;
+    const sourceType = pickEnum(pr.sourceType, ["all", "builtin", "ai_generated"] as const);
+    if (sourceType) practiceOut.sourceType = sourceType;
+    const statusFilter = pickEnum(pr.statusFilter, ["all", "unsolved", "solved", "solution_viewed", "blind_mastered"] as const);
+    if (statusFilter) practiceOut.statusFilter = statusFilter;
+    const searchQuery = cleanStr(pr.searchQuery, 200);
+    if (searchQuery !== undefined) practiceOut.searchQuery = searchQuery;
+    const detailTab = pickEnum(pr.detailTab, ["prompt", "solution", "submissions"] as const);
+    if (detailTab) practiceOut.detailTab = detailTab;
+    const timerDurationMin = finiteInt(pr.timerDurationMin, 0, 180);
+    if (timerDurationMin !== undefined) practiceOut.timerDurationMin = timerDurationMin;
+    if (typeof pr.listCollapsed === "boolean") practiceOut.listCollapsed = pr.listCollapsed;
+    if (typeof pr.problemDrawerOpen === "boolean") practiceOut.problemDrawerOpen = pr.problemDrawerOpen;
+    const problemDrawerMode = pickEnum(pr.problemDrawerMode, ["floating", "docked"] as const);
+    if (problemDrawerMode) practiceOut.problemDrawerMode = problemDrawerMode;
+    if (typeof pr.editorFullscreen === "boolean") practiceOut.editorFullscreen = pr.editorFullscreen;
+    const lastGenDifficulty = pickEnum(pr.lastGenDifficulty, ["easy", "medium", "hard"] as const);
+    if (lastGenDifficulty) practiceOut.lastGenDifficulty = lastGenDifficulty;
+    const lastGenCount = finiteInt(pr.lastGenCount, 1, 3);
+    if (lastGenCount !== undefined) practiceOut.lastGenCount = lastGenCount;
+    const lastGenModel = cleanStr(pr.lastGenModel, 160);
+    if (lastGenModel !== undefined) practiceOut.lastGenModel = lastGenModel;
+    const workspaceMode = pickEnum(pr.workspaceMode, ["problems", "scratchpad"] as const);
+    if (workspaceMode) practiceOut.workspaceMode = workspaceMode;
+    if (Object.keys(practiceOut).length > 0) base.practice = practiceOut;
   }
 
   if (r.persona && typeof r.persona === "object") {
     const p = r.persona as Record<string, unknown>;
     const personaOut: PersonaUiSessionState = {};
-    if (p.leftTab === "candidates" || p.leftTab === "inbox" || p.leftTab === "excluded") {
-      personaOut.leftTab = p.leftTab;
-    }
-    if (p.rightViewMode === "rules" || p.rightViewMode === "ai" || p.rightViewMode === "markdown") {
-      personaOut.rightViewMode = p.rightViewMode;
-    }
+    const leftTab = pickEnum(p.leftTab, ["candidates", "inbox", "excluded"] as const);
+    if (leftTab) personaOut.leftTab = leftTab;
+    const rightViewMode = pickEnum(p.rightViewMode, ["rules", "ai", "markdown"] as const);
+    if (rightViewMode) personaOut.rightViewMode = rightViewMode;
     if (Object.keys(personaOut).length > 0) base.persona = personaOut;
   }
 
   if (r.agents && typeof r.agents === "object") {
     const a = r.agents as Record<string, unknown>;
     const agentsOut: AgentsUiSessionState = {};
-    if (a.scopeMode === "global" || a.scopeMode === "project") {
-      agentsOut.scopeMode = a.scopeMode;
-    }
+    const scopeMode = pickEnum(a.scopeMode, ["global", "project"] as const);
+    if (scopeMode) agentsOut.scopeMode = scopeMode;
     const repoPath = cleanStr(a.selectedRepoPath, 512);
     if (repoPath !== undefined) agentsOut.selectedRepoPath = repoPath;
     const selectedId = cleanStr(a.selectedId, 128);
     if (selectedId !== undefined) agentsOut.selectedId = selectedId;
     const fileKey = cleanStr(a.selectedProjectFileKey, 64);
     if (fileKey !== undefined) agentsOut.selectedProjectFileKey = fileKey;
-    if (
-      a.filterMode === "installed" ||
-      a.filterMode === "configured" ||
-      a.filterMode === "synced" ||
-      a.filterMode === "all"
-    ) {
-      agentsOut.filterMode = a.filterMode;
-    }
-    if (a.viewMode === "rendered" || a.viewMode === "raw") {
-      agentsOut.viewMode = a.viewMode;
-    }
+    const filterMode = pickEnum(a.filterMode, ["installed", "configured", "synced", "all"] as const);
+    if (filterMode) agentsOut.filterMode = filterMode;
+    const viewMode = pickEnum(a.viewMode, ["rendered", "raw"] as const);
+    if (viewMode) agentsOut.viewMode = viewMode;
     if (typeof a.immersive === "boolean") agentsOut.immersive = a.immersive;
     if (Object.keys(agentsOut).length > 0) base.agents = agentsOut;
   }
@@ -303,9 +340,8 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
   if (r.ai && typeof r.ai === "object") {
     const ai = r.ai as Record<string, unknown>;
     const aiOut: AiUiSessionState = {};
-    if (ai.modalityFilter === "all" || ai.modalityFilter === "multimodal" || ai.modalityFilter === "text_only") {
-      aiOut.modalityFilter = ai.modalityFilter;
-    }
+    const modalityFilter = pickEnum(ai.modalityFilter, ["all", "multimodal", "text_only"] as const);
+    if (modalityFilter) aiOut.modalityFilter = modalityFilter;
     const provider = cleanStr(ai.providerFilter, 128);
     if (provider !== undefined) aiOut.providerFilter = provider;
     const selectedModelId = cleanNullableId(ai.selectedModelId);
@@ -372,6 +408,9 @@ export function mergeUiSessionState(
 
   const notes = mergeSection(next.notes as Record<string, unknown> | undefined, patch.notes);
   if (notes) next.notes = notes as NotesUiSessionState;
+
+  const practice = mergeSection(next.practice as Record<string, unknown> | undefined, patch.practice);
+  if (practice) next.practice = practice as PracticeUiSessionState;
 
   const persona = mergeSection(next.persona as Record<string, unknown> | undefined, patch.persona);
   if (persona) next.persona = persona as PersonaUiSessionState;

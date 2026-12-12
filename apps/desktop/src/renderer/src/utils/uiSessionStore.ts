@@ -22,6 +22,7 @@ const VALID_TABS = new Set<DesktopTabId>([
   "vault",
   "bricks",
   "notes",
+  "practice",
   "persona",
   "agents",
   "ai",
@@ -81,6 +82,8 @@ function mergeClientUiState(
   if (bricks) next.bricks = bricks;
   const notes = mergeClientSection(next.notes as Record<string, unknown> | undefined, patch.notes);
   if (notes) next.notes = notes;
+  const practice = mergeClientSection(next.practice as Record<string, unknown> | undefined, patch.practice);
+  if (practice) next.practice = practice;
   const persona = mergeClientSection(next.persona as Record<string, unknown> | undefined, patch.persona);
   if (persona) next.persona = persona;
   const agents = mergeClientSection(next.agents as Record<string, unknown> | undefined, patch.agents);
@@ -110,6 +113,7 @@ function mergePatchQueue(
   if (incoming.vault) next.vault = { ...(prev.vault || {}), ...incoming.vault };
   if (incoming.bricks) next.bricks = { ...(prev.bricks || {}), ...incoming.bricks };
   if (incoming.notes) next.notes = { ...(prev.notes || {}), ...incoming.notes };
+  if (incoming.practice) next.practice = { ...(prev.practice || {}), ...incoming.practice };
   if (incoming.persona) next.persona = { ...(prev.persona || {}), ...incoming.persona };
   if (incoming.agents) next.agents = { ...(prev.agents || {}), ...incoming.agents };
   if (incoming.ai) next.ai = { ...(prev.ai || {}), ...incoming.ai };

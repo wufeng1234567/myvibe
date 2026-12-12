@@ -1,27 +1,29 @@
 /**
  * 仅限本地开发调试的 Vite 中间件（`pnpm dev:web` / `electron-vite dev --rendererOnly`）：
- * - `/__myvibe_api/:channel` 路由至 `@myvibe/core` 读写 `myvibe-data`
+ * - `/__myvibe_api/:channel` 复用 `createCoreIpcHandlers` 路由至 `@myvibe/core` 读写 `myvibe-data`
  * - `/__myvibe_file/:id` 提供按 `assetId` 受控流式输出原件（供浏览器端直接预览 PDF 与图片）
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import type { VaultTargetFolder } from "@myvibe/core";
 import type { Plugin } from "vite";
 import { enrichAgentDetailWithIcon, enrichAgentEntriesWithIcons } from "./agentIcons.js";
+import { createCoreIpcHandlers } from "./coreIpcHandlers.js";
 import { IPC_CHANNELS } from "./ipcContract.js";
-import {
-  mergeUiSessionState,
-  readDesktopUiStateFromDisk,
-  writeDesktopUiStateToDisk,
-  type DesktopUiSessionPatch
-} from "./uiSessionState.js";
 import {
   launchFileWithApplication,
   launchSystemOpenWithDialog,
   readSystemClipboardPaths,
   writeSystemClipboardPaths
 } from "./osActions.js";
+import {
+  mergeUiSessionState,
+  readDesktopUiStateFromDisk,
+  writeDesktopUiStateToDisk,
+  type DesktopUiSessionPatch
+} from "./uiSessionState.js";
 
 function resolveDevDataRoot(): string {
   if (process.env.MYVIBE_HOME) return path.resolve(process.env.MYVIBE_HOME);
@@ -117,6 +119,25 @@ function readJsonBody(req: IncomingMessage): Promise<{ args?: unknown[] }> {
   });
 }
 
+/** Windows 下安全以默认关联应用打开文件：通过环境变量 + `-LiteralPath` 彻底杜绝 `cmd.exe` 元字符注入 */
+function launchDefaultWindowsFile(targetPath: string): void {
+  const abs = path.resolve(targetPath);
+  spawn(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", "Invoke-Item -LiteralPath $env:MYVIBE_OPEN_TARGET"],
+    {
+      detached: true,
+      shell: false,
+      stdio: "ignore",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        MYVIBE_OPEN_TARGET: abs
+      }
+    }
+  ).unref();
+}
+
 export function myvibeDevApiPlugin(): Plugin {
   return {
     name: "myvibe-dev-api-bridge",
@@ -128,10 +149,180 @@ export function myvibeDevApiPlugin(): Plugin {
       try {
         core.ensureRepoInitialized(root);
         core.ensureNotesInitialized(root);
+        core.ensurePracticeInitialized(root);
         core.reconcileDiskAssetsToDb(root);
       } catch (err) {
         console.error("[myvibe-dev-bridge] init warning:", err);
       }
+
+      // 在中间件外部一次性构造处理器表，避免每次 POST 请求重复分配百余个闭包
+      const coreHandlers = createCoreIpcHandlers(root, core);
+      const handlers: Record<string, (...params: any[]) => unknown | Promise<unknown>> = {
+        ...coreHandlers,
+        [IPC_CHANNELS.PERSONA_SAVE_CONFIG]: (patch) => {
+          core.savePersonaConfig(root, patch);
+          return core.getPersonaOverview(root);
+        },
+        [IPC_CHANNELS.PERSONA_REFLECT_NOW]: (opts) =>
+          core.runPersonaReflection(root, opts || { force: true }),
+        [IPC_CHANNELS.PRACTICE_GENERATE]: (payload) =>
+          core.generatePracticeFromSources(root, payload),
+        [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: async (opts?: { forceRefresh?: boolean }) =>
+          enrichAgentEntriesWithIcons(root, core.listAgentGlobalRuleFiles(root), {
+            forceRefresh: opts?.forceRefresh
+          }),
+        [IPC_CHANNELS.PERSONA_READ_AGENT_RULE]: async (agentId: string) =>
+          enrichAgentDetailWithIcon(root, core.readAgentGlobalRuleFile(root, agentId)),
+        [IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE]: async (payload: { agentId: string; content: string }) =>
+          enrichAgentDetailWithIcon(
+            root,
+            core.saveAgentGlobalRuleFile(root, payload.agentId, payload.content)
+          ),
+        [IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC]: async (payload: { agentId: string; enabled: boolean }) => {
+          const res = core.toggleAgentRuleSync(root, payload.agentId, payload.enabled);
+          const [entries, detail] = await Promise.all([
+            enrichAgentEntriesWithIcons(root, res.entries),
+            enrichAgentDetailWithIcon(root, res.detail)
+          ]);
+          return { ...res, entries, detail };
+        },
+        [IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE]: () => false,
+        [IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS]: (opts) =>
+          core.syncLocalAgentSessions(root, opts || {}),
+        [IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE]: () => false,
+        [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
+        [IPC_CHANNELS.CLIPBOARD_WRITE_PATHS]: async (paths: string[]) => ({
+          ok: await writeSystemClipboardPaths(paths)
+        }),
+        [IPC_CHANNELS.OPENERS_CACHED]: () => null,
+        [IPC_CHANNELS.OPENERS_QUICK_DEFAULT]: (assetId: string) => {
+          const info = core.getVaultAssetPath(root, assetId);
+          const ext = (info.ext || "").toLowerCase();
+          const preferred = core.getPreferredOpenerForExt(root, ext);
+          if (preferred) {
+            return { ext: info.ext, appName: preferred.appName, isCustom: true };
+          }
+          return { ext: info.ext, appName: "系统默认打开", isCustom: false };
+        },
+        [IPC_CHANNELS.OPENERS_RESOLVE]: (assetId: string) => {
+          const info = core.getVaultAssetPath(root, assetId);
+          const ext = (info.ext || "").toLowerCase();
+          const preferred = core.getPreferredOpenerForExt(root, ext);
+          const custom = core.listCustomOpeners(root);
+          const preferredKey = preferred ? preferred.appPath.toLowerCase() : "";
+          const options = [
+            {
+              key: "system",
+              kind: "system" as const,
+              appName: "系统默认关联",
+              isDefault: !preferred
+            },
+            ...custom.map((item) => {
+              const key = item.appPath.toLowerCase();
+              return {
+                key: `app:${key}`,
+                kind: "custom" as const,
+                appPath: item.appPath,
+                appName: item.appName,
+                isDefault: preferredKey === key
+              };
+            })
+          ];
+          options.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+          const defaultOption = options.find((o) => o.isDefault) || options[0];
+          return { ext: info.ext, default: defaultOption, options };
+        },
+        [IPC_CHANNELS.OPENERS_SET_DEFAULT]: (appPath: string | null, ext: string) => {
+          if (!appPath) return core.clearDefaultOpenerForExt(root, ext);
+          const absApp = path.resolve(String(appPath)).toLowerCase();
+          const registered = core.listCustomOpeners(root).some((o) => o.appPath.toLowerCase() === absApp);
+          if (!registered) {
+            throw new Error("未授权的外部程序路径，请在桌面端通过文件选择器登记");
+          }
+          return core.saveCustomOpener(root, { appPath, setDefaultForExt: ext });
+        },
+        [IPC_CHANNELS.OPENERS_PICK_APP]: () => {
+          throw new Error("请在桌面客户端中选择本地程序，或直接输入应用程序路径");
+        },
+        [IPC_CHANNELS.WINDOW_POPUP_MENU]: () => false,
+        [IPC_CHANNELS.WINDOW_ACTION]: () => ({ ok: true, zoomPercent: 100 }),
+        [IPC_CHANNELS.TRAY_OPEN_MAIN]: () => true,
+        [IPC_CHANNELS.TRAY_HIDE]: () => true,
+        [IPC_CHANNELS.SHELL_OPEN_ASSET]: (assetId: string) => {
+          const info = core.getVaultAssetPath(root, assetId);
+          if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+          const preferred = core.getPreferredOpenerForExt(root, info.ext);
+          if (preferred) {
+            launchFileWithApplication(info.resolvedPath, preferred.appPath);
+            return true;
+          }
+          if (process.platform === "win32") {
+            launchDefaultWindowsFile(info.resolvedPath);
+            return true;
+          }
+          throw new Error("请在桌面客户端中打开文件");
+        },
+        [IPC_CHANNELS.SHELL_OPEN_WITH_APP]: (assetId: string, appPath: string) => {
+          const info = core.getVaultAssetPath(root, assetId);
+          if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+          const absApp = path.resolve(String(appPath)).toLowerCase();
+          const registered = core.listCustomOpeners(root).some((o) => o.appPath.toLowerCase() === absApp);
+          if (!registered) {
+            throw new Error("未授权的外部程序路径，请在桌面端通过文件选择器登记");
+          }
+          core.saveCustomOpener(root, { appPath });
+          launchFileWithApplication(info.resolvedPath, appPath);
+          return true;
+        },
+        [IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG]: (assetId: string) => {
+          const info = core.getVaultAssetPath(root, assetId);
+          if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+          launchSystemOpenWithDialog(info.resolvedPath);
+          return true;
+        },
+        [IPC_CHANNELS.SHELL_REVEAL_ASSET]: (assetId: string) => {
+          const info = core.getVaultAssetPath(root, assetId);
+          if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
+          if (process.platform === "win32") {
+            spawn("explorer.exe", [`/select,${info.resolvedPath}`], {
+              detached: true,
+              stdio: "ignore"
+            }).unref();
+            return true;
+          }
+          throw new Error("请在桌面客户端中定位文件");
+        },
+        [IPC_CHANNELS.SHELL_OPEN_DIR]: (target: string | VaultTargetFolder) => {
+          const abs =
+            typeof target === "string"
+              ? core.assertAllowedVaultDirectory(root, target)
+              : core.resolveVaultFolderPath(root, target, { ensureManagedExists: true });
+          if (process.platform === "win32") {
+            spawn("explorer.exe", [abs], { detached: true, stdio: "ignore" }).unref();
+            return true;
+          }
+          throw new Error("请在桌面客户端中打开文件夹");
+        },
+        [IPC_CHANNELS.SHELL_OPEN_DATA_DIR]: () => {
+          if (process.platform === "win32") {
+            spawn("explorer.exe", [root], { detached: true, stdio: "ignore" }).unref();
+            return true;
+          }
+          throw new Error("请在桌面客户端中打开数据目录");
+        },
+        [IPC_CHANNELS.DIALOG_PICK_FILES]: () => {
+          throw new Error("浏览器模式请直接使用 Ctrl+V 粘贴或输入路径导入");
+        },
+        [IPC_CHANNELS.DIALOG_PICK_DIRECTORY]: () => {
+          throw new Error("浏览器模式请直接在路径框粘贴文件夹路径导入");
+        },
+        [IPC_CHANNELS.UI_STATE_GET]: () => readDesktopUiStateFromDisk(root),
+        [IPC_CHANNELS.UI_STATE_SAVE]: (patch: DesktopUiSessionPatch) => {
+          const next = mergeUiSessionState(readDesktopUiStateFromDisk(root), patch || {});
+          writeDesktopUiStateToDisk(root, next);
+          return next;
+        }
+      };
 
       // 受控只读原件流端点（承载浏览器内嵌 PDF 预览与图片展示）
       server.middlewares.use("/__myvibe_file/", (req, res, next) => {
@@ -160,7 +351,19 @@ export function myvibeDevApiPlugin(): Plugin {
             res.end();
             return;
           }
-          fs.createReadStream(resolvedPath).pipe(res);
+          const stream = fs.createReadStream(resolvedPath);
+          stream.on("error", () => {
+            if (!res.headersSent) {
+              res.statusCode = 404;
+              res.end("Not Found");
+            } else {
+              res.destroy();
+            }
+          });
+          res.on("close", () => {
+            if (!stream.destroyed) stream.destroy();
+          });
+          stream.pipe(res);
         };
         try {
           const rawId = (req.url || "").split("?")[0].replace(/^\/+/, "");
@@ -228,288 +431,9 @@ export function myvibeDevApiPlugin(): Plugin {
         try {
           const body = await readJsonBody(req);
           const args = Array.isArray(body.args) ? body.args : [];
-
-          const handlers: Record<string, (...params: any[]) => unknown | Promise<unknown>> = {
-            [IPC_CHANNELS.STATUS_GET]: () => {
-              const brickStatus = core.getStatus(root);
-              const noteStatus = core.getNotesStats(root);
-              const vaultStatus = core.listVaultFiles(root);
-              return {
-                ...brickStatus,
-                ...noteStatus,
-                totalVaultFiles: vaultStatus.allTotal,
-                version: core.CORE_VERSION
-              };
-            },
-            [IPC_CHANNELS.SECURITY_CHECK_OUTBOUND]: (includeVaultCompanionNotes = true) =>
-              core.checkOutboundRedLight(root, {
-                includeVaultCompanionNotes: Boolean(includeVaultCompanionNotes)
-              }),
-            [IPC_CHANNELS.VAULT_LIST]: (filters) => core.listVaultFiles(root, filters || {}),
-            [IPC_CHANNELS.VAULT_SEARCH]: (opts) => core.searchVault(root, opts),
-            [IPC_CHANNELS.DIALOGUES_SEARCH]: (opts) => core.searchDialogues(root, opts),
-            [IPC_CHANNELS.VAULT_DETAIL]: (id) => core.getVaultFileDetail(root, id),
-            [IPC_CHANNELS.VAULT_READ_CHUNK]: (id, chunkIndex) => core.readFileChunk(root, id, chunkIndex),
-            [IPC_CHANNELS.VAULT_INSPECT_PATHS]: (rawPaths: string[]) => {
-              const expanded = core.expandVaultInputPaths(rawPaths || [], { recursive: true });
-              return {
-                fileCount: expanded.files.length,
-                folderCount: expanded.folderCount,
-                validPaths: (rawPaths || []).filter((p) => !expanded.invalidPaths.includes(p.trim())),
-                invalidPaths: expanded.invalidPaths
-              };
-            },
-            [IPC_CHANNELS.VAULT_INGEST_FILES]: async (payload) => {
-              const results = [];
-              for (const fp of payload.paths) {
-                results.push(
-                  await core.ingestVaultFile(root, {
-                    sourcePath: fp,
-                    sourceMode: payload.sourceMode,
-                    tags: payload.tags
-                  })
-                );
-              }
-              return results;
-            },
-            [IPC_CHANNELS.VAULT_INGEST_MIXED]: (payload) => core.ingestVaultMixedPaths(root, payload),
-            [IPC_CHANNELS.VAULT_INGEST_BUFFERS]: (payload) => core.ingestVaultBuffers(root, payload),
-            [IPC_CHANNELS.VAULT_INGEST_DIR]: (payload) => core.ingestVaultDirectory(root, payload),
-            [IPC_CHANNELS.VAULT_REFRESH_HEALTH]: () => core.refreshVaultHealth(root),
-            [IPC_CHANNELS.VAULT_SAVE_INLINE]: (id, content) => core.saveLightTextContent(root, id, content),
-            [IPC_CHANNELS.VAULT_GET_COMPANION]: (id) => core.getCompanionNote(root, id),
-            [IPC_CHANNELS.VAULT_SAVE_COMPANION]: (id, markdown, tags) =>
-              core.saveCompanionNote(root, id, markdown, tags),
-            [IPC_CHANNELS.VAULT_RELOCATE]: (id, newPath) => core.relocateVaultFile(root, id, newPath),
-            [IPC_CHANNELS.VAULT_RELOCATE_SMART]: (id, newPath) => core.relocateVaultFileSmart(root, id, newPath),
-            [IPC_CHANNELS.VAULT_DELETE]: (id) => core.deleteVaultFile(root, id),
-            [IPC_CHANNELS.VAULT_CREATE_TEXT]: (payload) => core.createVaultTextFile(root, payload),
-            [IPC_CHANNELS.VAULT_TOGGLE_PIN]: (id, pinned) => core.toggleVaultFilePin(root, id, pinned),
-            [IPC_CHANNELS.VAULT_COPY_FILE]: (payload) => core.copyVaultFileToFolder(root, payload),
-            [IPC_CHANNELS.VAULT_MOVE_FILE]: (payload) => core.moveVaultFileToFolder(root, payload),
-            [IPC_CHANNELS.VAULT_COPY_PATHS_TO_FOLDER]: (payload) =>
-              core.copyPathsToVaultFolder(root, payload),
-            [IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER]: (payload) =>
-              core.copyBuffersToVaultFolder(root, payload),
-            [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),
-            [IPC_CHANNELS.FOLDERS_CREATE]: (payload) => core.createVaultCustomFolder(root, payload),
-            [IPC_CHANNELS.FOLDERS_DELETE]: (key) => core.deleteVaultCustomFolder(root, key),
-            [IPC_CHANNELS.WATCHED_FOLDERS_LIST]: () => core.listWatchedFolders(root),
-            [IPC_CHANNELS.WATCHED_FOLDERS_REMOVE]: (dirPath) => core.removeWatchedFolder(root, dirPath),
-            [IPC_CHANNELS.AI_GET_CONFIG]: () => core.getAiGatewayConfig(root),
-            [IPC_CHANNELS.AI_SAVE_CONFIG]: (patch) => {
-              core.clearGatewayCatalogCache();
-              return core.saveAiGatewayConfig(root, patch);
-            },
-            [IPC_CHANNELS.AI_LIST_MODELS]: (opts) => core.fetchGatewayModels(root, opts || {}),
-            [IPC_CHANNELS.AI_CHAT]: (req) => core.invokeGatewayChat(root, req),
-            [IPC_CHANNELS.VAULT_ANALYZE_MULTIMODAL]: (payload) =>
-              core.analyzeVaultFileWithMultimodal(root, payload),
-            [IPC_CHANNELS.VAULT_AI_SUMMARIZE]: (payload) =>
-              core.summarizeVaultFileWithAi(root, payload),
-            [IPC_CHANNELS.VAULT_AI_DISTILL_NOTE]: (payload) =>
-              core.distillVaultFileToNoteWithAi(root, payload),
-            [IPC_CHANNELS.PERSONA_GET_OVERVIEW]: () => core.getPersonaOverview(root),
-            [IPC_CHANNELS.PERSONA_SAVE_CONFIG]: (patch) => {
-              core.savePersonaConfig(root, patch);
-              return core.getPersonaOverview(root);
-            },
-            [IPC_CHANNELS.PERSONA_SAVE_MARKDOWN]: (target, markdown) =>
-              core.savePersonaMarkdown(root, target, markdown),
-            [IPC_CHANNELS.PERSONA_REFLECT_NOW]: (opts) =>
-              core.runPersonaReflection(root, opts || { force: true }),
-            [IPC_CHANNELS.PERSONA_PROMOTE_CANDIDATE]: (id) =>
-              core.promoteCandidateToProfile(root, id),
-            [IPC_CHANNELS.PERSONA_DELETE_CANDIDATE]: (id) =>
-              core.deletePersonaCandidate(root, id),
-            [IPC_CHANNELS.PERSONA_DELETE_INBOX_ITEM]: (itemId) => {
-              core.deletePersonaInboxItem(root, itemId);
-              return core.getPersonaOverview(root);
-            },
-            [IPC_CHANNELS.PERSONA_DELETE_TURN]: (turnId) => {
-              core.deletePendingDialogueTurn(root, turnId);
-              return core.getPersonaOverview(root);
-            },
-            [IPC_CHANNELS.PERSONA_CLEAR_INBOX]: () => {
-              core.clearPersonaInbox(root);
-              return core.getPersonaOverview(root);
-            },
-            [IPC_CHANNELS.PERSONA_LOG_EDIT_DIFF]: (payload) => {
-              const r = core.logPersonaEditDiff(root, payload);
-              return { recorded: r.recorded, pendingCount: r.pendingCount };
-            },
-            [IPC_CHANNELS.PERSONA_SCAN_GIT_REPO]: (repoDir) =>
-              core.scanGitRepoHabits(root, repoDir),
-            [IPC_CHANNELS.PERSONA_LIST_GIT_REPOS]: () =>
-              core.discoverLocalGitRepos(root),
-            [IPC_CHANNELS.PERSONA_TOGGLE_PIN]: (itemId) =>
-              core.togglePersonaRulePin(root, itemId),
-            [IPC_CHANNELS.PERSONA_DELETE_RULE]: (itemId) =>
-              core.deletePersonaProfileRule(root, itemId),
-            [IPC_CHANNELS.PERSONA_COMPILE_PREVIEW]: (opts) =>
-              core.compilePersonaPrompt(root, opts || {}),
-            [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: async (opts?: { forceRefresh?: boolean }) =>
-              enrichAgentEntriesWithIcons(root, core.listAgentGlobalRuleFiles(root), {
-                forceRefresh: opts?.forceRefresh
-              }),
-            [IPC_CHANNELS.PERSONA_READ_AGENT_RULE]: async (agentId) =>
-              enrichAgentDetailWithIcon(root, core.readAgentGlobalRuleFile(root, agentId)),
-            [IPC_CHANNELS.PERSONA_SAVE_AGENT_RULE]: async (payload) =>
-              enrichAgentDetailWithIcon(
-                root,
-                core.saveAgentGlobalRuleFile(root, payload.agentId, payload.content)
-              ),
-            [IPC_CHANNELS.PERSONA_TOGGLE_AGENT_SYNC]: async (payload) => {
-              const res = core.toggleAgentRuleSync(root, payload.agentId, payload.enabled);
-              const [entries, detail] = await Promise.all([
-                enrichAgentEntriesWithIcons(root, res.entries),
-                enrichAgentDetailWithIcon(root, res.detail)
-              ]);
-              return { ...res, entries, detail };
-            },
-            [IPC_CHANNELS.PERSONA_REVEAL_AGENT_RULE]: () => false,
-            [IPC_CHANNELS.PERSONA_SYNC_AGENT_SESSIONS]: (opts) =>
-              core.syncLocalAgentSessions(root, opts || {}),
-            [IPC_CHANNELS.PERSONA_UPSERT_RULE]: (payload) =>
-              core.upsertPersonaProfileRule(root, payload),
-            [IPC_CHANNELS.PERSONA_LIST_RULE_BACKUPS]: (target) =>
-              core.listRuleFileBackups(root, target),
-            [IPC_CHANNELS.PERSONA_RESTORE_RULE_BACKUP]: (payload) =>
-              core.restoreRuleFileBackup(root, payload),
-            [IPC_CHANNELS.PERSONA_READ_RULE_BACKUP]: (payload) =>
-              core.readRuleFileBackup(root, payload),
-            [IPC_CHANNELS.PERSONA_PREVIEW_RULE_SYNC]: (payload) =>
-              core.previewPersonaSyncForRule(root, payload),
-            [IPC_CHANNELS.PERSONA_LIST_ALL_PROJECT_RULES]: () =>
-              core.listAllDiscoveredProjectRuleFiles(root),
-            [IPC_CHANNELS.PERSONA_LIST_PROJECT_RULES]: (repoPath) =>
-              core.listProjectAgentRuleFiles(root, repoPath),
-            [IPC_CHANNELS.PERSONA_READ_PROJECT_RULE]: (repoPath, fileKey) =>
-              core.readProjectAgentRuleFile(root, repoPath, fileKey),
-            [IPC_CHANNELS.PERSONA_SAVE_PROJECT_RULE]: (payload) =>
-              core.saveProjectAgentRuleFile(root, payload.repoPath, payload.fileKey, payload.content),
-            [IPC_CHANNELS.PERSONA_TOGGLE_PROJECT_SYNC]: (payload) =>
-              core.toggleProjectRuleSync(root, payload.repoPath, payload.fileKey, payload.enabled),
-            [IPC_CHANNELS.PERSONA_REVEAL_PROJECT_RULE]: () => false,
-            [IPC_CHANNELS.CLIPBOARD_READ_PATHS]: () => readSystemClipboardPaths(),
-            [IPC_CHANNELS.CLIPBOARD_WRITE_PATHS]: async (paths: string[]) => ({
-              ok: await writeSystemClipboardPaths(paths)
-            }),
-            [IPC_CHANNELS.OPENERS_LIST]: () => core.listCustomOpeners(root),
-            [IPC_CHANNELS.OPENERS_CACHED]: () => null,
-            [IPC_CHANNELS.OPENERS_SET_DEFAULT]: (appPath: string | null, ext: string) => {
-              if (!appPath) return core.clearDefaultOpenerForExt(root, ext);
-              const absApp = path.resolve(String(appPath)).toLowerCase();
-              const registered = core.listCustomOpeners(root).some((o) => o.appPath.toLowerCase() === absApp);
-              if (!registered) {
-                throw new Error("未授权的外部程序路径，请在桌面端通过文件选择器登记");
-              }
-              return core.saveCustomOpener(root, { appPath, setDefaultForExt: ext });
-            },
-            [IPC_CHANNELS.OPENERS_PICK_APP]: () => {
-              throw new Error("请在桌面客户端中选择本地程序，或直接输入应用程序路径");
-            },
-            [IPC_CHANNELS.BRICKS_LIST]: (opts) => core.listBricks(root, opts || {}),
-            [IPC_CHANNELS.BRICKS_GET]: (id, includeFiles = true) =>
-              core.getBrick(root, id, { includeFiles }),
-            [IPC_CHANNELS.BRICKS_PUBLISH]: (payload) => core.publishBrick(root, payload),
-            [IPC_CHANNELS.BRICKS_ORIGIN_STATUS]: (brickId) =>
-              core.getBrickOriginStatus(root, brickId),
-            [IPC_CHANNELS.BRICKS_PULL_FROM_ORIGIN]: (payload) =>
-              core.pullBrickUpdateFromOrigin(root, payload),
-            [IPC_CHANNELS.BRICKS_DELETE]: (id) => core.deleteBrick(root, id),
-            [IPC_CHANNELS.BRICKS_APPLY_TO_DIR]: (payload) => core.applyBrickToDirectory(root, payload),
-            [IPC_CHANNELS.BRICKS_LIST_REPO_FILES]: (payload) =>
-              core.listRepoSourceFiles(root, payload.repoPath, payload.query),
-            [IPC_CHANNELS.BRICKS_READ_REPO_FILES]: (payload) =>
-              core.readRepoSourceFiles(root, payload.repoPath, payload.relPaths),
-            [IPC_CHANNELS.NOTES_LIST]: (opts) => core.listNotes(root, opts || {}),
-            [IPC_CHANNELS.NOTES_GET]: (id) => core.getNote(root, id),
-            [IPC_CHANNELS.NOTES_SAVE]: (payload) => core.saveNote(root, payload),
-            [IPC_CHANNELS.NOTES_DELETE]: (id) => core.deleteNote(root, id),
-            [IPC_CHANNELS.BUNDLE_EXPORT]: (opts) => core.exportMyVibeBundle(root, opts),
-            [IPC_CHANNELS.BUNDLE_IMPORT]: (srcDir) => core.importMyVibeBundle(root, srcDir),
-            [IPC_CHANNELS.DATA_REPO_GIT_STATUS]: () => core.getDataRepoGitStatus(root),
-            [IPC_CHANNELS.DATA_REPO_GIT_SYNC]: (opts) => core.syncDataRepoGit(root, opts || {}),
-            [IPC_CHANNELS.WINDOW_POPUP_MENU]: () => false,
-            [IPC_CHANNELS.SHELL_OPEN_ASSET]: (assetId: string) => {
-              const info = core.getVaultAssetPath(root, assetId);
-              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
-              const preferred = core.getPreferredOpenerForExt(root, info.ext);
-              if (preferred) {
-                launchFileWithApplication(info.resolvedPath, preferred.appPath);
-                return true;
-              }
-              if (process.platform === "win32") {
-                spawn("cmd.exe", ["/c", "start", "", info.resolvedPath], {
-                  detached: true,
-                  stdio: "ignore",
-                  windowsHide: true
-                }).unref();
-                return true;
-              }
-              throw new Error("请在桌面客户端中打开文件");
-            },
-            [IPC_CHANNELS.SHELL_OPEN_WITH_APP]: (assetId: string, appPath: string) => {
-              const info = core.getVaultAssetPath(root, assetId);
-              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
-              const absApp = path.resolve(String(appPath)).toLowerCase();
-              const registered = core.listCustomOpeners(root).some((o) => o.appPath.toLowerCase() === absApp);
-              if (!registered) {
-                throw new Error("未授权的外部程序路径，请在桌面端通过文件选择器登记");
-              }
-              core.saveCustomOpener(root, { appPath });
-              launchFileWithApplication(info.resolvedPath, appPath);
-              return true;
-            },
-            [IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG]: (assetId: string) => {
-              const info = core.getVaultAssetPath(root, assetId);
-              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
-              launchSystemOpenWithDialog(info.resolvedPath);
-              return true;
-            },
-            [IPC_CHANNELS.SHELL_REVEAL_ASSET]: (assetId: string) => {
-              const info = core.getVaultAssetPath(root, assetId);
-              if (!info.exists) throw new Error(`原文件不存在：${info.resolvedPath}`);
-              if (process.platform === "win32") {
-                spawn("explorer.exe", [`/select,${info.resolvedPath}`], {
-                  detached: true,
-                  stdio: "ignore"
-                }).unref();
-                return true;
-              }
-              throw new Error("请在桌面客户端中定位文件");
-            },
-            [IPC_CHANNELS.SHELL_OPEN_DIR]: (dirPath: string) => {
-              const abs = core.assertAllowedVaultDirectory(root, dirPath);
-              if (process.platform === "win32") {
-                spawn("explorer.exe", [abs], { detached: true, stdio: "ignore" }).unref();
-                return true;
-              }
-              throw new Error("请在桌面客户端中打开文件夹");
-            },
-            [IPC_CHANNELS.SHELL_OPEN_DATA_DIR]: () => {
-              if (process.platform === "win32") {
-                spawn("explorer.exe", [root], { detached: true, stdio: "ignore" }).unref();
-                return true;
-              }
-              throw new Error("请在桌面客户端中打开数据目录");
-            },
-            [IPC_CHANNELS.DIALOG_PICK_FILES]: () => {
-              throw new Error("浏览器模式请直接使用 Ctrl+V 粘贴或输入路径导入");
-            },
-            [IPC_CHANNELS.DIALOG_PICK_DIRECTORY]: () => {
-              throw new Error("浏览器模式请直接在路径框粘贴文件夹路径导入");
-            },
-            [IPC_CHANNELS.UI_STATE_GET]: () => readDesktopUiStateFromDisk(root),
-            [IPC_CHANNELS.UI_STATE_SAVE]: (patch: DesktopUiSessionPatch) => {
-              const next = mergeUiSessionState(readDesktopUiStateFromDisk(root), patch || {});
-              writeDesktopUiStateToDisk(root, next);
-              return next;
-            }
-          };
-
-          const fn = handlers[channel];
+          const fn = Object.prototype.hasOwnProperty.call(handlers, channel)
+            ? handlers[channel]
+            : undefined;
           if (!fn) {
             res.statusCode = 404;
             res.end(JSON.stringify({ error: `未支持的浏览器调试通道：${channel}` }));

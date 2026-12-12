@@ -2,7 +2,11 @@
  * Electron Preload 上下文隔离桥：
  * 向渲染进程暴露受控、端到端强类型的 `window.myvibe` API、拖拽物理路径解析与只读原件流地址构造。
  */
-import type { PersonaReflectionTrace, VaultHealthReport } from "@myvibe/core";
+import type {
+  GeneratePracticeProgress,
+  PersonaReflectionTrace,
+  VaultHealthReport
+} from "@myvibe/core";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   type AppMenuKey,
@@ -11,12 +15,17 @@ import {
   type IpcContract,
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
+  PRACTICE_GEN_PROGRESS_EVENT,
+  type TrayOpenMainPayload,
   UI_STATE_GET_SYNC_EVENT,
   UI_STATE_SAVE_SYNC_EVENT,
   VAULT_AUTO_SYNCED_EVENT,
-  WINDOW_RESET_LAYOUT_EVENT
+  WINDOW_NAVIGATE_TAB_EVENT,
+  WINDOW_RESET_LAYOUT_EVENT,
+  WINDOW_TRAY_JUMP_EVENT,
+  type WindowActionKey
 } from "../shared/ipcContract.js";
-import type { DesktopUiSessionPatch, DesktopUiSessionState } from "../shared/uiSessionState.js";
+import type { DesktopTabId, DesktopUiSessionPatch, DesktopUiSessionState } from "../shared/uiSessionState.js";
 
 function invokeIpc<K extends IpcChannel>(
   channel: K,
@@ -99,6 +108,8 @@ const api = {
   createFolder: (...args: IpcContract[typeof IPC_CHANNELS.FOLDERS_CREATE]["args"]) =>
     invokeIpc(IPC_CHANNELS.FOLDERS_CREATE, ...args),
   deleteFolder: (key: string) => invokeIpc(IPC_CHANNELS.FOLDERS_DELETE, key),
+  resolveFolderPath: (target: IpcContract[typeof IPC_CHANNELS.FOLDERS_RESOLVE_PATH]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.FOLDERS_RESOLVE_PATH, target),
   listWatchedFolders: () => invokeIpc(IPC_CHANNELS.WATCHED_FOLDERS_LIST),
   removeWatchedFolder: (dirPath: string) => invokeIpc(IPC_CHANNELS.WATCHED_FOLDERS_REMOVE, dirPath),
 
@@ -251,6 +262,45 @@ const api = {
     invokeIpc(IPC_CHANNELS.NOTES_SAVE, ...args),
   deleteNote: (id: string) => invokeIpc(IPC_CHANNELS.NOTES_DELETE, id),
 
+  // Ancient Practice
+  listPracticeProblems: (...args: IpcContract[typeof IPC_CHANNELS.PRACTICE_LIST]["args"]) =>
+    invokeIpc(IPC_CHANNELS.PRACTICE_LIST, ...args),
+  getPracticeDetail: (problemId: string) => invokeIpc(IPC_CHANNELS.PRACTICE_GET_DETAIL, problemId),
+  savePracticeDraft: (problemId: string, code: string, elapsedSeconds?: number) =>
+    invokeIpc(IPC_CHANNELS.PRACTICE_SAVE_DRAFT, problemId, code, elapsedSeconds),
+  resetPracticeDraft: (problemId: string) => invokeIpc(IPC_CHANNELS.PRACTICE_RESET_DRAFT, problemId),
+  judgePractice: (
+    input: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PRACTICE_JUDGE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PRACTICE_JUDGE, input),
+  markPracticeSolutionViewed: (problemId: string) =>
+    invokeIpc(IPC_CHANNELS.PRACTICE_MARK_SOLUTION_VIEWED, problemId),
+  startPracticeBlindRetry: (problemId: string) =>
+    invokeIpc(IPC_CHANNELS.PRACTICE_START_BLIND_RETRY, problemId),
+  exportPracticePitfall: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PRACTICE_EXPORT_PITFALL>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PRACTICE_EXPORT_PITFALL, payload),
+  deleteCustomPracticeProblem: (problemId: string) =>
+    invokeIpc(IPC_CHANNELS.PRACTICE_DELETE_CUSTOM, problemId),
+  getPracticeSettings: () => invokeIpc(IPC_CHANNELS.PRACTICE_GET_SETTINGS),
+  savePracticeSettings: (
+    patch: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PRACTICE_SAVE_SETTINGS>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PRACTICE_SAVE_SETTINGS, patch),
+  generatePracticeProblems: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PRACTICE_GENERATE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PRACTICE_GENERATE, payload),
+  runPracticeScratchpad: (
+    input: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.PRACTICE_RUN_SCRATCHPAD>>[1]
+  ) => invokeIpc(IPC_CHANNELS.PRACTICE_RUN_SCRATCHPAD, input),
+  onPracticeGenProgress: (callback: (progress: GeneratePracticeProgress) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: GeneratePracticeProgress) => {
+      callback(progress);
+    };
+    ipcRenderer.on(PRACTICE_GEN_PROGRESS_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(PRACTICE_GEN_PROGRESS_EVENT, listener);
+    };
+  },
+
   // Export & Native Shell
   exportBundle: (...args: IpcContract[typeof IPC_CHANNELS.BUNDLE_EXPORT]["args"]) =>
     invokeIpc(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
@@ -265,10 +315,12 @@ const api = {
   openAssetWithDialog: (assetId: string) =>
     invokeIpc(IPC_CHANNELS.SHELL_OPEN_WITH_DIALOG, assetId),
   revealAsset: (assetId: string) => invokeIpc(IPC_CHANNELS.SHELL_REVEAL_ASSET, assetId),
-  openDirectory: (dirPath: string) => invokeIpc(IPC_CHANNELS.SHELL_OPEN_DIR, dirPath),
+  openDirectory: (target: IpcContract[typeof IPC_CHANNELS.SHELL_OPEN_DIR]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.SHELL_OPEN_DIR, target),
   openDataDir: () => invokeIpc(IPC_CHANNELS.SHELL_OPEN_DATA_DIR),
   popupMenu: (menuKey: AppMenuKey, x?: number, y?: number) =>
     invokeIpc(IPC_CHANNELS.WINDOW_POPUP_MENU, menuKey, x, y),
+  windowAction: (action: WindowActionKey) => invokeIpc(IPC_CHANNELS.WINDOW_ACTION, action),
   getInitialUiState: (): DesktopUiSessionState =>
     ipcRenderer.sendSync(UI_STATE_GET_SYNC_EVENT) as DesktopUiSessionState,
   saveUiState: (patch: DesktopUiSessionPatch) =>
@@ -282,6 +334,27 @@ const api = {
     ipcRenderer.on(WINDOW_RESET_LAYOUT_EVENT, listener);
     return () => {
       ipcRenderer.removeListener(WINDOW_RESET_LAYOUT_EVENT, listener);
+    };
+  },
+  onNavigateTab: (callback: (tab: DesktopTabId) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, tab: DesktopTabId) => {
+      callback(tab);
+    };
+    ipcRenderer.on(WINDOW_NAVIGATE_TAB_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(WINDOW_NAVIGATE_TAB_EVENT, listener);
+    };
+  },
+  openMainWorkbench: (payload?: TrayOpenMainPayload) =>
+    invokeIpc(IPC_CHANNELS.TRAY_OPEN_MAIN, payload),
+  hideTrayWindow: () => invokeIpc(IPC_CHANNELS.TRAY_HIDE),
+  onTrayJump: (callback: (payload: TrayOpenMainPayload) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: TrayOpenMainPayload) => {
+      callback(payload || {});
+    };
+    ipcRenderer.on(WINDOW_TRAY_JUMP_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(WINDOW_TRAY_JUMP_EVENT, listener);
     };
   },
   pickFiles: () => invokeIpc(IPC_CHANNELS.DIALOG_PICK_FILES),

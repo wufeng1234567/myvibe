@@ -1,143 +1,26 @@
 <template>
   <div class="window-frame">
-    <!-- 自定义 38px 顶部标题栏：Electron 下保留桌面中文菜单与右控区避让，纯浏览器下铺满展示 -->
-    <header class="titlebar" :class="{ 'is-browser': !isElectron }">
-      <template v-if="isElectron">
-        <div class="titlebar-menus">
-          <button type="button" class="titlebar-menu-btn" @click="openMenu('app', $event)">应用</button>
-          <button type="button" class="titlebar-menu-btn" @click="openMenu('edit', $event)">编辑</button>
-          <button type="button" class="titlebar-menu-btn" @click="openMenu('view', $event)">视图</button>
-          <button
-            type="button"
-            class="titlebar-menu-btn"
-            data-tip="恢复侧边栏与分栏默认宽度 (Ctrl+Shift+0)"
-            @click="handleResetLayout"
-          >
-            默认比例
-          </button>
-        </div>
-        <span class="titlebar-sep" aria-hidden="true" />
-      </template>
-      <template v-else>
-        <div class="titlebar-menus">
-          <button
-            type="button"
-            class="titlebar-menu-btn"
-            data-tip="恢复侧边栏与分栏默认宽度 (Ctrl+Shift+0)"
-            @click="handleResetLayout"
-          >
-            默认比例
-          </button>
-        </div>
-        <span class="titlebar-sep" aria-hidden="true" />
-      </template>
-      <div class="breadcrumb">
-        <span class="breadcrumb-muted">拾叶 · MyVibe</span>
-        <span class="breadcrumb-muted">/</span>
-        <span>{{ currentTabLabel }}</span>
-      </div>
-      <button
-        v-if="personaErrorActive"
-        type="button"
-        class="titlebar-persona-warn"
-        data-tip="点击查看画像提炼异常原因"
-        @click="activeTab = 'persona'"
-      >
-        <LineIcon name="alert" :size="12" />
-        <span>画像提炼异常</span>
-      </button>
-      <button
-        type="button"
-        class="titlebar-search-btn"
-        :class="{ 'is-electron-end': isElectron }"
-        title="全局搜索文件、笔记与代码轮子 (Ctrl+K)"
-        @click="globalSearchOpen = true"
-      >
-        <LineIcon name="search" :size="13" />
-        <span>全局搜索</span>
-        <kbd class="titlebar-kbd">Ctrl K</kbd>
-      </button>
-      <span v-if="!isElectron" class="env-pill">浏览器实时调试模式</span>
-    </header>
+    <!-- 42px 极简一体化顶栏：4 核心页签直达 +「更多」管控收纳 + 弹性拖拽留白 +「设置」下拉 -->
+    <AppTopNav
+      :active-tab="activeTab"
+      :is-electron="isElectron"
+      :version="status?.version"
+      :persona-count="personaBadgeCount"
+      :persona-error="personaErrorActive"
+      :agents-count="agentInstalledCount"
+      :ai-count="gatewayModelCount"
+      :overlay-open="globalSearchOpen"
+      @select-tab="activeTab = $event"
+      @open-search="globalSearchOpen = true"
+      @reset-layout="handleResetLayout"
+      @notify="showToast"
+    />
 
-    <div
-      ref="shellRef"
-      class="app-shell"
-      :class="{ 'is-collapsed': collapsed, 'is-resizing': isResizing }"
-      :style="{ '--sidebar-width': `${sidebarWidth}px` }"
-    >
-      <!-- 侧边栏严格遵守 prefs/admin-sidebar：仅顶部品牌区触发折叠，展开态支持高性能拖拽拉伸，收起态锁死禁拖 -->
-      <aside class="sidebar" @transitionend="onSidebarTransitionEnd">
-        <div
-          class="sidebar-brand"
-          role="button"
-          tabindex="0"
-          :title="collapsed ? '展开侧边栏（拾叶 · MyVibe）' : '收起侧边栏'"
-          @click="toggleCollapse"
-          @keydown.enter.prevent="toggleCollapse"
-          @keydown.space.prevent="toggleCollapse"
-        >
-          <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 256 256" width="30" height="30" fill="none">
-              <rect x="6" y="6" width="244" height="244" rx="64" fill="#161D29" stroke="#3A4350" stroke-width="6" />
-              <path
-                d="M66 190 C66 108 118 62 191 61 C191 138 142 189 66 190 Z"
-                stroke="#FFFFFF"
-                stroke-width="18"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M70 186 C106 146 140 118 180 94"
-                stroke="#FFFFFF"
-                stroke-width="18"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <circle cx="181" cy="182" r="20" fill="#FFFFFF" />
-            </svg>
-          </div>
-          <div class="brand-text">
-            <div class="brand-title-row">
-              <span class="brand-title">拾叶</span>
-              <span class="brand-tag">MYVIBE</span>
-            </div>
-            <div class="brand-sub">{{ status?.version ? `v${status.version}` : '' }}</div>
-          </div>
-        </div>
-
-        <nav class="sidebar-nav">
-          <button
-            v-for="tab in navTabs"
-            :key="tab.id"
-            class="nav-item"
-            :class="{ active: activeTab === tab.id }"
-            :title="collapsed ? tab.label : ''"
-            @click="activeTab = tab.id"
-          >
-            <span class="nav-icon"><LineIcon :name="tab.icon" :size="16" /></span>
-            <span class="nav-label">{{ tab.label }}</span>
-            <span v-if="tab.count !== null" class="nav-badge">{{ tab.count }}</span>
-          </button>
-        </nav>
-      </aside>
-
-      <!-- 高性能手动拖拽拉伸热区（仅展开态可用；收起态锁定窄栏禁止拖拽） -->
-      <div
-        v-if="!collapsed"
-        class="sidebar-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="拖拽调整侧边栏宽度"
-        title="拖拽调整侧边栏宽度（双击恢复默认）"
-        @pointerdown="onResizeStart"
-        @dblclick="resetSidebarWidth"
-      />
-
+    <div class="app-shell">
       <main class="main-area">
         <section class="workspace-body" @click="bindMarkdownImageLightbox">
-          <!-- 7 个主页面常驻缓存：切页保留滚动/筛选/编辑态，跳转仍经 props 的 seq 驱动 -->
-          <KeepAlive :max="7">
+          <!-- 8 个主页面常驻缓存：切页保留滚动/筛选/编辑态，跳转仍经 props 的 seq 驱动 -->
+          <KeepAlive :max="8">
             <VaultView
               v-if="activeTab === 'vault'"
               key="vault"
@@ -145,6 +28,7 @@
               @refresh-status="refreshStatus"
               @notify="showToast"
               @draft-note="onDraftNoteFromVault"
+              @practice-from-vault="onJumpPracticeFromVault"
             />
             <BricksView
               v-else-if="activeTab === 'bricks'"
@@ -164,6 +48,16 @@
               @refresh-status="refreshStatus"
               @notify="showToast"
               @jump-brick="onJumpBrick"
+            />
+            <PracticeView
+              v-else-if="activeTab === 'practice'"
+              key="practice"
+              :focus-jump="practiceJump"
+              @refresh-status="refreshStatus"
+              @notify="showToast"
+              @jump-vault="onJumpVault"
+              @jump-note="onJumpNote"
+              @jump-ai="activeTab = 'ai'"
             />
             <PersonaView
               v-else-if="activeTab === 'persona'"
@@ -231,41 +125,34 @@
 <script setup lang="ts">
 /**
  * 拾叶 · MyVibe 主布局壳：
- * - 自适应桌面 Electron 标题栏与纯浏览器调试视图
- * - 侧边栏严格遵守 prefs/admin-sidebar（顶部 Logo 折叠、展开态 rAF 拉伸、收起态锁定禁拖）
+ * - 自适应桌面 Electron 无边框顶栏与纯浏览器调试视图
+ * - 全局主导航收敛至顶部 `AppTopNav`（无常驻左侧边栏，释放全宽内容视口）
  */
 import type { GatewayCatalogResult, PersonaOverview, ProjectRuleFileKey, WorkbenchStatus } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { AppMenuKey } from "../../shared/ipcContract.js";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AiGatewayView from "./components/AiGatewayView.vue";
 import AgentRulesView from "./components/AgentRulesView.vue";
 import BricksView from "./components/BricksView.vue";
+import AppTopNav from "./components/common/AppTopNav.vue";
 import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ImageLightbox from "./components/common/ImageLightbox.vue";
 import ExportView from "./components/ExportView.vue";
-import LineIcon from "./components/icons/LineIcon.vue";
 import NotesView from "./components/NotesView.vue";
 import PersonaView from "./components/PersonaView.vue";
+import PracticeView from "./components/PracticeView.vue";
 import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
 import { resetAllLayoutProportions } from "./components/common/useResizablePane.js";
-import { useResizableSidebar } from "./composables/useResizableSidebar.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
-import type { LineIconName } from "./utils/i18nLabels.js";
 import { bindMarkdownImageLightbox, closeGlobalLightbox } from "./utils/lightboxBus.js";
 import { mountGlobalMicroTip } from "./utils/microTip.js";
 import { getUiSessionState, patchUiSessionState } from "./utils/uiSessionStore.js";
 import {
-  getCachedGatewayCatalog,
-  getCachedPersonaOverview,
-  getCachedStatus,
-  warmAllProjectRules,
-  warmGatewayCatalog,
-  warmPersonaOverview,
-  warmWorkbenchStatus
+  getCachedGatewayCatalog, getCachedPersonaOverview, getCachedStatus,
+  warmAllProjectRules, warmGatewayCatalog, warmPersonaOverview, warmWorkbenchStatus
 } from "./utils/workbenchSwrStore.js";
 
-type TabId = "vault" | "bricks" | "notes" | "persona" | "agents" | "ai" | "export";
+type TabId = "vault" | "bricks" | "notes" | "practice" | "persona" | "agents" | "ai" | "export";
 
 function gatewayCountOf(cat: GatewayCatalogResult | null): number | null {
   return cat?.ok ? cat.totalCount : null;
@@ -285,21 +172,14 @@ const isElectron = window.myvibe.isElectron !== false;
 if (typeof document !== "undefined") {
   document.documentElement.classList.toggle("is-electron", isElectron);
 }
-const VALID_TAB_IDS = new Set<TabId>(["vault", "bricks", "notes", "persona", "agents", "ai", "export"]);
+const VALID_TAB_IDS = new Set<TabId>([
+  "vault", "bricks", "notes", "practice", "persona", "agents", "ai", "export"
+]);
 const storedTab = getUiSessionState().activeTab;
 const activeTab = ref<TabId>(storedTab && VALID_TAB_IDS.has(storedTab) ? storedTab : "vault");
 watch(activeTab, (nextTab) => {
   patchUiSessionState({ activeTab: nextTab });
 });
-const {
-  shellRef,
-  collapsed,
-  isResizing,
-  sidebarWidth,
-  toggleCollapse,
-  onResizeStart,
-  resetSidebarWidth
-} = useResizableSidebar();
 // 冷启动先读 SWR 缓存首帧直出（版本号/计数），避免假版本号与空徽标闪烁
 const initialCachedPersona = getCachedPersonaOverview();
 const status = ref<WorkbenchStatus | null>(getCachedStatus());
@@ -312,6 +192,7 @@ const noteJumpSeq = ref(0);
 const noteDraftSeed = ref<(NoteDraftSeed & { seq: number }) | null>(null);
 const brickTargetId = ref<string | null>(null);
 const brickJumpSeq = ref(0);
+const practiceJump = ref<{ vaultId?: string; vaultTitle?: string; openGenerateModal?: boolean; seq: number } | null>(null);
 const personaJump = ref<{ itemId: string; tab: "rules" | "candidates"; seq: number } | null>(null);
 const agentTargetId = ref<string | null>(null);
 const agentJumpSeq = ref(0);
@@ -332,34 +213,8 @@ let toastTimer: number | undefined;
 let stopPersonaListener: (() => void) | undefined;
 let stopMicroTip: (() => void) | undefined;
 let stopLayoutResetListener: (() => void) | undefined;
-
-const navTabs = computed<Array<{ id: TabId; icon: LineIconName; label: string; count: number | null }>>(() => [
-  { id: "vault", icon: "folder", label: "文件台", count: status.value?.totalVaultFiles ?? 0 },
-  { id: "bricks", icon: "blocks", label: "代码轮子", count: status.value?.totalBricks ?? 0 },
-  { id: "notes", icon: "book", label: "经验笔记", count: status.value?.totalNotes ?? 0 },
-  { id: "persona", icon: "user", label: "开发画像", count: personaBadgeCount.value },
-  { id: "agents", icon: "terminal", label: "Agent 规则", count: agentInstalledCount.value },
-  { id: "ai", icon: "sparkles", label: "模型网关", count: gatewayModelCount.value },
-  { id: "export", icon: "shield", label: "备份与安检", count: null }
-]);
-
-const currentTabLabel = computed(
-  () => navTabs.value.find((t) => t.id === activeTab.value)?.label || "文件台"
-);
-
-function onSidebarTransitionEnd(e: TransitionEvent) {
-  if (e.propertyName === "width") {
-    window.dispatchEvent(new Event("resize"));
-  }
-}
-
-function openMenu(menuKey: AppMenuKey, event: MouseEvent) {
-  const el = event.currentTarget as HTMLElement | null;
-  const rect = el?.getBoundingClientRect();
-  void runWithErrorToast(showToast, () =>
-    window.myvibe.popupMenu(menuKey, rect ? rect.left : undefined, rect ? rect.bottom + 4 : undefined)
-  );
-}
+let stopNavigateTabListener: (() => void) | undefined;
+let stopTrayJumpListener: (() => void) | undefined;
 
 function showToast(msg: string, isError = false) {
   toast.value = msg;
@@ -380,7 +235,7 @@ async function refreshStatus() {
       if (count !== null) gatewayModelCount.value = count;
     })
     .catch(() => {});
-  void warmPersonaOverview()
+  void warmPersonaOverview({ forceRefresh: true })
     .then((ov) => {
       personaErrorActive.value = personaErrorOf(ov);
       personaBadgeCount.value = personaBadgeOf(ov);
@@ -456,14 +311,26 @@ function onDraftNoteFromVault(seed: NoteDraftSeed) {
   activeTab.value = "notes";
 }
 
+function onJumpPracticeFromVault(payload: { vaultId: string; vaultTitle: string }) {
+  practiceJump.value = {
+    vaultId: payload.vaultId,
+    vaultTitle: payload.vaultTitle,
+    openGenerateModal: true,
+    seq: ++jumpSeq
+  };
+  activeTab.value = "practice";
+}
+
 function handleResetLayout() {
   resetAllLayoutProportions();
   showToast("已恢复默认分栏比例");
 }
 
 function onGlobalKeyDown(e: KeyboardEvent) {
+  if (e.isComposing) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
+    if (document.querySelector('[data-practice-generating="true"]')) return;
     globalSearchOpen.value = !globalSearchOpen.value;
     return;
   }
@@ -489,6 +356,25 @@ onMounted(() => {
   stopLayoutResetListener = window.myvibe.onLayoutReset?.(() => {
     handleResetLayout();
   });
+  stopNavigateTabListener = window.myvibe.onNavigateTab?.((tab) => {
+    if (VALID_TAB_IDS.has(tab)) {
+      activeTab.value = tab;
+    }
+  });
+  stopTrayJumpListener = window.myvibe.onTrayJump?.((payload) => {
+    if (payload.vaultId) {
+      onJumpVault({ id: payload.vaultId });
+    } else if (payload.noteId) {
+      onJumpNote(payload.noteId);
+    } else if (payload.brickId) {
+      onJumpBrick(payload.brickId);
+    } else if (payload.tab && VALID_TAB_IDS.has(payload.tab)) {
+      activeTab.value = payload.tab;
+    }
+    if (payload.openGlobalSearch) {
+      globalSearchOpen.value = true;
+    }
+  });
   void refreshStatus();
 });
 
@@ -497,6 +383,8 @@ onBeforeUnmount(() => {
   stopMicroTip?.();
   stopPersonaListener?.();
   stopLayoutResetListener?.();
+  stopNavigateTabListener?.();
+  stopTrayJumpListener?.();
   if (toastTimer) window.clearTimeout(toastTimer);
 });
 </script>

@@ -9,13 +9,21 @@
   "include": [
     "src/shared/ipcContract.ts",
     "src/shared/agentIcons.ts",
+    "src/shared/trayBounds.ts",
     "src/shared/uiSessionState.ts",
     "src/renderer/src/utils/agentBrandMarks.ts",
     "src/renderer/src/utils/highlight.ts",
+    "src/renderer/src/utils/floatingResizeMath.ts",
+    "src/renderer/src/utils/tsSyntaxHighlight.ts",
+    "src/renderer/src/utils/codeIndentFormatter.ts",
+    "src/renderer/src/utils/codeCompletionEngine.ts",
+    "src/renderer/src/utils/bracketMatcher.ts",
     "src/renderer/src/components/common/facetFilterTypes.ts",
     "src/renderer/src/components/vault/vaultTreeTypes.ts",
     "src/renderer/src/components/vault/vaultTreeBuilder.ts",
     "src/renderer/src/components/vault/vaultTransferRules.ts",
+    "src/renderer/src/components/practice/practiceAsyncGuard.ts",
+    "src/renderer/src/components/practice/practiceGenerateHelpers.ts",
     "test/**/*.ts"
   ]
 }

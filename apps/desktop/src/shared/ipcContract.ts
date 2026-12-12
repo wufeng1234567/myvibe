@@ -59,10 +59,24 @@ import type {
   VaultMultimodalMode,
   VaultSearchHit,
   VaultSubKind,
+  VaultTargetFolder,
   WatchedVaultFolder,
   WorkbenchStatus
 } from "@myvibe/core";
-import type { DesktopUiSessionPatch, DesktopUiSessionState } from "./uiSessionState.js";
+import {
+  PRACTICE_GEN_PROGRESS_EVENT,
+  PRACTICE_IPC_CHANNELS,
+  type PracticeIpcContract
+} from "./practiceIpcContract.js";
+import type { DesktopTabId, DesktopUiSessionPatch, DesktopUiSessionState } from "./uiSessionState.js";
+
+export interface TrayOpenMainPayload {
+  tab?: DesktopTabId;
+  vaultId?: string;
+  noteId?: string;
+  brickId?: string;
+  openGlobalSearch?: boolean;
+}
 
 export const IPC_CHANNELS = {
   STATUS_GET: "status:get",
@@ -93,6 +107,7 @@ export const IPC_CHANNELS = {
   FOLDERS_LIST: "folders:list",
   FOLDERS_CREATE: "folders:create",
   FOLDERS_DELETE: "folders:delete",
+  FOLDERS_RESOLVE_PATH: "folders:resolvePath",
   WATCHED_FOLDERS_LIST: "watchedFolders:list",
   WATCHED_FOLDERS_REMOVE: "watchedFolders:remove",
   AI_GET_CONFIG: "ai:getConfig",
@@ -166,20 +181,42 @@ export const IPC_CHANNELS = {
   SHELL_OPEN_DIR: "shell:openDir",
   SHELL_OPEN_DATA_DIR: "shell:openDataDir",
   WINDOW_POPUP_MENU: "window:popupMenu",
+  WINDOW_ACTION: "window:action",
+  TRAY_OPEN_MAIN: "tray:openMain",
+  TRAY_HIDE: "tray:hide",
   UI_STATE_GET: "uiState:get",
   UI_STATE_SAVE: "uiState:save",
+  ...PRACTICE_IPC_CHANNELS,
   DIALOG_PICK_FILES: "dialog:pickFiles",
   DIALOG_PICK_DIRECTORY: "dialog:pickDirectory"
 } as const;
+
+export { PRACTICE_GEN_PROGRESS_EVENT };
 
 export const VAULT_AUTO_SYNCED_EVENT = "vault:autoSynced";
 export const PERSONA_UPDATED_EVENT = "persona:updated";
 export const PERSONA_REFLECT_PROGRESS_EVENT = "persona:reflectProgress";
 export const WINDOW_RESET_LAYOUT_EVENT = "window:reset-layout";
+export const WINDOW_NAVIGATE_TAB_EVENT = "window:navigate-tab";
+export const WINDOW_TRAY_JUMP_EVENT = "window:tray-jump";
 export const UI_STATE_GET_SYNC_EVENT = "uiState:getSync";
 export const UI_STATE_SAVE_SYNC_EVENT = "uiState:saveSync";
 
 export type AppMenuKey = "app" | "edit" | "view";
+export type WindowActionKey =
+  | "getZoom"
+  | "zoomIn"
+  | "zoomOut"
+  | "resetZoom"
+  | "reload"
+  | "toggleDevTools"
+  | "hideToTray"
+  | "quit";
+
+export interface WindowActionResult {
+  ok: boolean;
+  zoomPercent: number;
+}
 
 export interface PathInspectionSummary {
   fileCount: number;
@@ -235,7 +272,7 @@ export interface CreatedFolder {
   dirPath: string;
 }
 
-export interface IpcContract {
+export interface IpcContract extends PracticeIpcContract {
   [IPC_CHANNELS.STATUS_GET]: {
     args: [];
     result: WorkbenchStatus;
@@ -370,6 +407,10 @@ export interface IpcContract {
   [IPC_CHANNELS.FOLDERS_DELETE]: {
     args: [key: string];
     result: { deleted: boolean; removedCount: number };
+  };
+  [IPC_CHANNELS.FOLDERS_RESOLVE_PATH]: {
+    args: [target: VaultTargetFolder];
+    result: string;
   };
   [IPC_CHANNELS.WATCHED_FOLDERS_LIST]: {
     args: [];
@@ -660,7 +701,7 @@ export interface IpcContract {
     result: boolean;
   };
   [IPC_CHANNELS.SHELL_OPEN_DIR]: {
-    args: [dirPath: string];
+    args: [target: string | VaultTargetFolder];
     result: boolean;
   };
   [IPC_CHANNELS.SHELL_OPEN_DATA_DIR]: {
@@ -669,6 +710,18 @@ export interface IpcContract {
   };
   [IPC_CHANNELS.WINDOW_POPUP_MENU]: {
     args: [menuKey: AppMenuKey, x?: number, y?: number];
+    result: boolean;
+  };
+  [IPC_CHANNELS.WINDOW_ACTION]: {
+    args: [action: WindowActionKey];
+    result: WindowActionResult;
+  };
+  [IPC_CHANNELS.TRAY_OPEN_MAIN]: {
+    args: [payload?: TrayOpenMainPayload];
+    result: boolean;
+  };
+  [IPC_CHANNELS.TRAY_HIDE]: {
+    args: [];
     result: boolean;
   };
   [IPC_CHANNELS.UI_STATE_GET]: {

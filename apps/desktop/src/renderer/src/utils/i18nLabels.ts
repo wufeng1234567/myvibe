@@ -10,6 +10,7 @@ export type LineIconName =
   | "folder-plus"
   | "blocks"
   | "book"
+  | "code"
   | "shield"
   | "search"
   | "refresh"
@@ -51,7 +52,8 @@ export type LineIconName =
   | "history"
   | "git-branch"
   | "columns"
-  | "pin";
+  | "pin"
+  | "settings";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
   ready: "已索引",

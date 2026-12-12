@@ -188,4 +188,113 @@ describe("desktop cross-restart UI session state", () => {
     const loaded = readDesktopUiStateFromDisk(root);
     assert.deepEqual(loaded, target);
   });
+
+  it("sanitizes and merges practice tab and PracticeUiSessionState bounds", () => {
+    const longQuery = "q".repeat(260);
+    const longModel = "m".repeat(200);
+    const sanitized = sanitizeUiSessionState({
+      activeTab: "practice",
+      practice: {
+        selectedProblemId: "  two-sum-practice  ",
+        category: "ts_basics",
+        difficulty: "impossible",
+        sourceType: "ai_generated",
+        statusFilter: "bogus",
+        searchQuery: longQuery,
+        detailTab: "submissions",
+        timerDurationMin: 999,
+        listCollapsed: "yes",
+        problemDrawerOpen: false,
+        problemDrawerMode: "modal",
+        editorFullscreen: "true",
+        lastGenDifficulty: "hard",
+        lastGenCount: 0,
+        lastGenModel: longModel,
+        workspaceMode: "scratchpad"
+      }
+    });
+
+    assert.equal(sanitized.activeTab, "practice");
+    assert.deepEqual(sanitized.practice, {
+      selectedProblemId: "two-sum-practice",
+      category: "ts_basics",
+      sourceType: "ai_generated",
+      searchQuery: "q".repeat(200),
+      detailTab: "submissions",
+      timerDurationMin: 180,
+      problemDrawerOpen: false,
+      lastGenDifficulty: "hard",
+      lastGenCount: 1,
+      lastGenModel: "m".repeat(160),
+      workspaceMode: "scratchpad"
+    });
+
+    // 校验下限与枚举兜底
+    const lowerBounded = sanitizeUiSessionState({
+      practice: {
+        selectedProblemId: "   ",
+        category: "invalid",
+        difficulty: "medium",
+        sourceType: "bad",
+        statusFilter: "blind_mastered",
+        detailTab: "invalid",
+        timerDurationMin: -10,
+        listCollapsed: true,
+        problemDrawerOpen: "yes",
+        problemDrawerMode: "docked",
+        editorFullscreen: true,
+        lastGenDifficulty: "invalid",
+        lastGenCount: 99,
+        workspaceMode: "playground"
+      }
+    });
+    assert.deepEqual(lowerBounded.practice, {
+      selectedProblemId: null,
+      difficulty: "medium",
+      statusFilter: "blind_mastered",
+      timerDurationMin: 0,
+      listCollapsed: true,
+      problemDrawerMode: "docked",
+      editorFullscreen: true,
+      lastGenCount: 3
+    });
+
+    // 增量合并保留已有 practice 字段并支持清空选中题号
+    let merged = mergeUiSessionState(createEmptyUiSessionState(), {
+      activeTab: "practice",
+      practice: {
+        selectedProblemId: "debounce-practice",
+        category: "node_engineering",
+        timerDurationMin: 45,
+        listCollapsed: false,
+        problemDrawerOpen: true,
+        problemDrawerMode: "floating",
+        editorFullscreen: false
+      }
+    });
+    merged = mergeUiSessionState(merged, {
+      practice: {
+        selectedProblemId: null,
+        detailTab: "solution",
+        problemDrawerOpen: false,
+        problemDrawerMode: "docked",
+        editorFullscreen: true,
+        lastGenCount: 2,
+        workspaceMode: "scratchpad"
+      }
+    });
+    assert.equal(merged.activeTab, "practice");
+    assert.deepEqual(merged.practice, {
+      selectedProblemId: null,
+      category: "node_engineering",
+      timerDurationMin: 45,
+      listCollapsed: false,
+      problemDrawerOpen: false,
+      problemDrawerMode: "docked",
+      editorFullscreen: true,
+      detailTab: "solution",
+      lastGenCount: 2,
+      workspaceMode: "scratchpad"
+    });
+  });
 });

@@ -3,7 +3,7 @@ import { defineConfig } from "electron-vite";
 import path from "node:path";
 import { myvibeDevApiPlugin } from "./src/shared/devApiPlugin.js";
 
-const MAIN_EXTERNAL = [/^node:/, "electron", "@myvibe/core", "mammoth", "unpdf", "htmlparser2", "domutils", "zod"];
+const MAIN_EXTERNAL = [/^node:/, "electron", "@myvibe/core", "mammoth", "unpdf", "htmlparser2", "domutils", "zod", "typescript"];
 
 export default defineConfig({
   main: {
