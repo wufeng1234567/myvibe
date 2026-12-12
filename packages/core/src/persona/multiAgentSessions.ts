@@ -8,9 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { detectWorkspaceStack } from "../bricks/recall.js";
+import { detectWorkspaceStack } from "../bricks/workspaceDetect.js";
 import { ensureDataRepoGitignore } from "../bricks/repoCommon.js";
 import type { MultiAgentSyncReport, PersonaDialogueTurn } from "../schemas/index.js";
+import { normalizePathKey, readTailUtf8, writeFileAtomicSync } from "../utils/fsAtomic.js";
 import {
   cacheFullReplyForTurn,
   cleanUserQueryForTransport,
@@ -87,16 +88,8 @@ function loadCursorStore(root: string): { store: CursorStore; migrated: boolean 
 function saveCursorStore(root: string, store: CursorStore): void {
   ensureDataRepoGitignore(root);
   const fp = getCursorFilePath(root);
-  fs.mkdirSync(path.dirname(fp), { recursive: true });
   const file: CursorStoreFile = { schemaVersion: CURSOR_SCHEMA_VERSION, entries: store };
-  const tmpPath = `${fp}.${process.pid}.tmp`;
-  fs.writeFileSync(tmpPath, `${JSON.stringify(file, null, 2)}\n`, "utf8");
-  fs.renameSync(tmpPath, fp);
-}
-
-function normalizeCursorKey(fp: string): string {
-  const abs = path.resolve(fp);
-  return process.platform === "win32" ? abs.toLowerCase() : abs;
+  writeFileAtomicSync(fp, `${JSON.stringify(file, null, 2)}\n`);
 }
 
 function shouldSkipRawQuery(text: string): boolean {
@@ -137,22 +130,7 @@ function toIsoTimestamp(raw: unknown, fallbackMs = Date.now()): string {
 }
 
 function readWindowTailUtf8(filePath: string, size: number, maxBytes = TAIL_WINDOW_BYTES): string {
-  if (size <= 0) return "";
-  const start = Math.max(0, size - maxBytes);
-  const len = size - start;
-  const fd = fs.openSync(filePath, "r");
-  try {
-    const buf = Buffer.allocUnsafe(len);
-    const bytesRead = fs.readSync(fd, buf, 0, len, start);
-    let text = buf.subarray(0, bytesRead).toString("utf8");
-    if (start > 0) {
-      const nl = text.indexOf("\n");
-      if (nl >= 0) text = text.slice(nl + 1);
-    }
-    return text;
-  } finally {
-    fs.closeSync(fd);
-  }
+  return readTailUtf8(filePath, maxBytes, size);
 }
 
 function listRecentFiles(
@@ -564,12 +542,12 @@ export function syncLocalAgentSessions(
 
   const isUnchanged = (item: CandidateSessionFile): boolean => {
     if (opts.force) return false;
-    const prev = cursors[normalizeCursorKey(item.filePath)];
+    const prev = cursors[normalizePathKey(item.filePath)];
     return Boolean(prev && prev.mtimeMs === item.mtimeMs && prev.size === item.size);
   };
 
   const updateCursor = (item: CandidateSessionFile): void => {
-    cursors[normalizeCursorKey(item.filePath)] = { mtimeMs: item.mtimeMs, size: item.size };
+    cursors[normalizePathKey(item.filePath)] = { mtimeMs: item.mtimeMs, size: item.size };
     cursorsChanged = true;
   };
 

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { terminateExtractWorker } from "../extractors/workerRunner.js";
+import { migrateLegacyManagedBlobs } from "../vault/managedPaths.js";
 
 const DB_FILENAME = "myvibe.sqlite";
 const CJK_WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
@@ -15,7 +16,7 @@ const MAX_FTS_INPUT_CHARS = 120_000;
 const MAX_FTS_TOKENS = 40_000;
 
 /** 当前 SQLite 数据库 Schema 版本号（配合 PRAGMA user_version 与 schema_migrations 审计表做事务升级） */
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 
 interface SchemaMigration {
   version: number;
@@ -213,6 +214,13 @@ const SCHEMA_MIGRATIONS: ReadonlyArray<SchemaMigration> = [
         }
       }
     }
+  },
+  {
+    version: 6,
+    name: "migrate_managed_blobs_to_subdirectories",
+    up: (db, root) => {
+      migrateLegacyManagedBlobs(db, root);
+    }
   }
 ];
 
@@ -346,16 +354,31 @@ function initSchema(db: DatabaseSync, root: string): void {
 
   for (const migration of SCHEMA_MIGRATIONS) {
     if (migration.version <= currentVersion) continue;
-    db.exec("BEGIN IMMEDIATE");
-    try {
+    runInImmediateTransaction(db, () => {
       migration.up(db, root);
       recordStmt.run(migration.version, migration.name, new Date().toISOString());
       db.exec(`PRAGMA user_version = ${migration.version}`);
-      db.exec("COMMIT");
-    } catch (err) {
+    });
+  }
+}
+
+/**
+ * 在 `BEGIN IMMEDIATE` 写锁事务中执行多语句/多表变更；
+ * 若中途发生约束冲突或 SQLite 已自动中止事务，安全兜底 `ROLLBACK` 而不覆盖原始异常。
+ */
+export function runInImmediateTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    try {
       db.exec("ROLLBACK");
-      throw err;
+    } catch {
+      // 若 SQLite 已自动回滚事务，忽略二次 ROLLBACK 报错以保留真实根因异常
     }
+    throw err;
   }
 }
 

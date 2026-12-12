@@ -5,9 +5,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { getDatabase, upsertFtsEntry } from "../db/database.js";
+import { getDatabase, runInImmediateTransaction, upsertFtsEntry } from "../db/database.js";
 import { describeFileType } from "../extractors/fileTypes.js";
 import { extractPptxSlideImageDataUrls } from "../extractors/presentationParser.js";
+import { extractJsonObject } from "../persona/personaReflectPrompt.js";
 import type {
   GatewayContentPart,
   NoteTopic,
@@ -19,7 +20,7 @@ import type {
 } from "../schemas/index.js";
 import { renderPdfPagesAsPngDataUrls } from "../ai/pdfRasterizer.js";
 import { fetchGatewayModels, invokeGatewayChat } from "../ai/magpieGateway.js";
-import { getVaultFileDetail, saveCompanionNote } from "./vaultStore.js";
+import { getVaultFileDetail, saveCompanionNote } from "./vaultCrudAndHealth.js";
 
 const RASTER_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
 const PPTX_VISION_EXTS = new Set([".pptx", ".ppsx", ".potx"]);
@@ -132,26 +133,14 @@ async function buildVisualPartsForAsset(
 }
 
 function parseLooseJsonObject(raw: string): Record<string, unknown> | null {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) return null;
-  const unwrapped = trimmed.replace(/^```(?:json)?\s*/i, "").replace(/```$/i, "").trim();
-  const candidates = [unwrapped];
-  const firstBrace = unwrapped.indexOf("{");
-  const lastBrace = unwrapped.lastIndexOf("}");
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    candidates.push(unwrapped.slice(firstBrace, lastBrace + 1));
+  try {
+    const parsed = extractJsonObject(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
   }
-  for (const cand of candidates) {
-    try {
-      const parsed = JSON.parse(cand) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      // 忽略单次解析失败并尝试下一候选片段
-    }
-  }
-  return null;
 }
 
 function normalizeTagList(raw: unknown, maxCount = 8): string[] {
@@ -296,8 +285,7 @@ export async function analyzeVaultFileWithMultimodal(
       "INSERT INTO extracted_chunks (asset_id, chunk_index, locator, raw_text, token_estimate) VALUES (?, ?, ?, ?, ?)"
     );
 
-    db.exec("BEGIN");
-    try {
+    runInImmediateTransaction(db, () => {
       db.prepare("DELETE FROM extracted_chunks WHERE asset_id = ?").run(asset.id);
       insertStmt.run(asset.id, 0, `多模态解析 (${shortModel})`, cleanContent, tokenEst);
       if (preserveNormalChunks) {
@@ -319,11 +307,7 @@ export async function analyzeVaultFileWithMultimodal(
         companion: detail.companionMarkdown,
         body: ftsBody
       });
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
-    }
+    });
   }
 
   const refreshed = await getVaultFileDetail(root, asset.id);

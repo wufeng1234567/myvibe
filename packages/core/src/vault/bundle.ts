@@ -4,11 +4,13 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { readAllBricks, regenerateCatalog, syncBrickToDb } from "../bricks/bricksStore.js";
+import { readAllBricks, regenerateCatalog, syncBrickToDb } from "../bricks/bricksCore.js";
 import { readAllNotes, regenerateNotesCatalog, syncNoteToDb } from "../bricks/notesStore.js";
-import type { OutboundSecurityReport } from "../schemas/index.js";
+import { collectFilesRecursive } from "../bricks/repoCommon.js";
+import type { BrickMeta, NoteMeta, OutboundSecurityReport } from "../schemas/index.js";
 import { checkOutboundRedLight } from "../security/scanner.js";
-import { listVaultFiles } from "./vaultStore.js";
+import { writeFileAtomicSync } from "../utils/fsAtomic.js";
+import { listVaultFiles } from "./vaultCrudAndHealth.js";
 
 export interface ExportBundleOptions {
   destDir: string;
@@ -147,9 +149,9 @@ export function exportMyVibeBundle(root: string, options: ExportBundleOptions): 
     }
   }
 
-  fs.writeFileSync(
+  writeFileAtomicSync(
     path.join(destDir, "myvibe-bundle.json"),
-    JSON.stringify(
+    `${JSON.stringify(
       {
         format: "myvibe-bundle/v1",
         mode: options.mode,
@@ -159,8 +161,7 @@ export function exportMyVibeBundle(root: string, options: ExportBundleOptions): 
       },
       null,
       2
-    ) + "\n",
-    "utf8"
+    )}\n`
   );
 
   return {
@@ -201,9 +202,12 @@ export function importMyVibeBundle(
         const metaPath = path.join(destBrickDir, "brick.meta.json");
         const mdPath = path.join(destBrickDir, "BRICK.md");
         if (fs.existsSync(metaPath)) {
-          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-          const body = fs.existsSync(mdPath) ? fs.readFileSync(mdPath, "utf8") : "";
-          syncBrickToDb(root, meta, body);
+          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as BrickMeta;
+          const brickMd = fs.existsSync(mdPath) ? fs.readFileSync(mdPath, "utf8") : "";
+          const sourceFiles = collectFilesRecursive(path.join(destBrickDir, "files"));
+          sourceFiles.sort((a, b) => a.path.localeCompare(b.path));
+          const fullBody = [brickMd, ...sourceFiles.map((f) => f.content)].filter(Boolean).join("\n\n");
+          syncBrickToDb(root, meta, fullBody);
           importedBricks += 1;
         }
       }
@@ -223,7 +227,7 @@ export function importMyVibeBundle(
         const metaPath = path.join(destNoteDir, "note.meta.json");
         const mdPath = path.join(destNoteDir, "NOTE.md");
         if (fs.existsSync(metaPath)) {
-          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+          const meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) as NoteMeta;
           const body = fs.existsSync(mdPath) ? fs.readFileSync(mdPath, "utf8") : "";
           syncNoteToDb(root, meta, body);
           importedNotes += 1;

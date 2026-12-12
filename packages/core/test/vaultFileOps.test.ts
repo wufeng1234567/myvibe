@@ -3,20 +3,28 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import {
+  CURRENT_SCHEMA_VERSION,
   closeAllDatabases,
   copyBuffersToVaultFolder,
   copyPathsToVaultFolder,
   copyVaultFileToFolder,
   createVaultCustomFolder,
+  deleteVaultCustomFolder,
+  deleteVaultFile,
+  getBlobsDir,
   getCompanionNote,
   getDatabase,
+  getSchemaVersion,
   getVaultFileDetail,
+  getVaultRelativeImageAsset,
   ingestVaultFile,
   listVaultFiles,
   moveVaultFileToFolder,
   refreshVaultHealth,
   registerWatchedFolder,
+  resolveVaultFolderPath,
   searchVault,
   startVaultFolderWatcher,
   toggleVaultFilePin
@@ -319,5 +327,154 @@ describe("vault physical copy, move & watcher concurrency guards", () => {
     } finally {
       watcher.stop();
     }
+  });
+
+  it("stores managed files in structured subdirectories, resolves relative assets, prunes empty dirs, and authorizes folder resolution", async () => {
+    const root = makeTempDir("myvibe-managed-dirs-");
+    const extSrc = makeTempDir("myvibe-managed-src-");
+
+    const guideSrc = path.join(extSrc, "guide.md");
+    const chartSrc = path.join(extSrc, "chart.png");
+    const dupSrc = path.join(extSrc, "guide.md");
+    fs.writeFileSync(guideSrc, "# Guide\n\n![chart](../images/chart.png)\n", "utf8");
+    fs.writeFileSync(chartSrc, Buffer.from("PNG_MANAGED_CHART"));
+
+    const guide = await ingestVaultFile(root, {
+      sourcePath: guideSrc,
+      sourceMode: "managed",
+      title: "课程库/docs/guide.md"
+    });
+    const chart = await ingestVaultFile(root, {
+      sourcePath: chartSrc,
+      sourceMode: "managed",
+      title: "课程库/images/chart.png"
+    });
+    const dupGuide = await ingestVaultFile(root, {
+      sourcePath: dupSrc,
+      sourceMode: "managed",
+      title: "课程库/docs/guide.md"
+    });
+
+    const blobsRoot = path.resolve(getBlobsDir(root));
+    assert.equal(guide.resolvedPath, path.join(blobsRoot, "课程库", "docs", "guide.md"));
+    assert.equal(chart.resolvedPath, path.join(blobsRoot, "课程库", "images", "chart.png"));
+    assert.equal(dupGuide.resolvedPath, path.join(blobsRoot, "课程库", "docs", "guide (2).md"));
+    assert.equal(fs.existsSync(guide.resolvedPath), true);
+    assert.equal(fs.existsSync(chart.resolvedPath), true);
+    assert.equal(fs.existsSync(dupGuide.resolvedPath), true);
+
+    // 托管子目录内的 Markdown 支持同级与同子树上级相对图片，仍严禁越出 blobs/
+    const relChart = getVaultRelativeImageAsset(root, guide.id, "../images/chart.png");
+    assert.equal(relChart.exists, true);
+    assert.equal(relChart.resolvedPath, fs.realpathSync(chart.resolvedPath));
+    const escaped = getVaultRelativeImageAsset(root, guide.id, "../../../outside.png");
+    assert.equal(escaped.exists, false);
+
+    // 移动文件至新托管子目录应真实搬移磁盘文件并清理变空的旧 docs 目录
+    const moved = await moveVaultFileToFolder(root, {
+      id: dupGuide.id,
+      target: { sourceMode: "managed", dirPath: "归档" }
+    });
+    assert.equal(moved.asset.resolvedPath, path.join(blobsRoot, "归档", "guide.md"));
+    assert.equal(fs.existsSync(moved.asset.resolvedPath), true);
+    assert.equal(fs.existsSync(path.join(blobsRoot, "课程库", "docs", "guide (2).md")), false);
+
+    deleteVaultFile(root, guide.id);
+    assert.equal(fs.existsSync(path.join(blobsRoot, "课程库", "docs")), false);
+
+    // 自定义空托管目录立即在 blobs/ 下创建物理文件夹，可解析打开并在删除后清理空壳
+    const emptyCustom = createVaultCustomFolder(root, { sourceMode: "managed", name: "待整理空目录" });
+    const emptyAbs = path.join(blobsRoot, "待整理空目录");
+    assert.equal(fs.existsSync(emptyAbs), true);
+    assert.equal(
+      resolveVaultFolderPath(root, { sourceMode: "managed", dirPath: "待整理空目录" }),
+      emptyAbs
+    );
+    assert.equal(resolveVaultFolderPath(root, { sourceMode: "managed", dirPath: "" }), blobsRoot);
+    assert.equal(resolveVaultFolderPath(root, { sourceMode: "managed", dirPath: "课程库" }), path.join(blobsRoot, "课程库"));
+    assert.throws(() => resolveVaultFolderPath(root, { sourceMode: "managed", dirPath: "未纳管目录" }), /不存在或未纳入/);
+    assert.throws(() => resolveVaultFolderPath(root, { sourceMode: "managed", dirPath: "../escape" }), /非法/);
+
+    deleteVaultCustomFolder(root, emptyCustom.key);
+    assert.equal(fs.existsSync(emptyAbs), false);
+  });
+
+  it("migrates legacy v5 flat blobs/doc_xxx files into subdirectories and preserves collision ordering", () => {
+    const root = makeTempDir("myvibe-v6-migrate-");
+    const blobsRoot = path.join(root, "blobs");
+    fs.mkdirSync(blobsRoot, { recursive: true });
+
+    const flatImg1 = path.join(blobsRoot, "doc_v5_img1.png");
+    const flatImg2 = path.join(blobsRoot, "doc_v5_img2.png");
+    const flatNestedImg = path.join(blobsRoot, "doc_v5_arch.png");
+    const flatGuide = path.join(blobsRoot, "doc_v5_guide.md");
+    fs.writeFileSync(flatImg1, Buffer.from("ROOT_IMG_1"));
+    fs.writeFileSync(flatImg2, Buffer.from("ROOT_IMG_2"));
+    fs.writeFileSync(flatNestedImg, Buffer.from("NESTED_ARCH"));
+    fs.writeFileSync(flatGuide, "# Legacy\n\n![arch](../images/a.png)\n", "utf8");
+
+    fs.writeFileSync(
+      path.join(root, "vault-folders.json"),
+      JSON.stringify([
+        { key: "managed:待办箱", name: "待办箱", parentKey: "managed:__root", sourceMode: "managed", dirPath: "待办箱" }
+      ]),
+      "utf8"
+    );
+
+    const dbPath = path.join(root, "myvibe.sqlite");
+    const v5Db = new DatabaseSync(dbPath);
+    v5Db.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+      CREATE TABLE assets (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, sub_kind TEXT NOT NULL, title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '', source_mode TEXT NOT NULL DEFAULT 'managed',
+        open_mode TEXT NOT NULL DEFAULT 'inline_edit', file_path TEXT NOT NULL DEFAULT '',
+        ext TEXT NOT NULL DEFAULT '', companion_note_path TEXT, companion_preview TEXT NOT NULL DEFAULT '',
+        has_sensitive_hint INTEGER NOT NULL DEFAULT 0, file_size INTEGER NOT NULL DEFAULT 0,
+        file_mtime_ms INTEGER NOT NULL DEFAULT 0, content_hash TEXT DEFAULT '',
+        index_status TEXT NOT NULL DEFAULT 'ready', index_error TEXT NOT NULL DEFAULT '',
+        pinned INTEGER NOT NULL DEFAULT 0, pinned_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      CREATE TABLE extracted_chunks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id TEXT NOT NULL, chunk_index INTEGER NOT NULL,
+        locator TEXT NOT NULL, raw_text TEXT NOT NULL, token_estimate INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+      CREATE TABLE asset_tags (asset_id TEXT NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY (asset_id, tag_id));
+      CREATE VIRTUAL TABLE fts_assets USING fts5(asset_id UNINDEXED, title_tokens, tags_tokens, companion_tokens, body_tokens);
+      CREATE TABLE watched_folders (
+        dir_path TEXT PRIMARY KEY, tags_json TEXT NOT NULL DEFAULT '[]',
+        recursive INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
+        last_synced_at TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      INSERT INTO assets (id, kind, sub_kind, title, file_path, ext, created_at, updated_at) VALUES
+        ('doc_v5_img1', 'file', 'heavy_doc', 'image.png', 'blobs/doc_v5_img1.png', '.png', '2026-01-01T00:00:01Z', '2026-01-01T00:00:01Z'),
+        ('doc_v5_img2', 'file', 'heavy_doc', 'image.png', 'blobs/doc_v5_img2.png', '.png', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'),
+        ('doc_v5_arch', 'file', 'heavy_doc', 'Node全栈/images/a.png', 'blobs/doc_v5_arch.png', '.png', '2026-01-01T00:00:03Z', '2026-01-01T00:00:03Z'),
+        ('doc_v5_guide', 'file', 'light_text', 'Node全栈/docs/guide.md', 'blobs/doc_v5_guide.md', '.md', '2026-01-01T00:00:04Z', '2026-01-01T00:00:04Z');
+      PRAGMA user_version = 5;
+    `);
+    v5Db.close();
+
+    const upgraded = getDatabase(root);
+    assert.equal(getSchemaVersion(upgraded), CURRENT_SCHEMA_VERSION);
+
+    const byId = new Map(listVaultFiles(root).items.map((x) => [x.id, x]));
+    assert.equal(byId.get("doc_v5_img1")?.resolvedPath, path.join(blobsRoot, "image.png"));
+    assert.equal(byId.get("doc_v5_img2")?.resolvedPath, path.join(blobsRoot, "image (2).png"));
+    assert.equal(byId.get("doc_v5_arch")?.resolvedPath, path.join(blobsRoot, "Node全栈", "images", "a.png"));
+    assert.equal(byId.get("doc_v5_guide")?.resolvedPath, path.join(blobsRoot, "Node全栈", "docs", "guide.md"));
+
+    assert.equal(fs.readFileSync(byId.get("doc_v5_img1")!.resolvedPath).toString(), "ROOT_IMG_1");
+    assert.equal(fs.readFileSync(byId.get("doc_v5_img2")!.resolvedPath).toString(), "ROOT_IMG_2");
+    assert.equal(fs.existsSync(flatImg1), false);
+    assert.equal(fs.existsSync(flatImg2), false);
+    assert.equal(fs.existsSync(flatNestedImg), false);
+    assert.equal(fs.existsSync(flatGuide), false);
+
+    assert.equal(getVaultRelativeImageAsset(root, "doc_v5_guide", "../images/a.png").exists, true);
+    assert.equal(fs.existsSync(path.join(blobsRoot, "待办箱")), true);
+    assert.equal(resolveVaultFolderPath(root, { sourceMode: "managed", dirPath: "Node全栈" }), path.join(blobsRoot, "Node全栈"));
   });
 });

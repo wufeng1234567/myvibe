@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import PDFDocument from "pdfkit";
 import * as XLSX from "xlsx";
+import { validateRelativeFilePath } from "../bricks/repoCommon.js";
 import { buildRar5StoreBuffer, buildZipBuffer } from "../extractors/archiveParser.js";
 import type {
   ArchiveFileEntryInput,
@@ -17,6 +18,7 @@ import type {
   SpreadsheetSheetInput,
   SupportedGenerateFormat
 } from "../schemas/index.js";
+import { isDisallowedSystemOrRootDir, writeFileAtomicSync } from "../utils/fsAtomic.js";
 
 const FORMAT_ALIASES: Record<string, SupportedGenerateFormat> = {
   pdf: "pdf",
@@ -610,13 +612,16 @@ function collectArchiveEntries(
   markdownFallback: string
 ): Array<{ name: string; data: Buffer }> {
   if (!entries || entries.length === 0) {
-    return [{ name: `${defaultTitle}.md`, data: Buffer.from(markdownFallback, "utf8") }];
+    const safeStem =
+      String(defaultTitle || "document")
+        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+        .replace(/[ .]+$/, "")
+        .trim() || "document";
+    return [{ name: validateRelativeFilePath(`${safeStem}.md`), data: Buffer.from(markdownFallback, "utf8") }];
   }
   return entries.map((entry) => {
-    const cleanPath = entry.path.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!cleanPath || cleanPath.includes("..")) {
-      throw new Error(`Invalid archive entry path "${entry.path}".`);
-    }
+    const strippedLeading = String(entry?.path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+    const cleanPath = validateRelativeFilePath(strippedLeading);
     if (entry.sourcePath) {
       const abs = path.resolve(entry.sourcePath);
       return { name: cleanPath, data: fs.readFileSync(abs) };
@@ -625,8 +630,10 @@ function collectArchiveEntries(
   });
 }
 
+const SENSITIVE_OUTPUT_SEGMENTS = new Set([".git", ".ssh", ".gnupg"]);
+
 /**
- * 生成指定格式的文件并写入 `outputPath`（自动创建父目录）。
+ * 生成指定格式的文件并写入 `outputPath`（自动创建父目录，拦截系统核心目录与 `.git`/`.ssh` 敏感路径）。
  */
 export async function generateFormattedFile(payload: GenerateFilePayload): Promise<GenerateFileResult> {
   if (!payload.outputPath || typeof payload.outputPath !== "string") {
@@ -634,6 +641,15 @@ export async function generateFormattedFile(payload: GenerateFilePayload): Promi
   }
 
   const absOut = path.resolve(payload.outputPath);
+  const outDir = path.dirname(absOut);
+  if (isDisallowedSystemOrRootDir(outDir)) {
+    throw new Error(`Disallowed output directory (system or root directory): "${outDir}"`);
+  }
+  const lowerSegments = absOut.split(/[\\/]+/).map((s) => s.toLowerCase());
+  if (lowerSegments.some((seg) => SENSITIVE_OUTPUT_SEGMENTS.has(seg))) {
+    throw new Error(`Disallowed sensitive output path: "${absOut}"`);
+  }
+
   const format = resolveGenerateFormat(absOut, payload.format);
   if (payload.overwrite === false && fs.existsSync(absOut)) {
     throw new Error(`Target file already exists: "${absOut}"`);
@@ -698,7 +714,7 @@ export async function generateFormattedFile(payload: GenerateFilePayload): Promi
     }
   }
 
-  fs.writeFileSync(absOut, outBuf);
+  writeFileAtomicSync(absOut, outBuf);
   return {
     outputPath: absOut,
     format,

@@ -7,7 +7,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { buildFtsMatchQueries, getDatabase, tokenizeForFts } from "../db/database.js";
+import {
+  buildFtsMatchQueries,
+  getDatabase,
+  runInImmediateTransaction,
+  tokenizeForFts
+} from "../db/database.js";
 import type { DialogueHistoryRecord, DialogueSearchHit, PersonaDialogueTurn } from "../schemas/index.js";
 import { redactObservationText } from "./personaConfig.js";
 
@@ -188,14 +193,16 @@ function upsertDialogueRowUnlocked(
   );
 }
 
-/** 幂等写入/更新单轮对话到 SQLite 永久档案与 FTS5 索引（不随反刍队列裁剪） */
+/** 幂等写入/更新单轮对话到 SQLite 永久档案与 FTS5 索引（双表原子事务，不随反刍队列裁剪） */
 export function upsertDialogueHistoryTurn(
   root: string,
   turn: PersonaDialogueTurn,
   opts: { cwd?: string; fullAssistantReply?: string } = {}
 ): void {
   const db = getDatabase(path.resolve(root));
-  upsertDialogueRowUnlocked(db, turn, opts);
+  runInImmediateTransaction(db, () => {
+    upsertDialogueRowUnlocked(db, turn, opts);
+  });
 }
 
 /** 扫描 `persona-streams/*.json` 并幂等回填缺失轮次至 SQLite 对话索引 */
@@ -208,7 +215,7 @@ export function backfillDialogueHistoryFromStreams(root: string): { imported: nu
   const existingRows = db.prepare("SELECT turn_id FROM dialogue_history").all() as Array<{ turn_id: string }>;
   const existingSet = new Set(existingRows.map((r) => r.turn_id));
 
-  let imported = 0;
+  const pendingToInsert: PersonaDialogueTurn[] = [];
   const entries = fs.readdirSync(streamsDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
@@ -224,13 +231,20 @@ export function backfillDialogueHistoryFromStreams(root: string): { imported: nu
     for (const turn of turns) {
       if (!turn || typeof turn.turnId !== "string" || !turn.userQuery?.trim()) continue;
       if (existingSet.has(turn.turnId)) continue;
-      upsertDialogueRowUnlocked(db, turn);
       existingSet.add(turn.turnId);
-      imported += 1;
+      pendingToInsert.push(turn);
     }
   }
 
-  return { imported };
+  if (pendingToInsert.length === 0) return { imported: 0 };
+
+  runInImmediateTransaction(db, () => {
+    for (const turn of pendingToInsert) {
+      upsertDialogueRowUnlocked(db, turn);
+    }
+  });
+
+  return { imported: pendingToInsert.length };
 }
 
 function buildDialogueExcerpt(text: string, terms: string[]): string | null {
@@ -354,7 +368,12 @@ export function searchDialogues(
     runFtsTier(built.andQuery, 1, safeLimit * 2);
   }
 
-  // Tier 2: 多词子串兜底（覆盖文件名、会话 ID、工作区等分词边缘场景，同样要求全部主词元命中）
+  // Tier 1.5: 宽容 2-gram / 下划线 / 驼峰 FTS5 AND（在全表子串扫描之前执行，保障复合词与驼峰命名走索引高优召回）
+  if (candidateMap.size === 0 && built.relaxedAndQuery) {
+    runFtsTier(built.relaxedAndQuery, 1.5, safeLimit * 2);
+  }
+
+  // Tier 2: 多词子串补漏（仅在 FTS 索引命中不足时覆盖文件名、会话 ID、工作区等分词边缘场景）
   const subTerms =
     built.primaryTerms.length > 0 ? built.primaryTerms.slice(0, 8) : [cleanRaw.toLowerCase()];
   if (candidateMap.size < safeLimit && subTerms.length > 0) {
@@ -382,11 +401,6 @@ export function searchDialogues(
     for (const r of subRows) {
       addCandidate({ ...r, tier: 2 });
     }
-  }
-
-  // Tier 1.5: 宽容 2-gram / 下划线 / 驼峰 AND（仅在前序严格阶段零命中时触发）
-  if (candidateMap.size === 0 && built.relaxedAndQuery) {
-    runFtsTier(built.relaxedAndQuery, 1.5, safeLimit * 2);
   }
 
   // Tier 3: OR 兜底（仅在前序阶段全部零命中时触发，多词查询要求至少命中 2 个主词元）
@@ -481,6 +495,19 @@ export function getDialogueHistoryStats(root: string): { totalTurns: number; tot
   };
 }
 
+interface DialogueHistoryDbRow {
+  turn_id: string;
+  session_id: string;
+  source_agent: string | null;
+  workspace_label: string | null;
+  workspace_path: string | null;
+  user_query: string | null;
+  assistant_summary: string | null;
+  mentioned_files_json: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export function listRecentDialogueRecords(root: string, limit = 20): DialogueHistoryRecord[] {
   const db = getDatabase(path.resolve(root));
   const rows = db
@@ -491,7 +518,7 @@ export function listRecentDialogueRecords(root: string, limit = 20): DialogueHis
        ORDER BY created_at DESC
        LIMIT ?`
     )
-    .all(limit) as Array<Record<string, unknown>>;
+    .all(limit) as unknown as DialogueHistoryDbRow[];
   return rows.map((r) => ({
     turnId: String(r.turn_id),
     sessionId: String(r.session_id),

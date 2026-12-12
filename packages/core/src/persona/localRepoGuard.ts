@@ -5,40 +5,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { isDisallowedSystemOrRootDir, normalizePathKey } from "../utils/fsAtomic.js";
 import { listWatchedFolders } from "../vault/vaultFolders.js";
 import { discoverLocalGitRepos } from "./personaSignals.js";
 
 const sessionAuthorizedDirs = new Set<string>();
-
-function normalizeDirKey(dirPath: string): string {
-  const abs = path.resolve(dirPath);
-  return process.platform === "win32" ? abs.toLowerCase() : abs;
-}
-
-function isDisallowedSystemOrRootDir(absDir: string): boolean {
-  const parsed = path.parse(absDir);
-  if (absDir === parsed.root) return true;
-  if (process.platform === "win32") {
-    const winRoot = (process.env.SystemRoot || "C:\\Windows").toLowerCase();
-    const prog = (process.env.ProgramFiles || "C:\\Program Files").toLowerCase();
-    const prog86 = (process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)").toLowerCase();
-    const low = absDir.toLowerCase();
-    if (
-      low === winRoot ||
-      low.startsWith(`${winRoot}${path.sep}`) ||
-      low === prog ||
-      low.startsWith(`${prog}${path.sep}`) ||
-      low === prog86 ||
-      low.startsWith(`${prog86}${path.sep}`)
-    ) {
-      return true;
-    }
-  } else {
-    const blocked = ["/bin", "/sbin", "/usr", "/etc", "/var", "/System", "/Library"];
-    if (blocked.some((b) => absDir === b || absDir.startsWith(`${b}/`))) return true;
-  }
-  return false;
-}
 
 /** 登记当前会话内用户显式选取或确认的项目根目录（仅内存态） */
 export function registerAllowedLocalProjectDir(dirPath: string): void {
@@ -47,7 +18,7 @@ export function registerAllowedLocalProjectDir(dirPath: string): void {
   try {
     const abs = path.resolve(trimmed);
     if (!isDisallowedSystemOrRootDir(abs) && fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
-      sessionAuthorizedDirs.add(normalizeDirKey(abs));
+      sessionAuthorizedDirs.add(normalizePathKey(abs));
     }
   } catch {
     // 忽略无效路径
@@ -68,18 +39,18 @@ export function assertAllowedLocalProjectDir(root: string, rawDir: string): stri
     throw new Error(`项目目录不存在或无法访问：${absDir}`);
   }
 
-  const targetKey = normalizeDirKey(absDir);
+  const targetKey = normalizePathKey(absDir);
   if (sessionAuthorizedDirs.has(targetKey)) return absDir;
 
   const discovered = discoverLocalGitRepos(root);
-  if (discovered.some((r) => normalizeDirKey(r.path) === targetKey)) {
+  if (discovered.some((r) => normalizePathKey(r.path) === targetKey)) {
     return absDir;
   }
 
   const watched = listWatchedFolders(root);
   if (
     watched.some((w) => {
-      const wk = normalizeDirKey(w.dirPath);
+      const wk = normalizePathKey(w.dirPath);
       return targetKey === wk || targetKey.startsWith(`${wk}${path.sep}`);
     })
   ) {

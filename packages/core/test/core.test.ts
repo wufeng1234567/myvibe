@@ -48,6 +48,7 @@ import {
   relocateVaultFile,
   relocateVaultFileSmart,
   buildCompactPersonaPromptBlock,
+  canAttemptAutoReflection,
   compilePersonaPrompt,
   deletePendingDialogueTurn,
   deletePersonaProfileRule,
@@ -55,9 +56,12 @@ import {
   extractLatestTurnFromHookPayload,
   extractTurnsFromTranscriptTail,
   getPersonaAttachmentsDir,
+  getPersonaCircuitCooldownMs,
   getPersonaOverview,
+  getPersonaRuntimeState,
   ingestDialogueTurn,
   isFlashTierModel,
+  isGatewayRecoverablePersonaError,
   isSyntheticSystemQuery,
   listAgentGlobalRuleFiles,
   listPendingDialogueBatches,
@@ -68,6 +72,7 @@ import {
   logPersonaObservation,
   PERSONA_SYNC_BEGIN,
   PERSONA_SYNC_END,
+  probeAndRecoverPersonaGateway,
   promoteCandidateToProfile,
   readAgentGlobalRuleFile,
   readProjectAgentRuleFile,
@@ -1302,7 +1307,7 @@ describe("@myvibe/core v0.1.0", () => {
 
     try {
       clearGatewayCatalogCache();
-      saveAiGatewayConfig(root, { baseUrl: `http://127.0.0.1:${addr.port}/v1`, apiKey: "magpie", timeoutMs: 4000 });
+      saveAiGatewayConfig(root, { baseUrl: `http://127.0.0.1:${addr.port}/v1`, apiKey: "magpie", timeoutMs: 15000 });
       await fetchGatewayModels(root, { forceRefresh: true });
 
       const quotaFail1 = await runPersonaReflection(root, { force: true });
@@ -2403,5 +2408,153 @@ describe("@myvibe/core v0.1.0", () => {
     const again = sanitizeStoredPersonaStreams(root);
     assert.equal(again.removedTurns, 0);
     assert.equal(again.redactedTurns, 0);
+  });
+
+  it("recovers persona circuit automatically when Magpie gateway comes back online", async () => {
+    const root = makeTempDir("myvibe-persona-recover-");
+    savePersonaConfig(root, { enabled: true, mode: "auto", autoReflectThreshold: 2 });
+
+    // 1. 纯函数校验半开熔断退避与可自愈错误码判定
+    assert.equal(isGatewayRecoverablePersonaError("CONNECTION_FAILED"), true);
+    assert.equal(isGatewayRecoverablePersonaError("MODEL_UNAVAILABLE"), true);
+    assert.equal(isGatewayRecoverablePersonaError("AUTH_INVALID"), false);
+
+    const nowMs = Date.parse("2026-12-11T12:00:00.000Z");
+    const connState = {
+      pendingCount: 3,
+      lastReflectedAt: "",
+      lastModelUsed: "",
+      lastLatencyMs: 0,
+      consecutiveFailures: 3,
+      circuitOpen: true,
+      lastErrorCode: "CONNECTION_FAILED" as const,
+      lastErrorMessage: "连接失败",
+      lastErrorAt: new Date(nowMs - 30_000).toISOString(),
+      lastWarnedAt: ""
+    };
+    assert.equal(getPersonaCircuitCooldownMs(connState), 60_000);
+    assert.equal(canAttemptAutoReflection(connState, nowMs), false);
+    assert.equal(canAttemptAutoReflection(connState, nowMs + 40_000), true);
+
+    const authState = {
+      ...connState,
+      lastErrorCode: "AUTH_INVALID" as const,
+      lastErrorAt: new Date(nowMs - 86_400_000).toISOString()
+    };
+    assert.equal(getPersonaCircuitCooldownMs(authState), Number.POSITIVE_INFINITY);
+    assert.equal(canAttemptAutoReflection(authState, nowMs), false);
+
+    // 2. 空队列跳过应标注 skippedReason = "empty_queue"
+    const emptyRes = await runPersonaReflection(root, { force: true });
+    assert.equal(emptyRes.ok, true);
+    assert.equal(emptyRes.skippedReason, "empty_queue");
+
+    // 3. 构造 3 次断连失败触发 circuitOpen=true
+    logPersonaObservation(
+      root,
+      {
+        signalType: "workflow",
+        dimension: "workflow",
+        scene: "测试网关重连",
+        userQuote: "修改后必须跑完整测试再提交",
+        contextSummary: "测试网关熔断自愈",
+        sessionKey: "recover-sess-1"
+      },
+      { triggerBackgroundReflect: false }
+    );
+    saveAiGatewayConfig(root, { baseUrl: "http://127.0.0.1:9/v1", apiKey: "magpie", timeoutMs: 600 });
+    await runPersonaReflection(root, { force: true });
+    await runPersonaReflection(root, { force: true });
+    await runPersonaReflection(root, { force: true });
+    const tripped = getPersonaRuntimeState(root);
+    assert.equal(tripped.circuitOpen, true);
+    assert.equal(tripped.consecutiveFailures, 3);
+    assert.equal(tripped.lastErrorCode, "CONNECTION_FAILED");
+
+    // 4. 网关仍离线时调用探活，不增加 consecutiveFailures 且队列零丢失
+    const offlineProbe = await probeAndRecoverPersonaGateway(root, { timeoutMs: 500 });
+    assert.equal(offlineProbe.probed, true);
+    assert.equal(offlineProbe.gatewayOnline, false);
+    assert.equal(offlineProbe.recoveredFromError, false);
+    assert.equal(offlineProbe.reflectionTriggered, false);
+    assert.equal(offlineProbe.pendingCount, 1);
+    assert.equal(getPersonaRuntimeState(root).consecutiveFailures, 3);
+
+    // 5. 模拟 Magpie 网关重新启动并恢复端口监听，探活应自动解除熔断并消费队列
+    let chatHitCount = 0;
+    const mockMagpie = http.createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            object: "list",
+            data: [{ id: "workbuddy/deepseek-v4.1-flash", display_name: "DeepSeek Flash", modalities: { input: ["text"] } }]
+          })
+        );
+        return;
+      }
+      if (req.method === "POST" && req.url === "/v1/chat/completions") {
+        chatHitCount += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            model: "workbuddy/deepseek-v4.1-flash",
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content: JSON.stringify({
+                    decisions: [
+                      {
+                        action: "PROMOTE_CORE",
+                        dimension: "workflow",
+                        scope: "global",
+                        rule: "修改后必须跑完整测试再提交",
+                        reason: "确认工程习惯"
+                      }
+                    ]
+                  })
+                }
+              }
+            ]
+          })
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockMagpie.listen(0, "127.0.0.1", () => resolve()));
+    const addr = mockMagpie.address();
+    assert.ok(addr && typeof addr === "object");
+
+    try {
+      clearGatewayCatalogCache();
+      saveAiGatewayConfig(root, {
+        baseUrl: `http://127.0.0.1:${addr.port}/v1`,
+        apiKey: "magpie",
+        defaultTextModel: "workbuddy/deepseek-v4.1-flash",
+        timeoutMs: 4000
+      });
+
+      const recovered = await probeAndRecoverPersonaGateway(root, { timeoutMs: 2500 });
+      assert.equal(recovered.probed, true);
+      assert.equal(recovered.gatewayOnline, true);
+      assert.equal(recovered.recoveredFromError, true);
+      assert.equal(recovered.reflectionTriggered, true);
+      assert.equal(recovered.reflectionResult?.ok, true);
+      assert.equal(recovered.pendingCount, 0);
+      assert.equal(recovered.runtime.circuitOpen, false);
+      assert.equal(recovered.runtime.lastErrorCode, "NONE");
+      assert.equal(chatHitCount, 1);
+
+      // 6. 健康且无待提炼积压时应零网络请求短路
+      const idleProbe = await probeAndRecoverPersonaGateway(root);
+      assert.equal(idleProbe.probed, false);
+      assert.equal(idleProbe.reflectionTriggered, false);
+    } finally {
+      await new Promise<void>((resolve) => mockMagpie.close(() => resolve()));
+    }
   });
 });

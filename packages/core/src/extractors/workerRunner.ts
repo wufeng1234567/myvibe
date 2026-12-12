@@ -4,7 +4,9 @@
  * - 重格式（.docx/.pdf/.html）投递到按需创建的 Worker 单例，空闲自动 unref 防止测试/CLI 挂死
  * - 校验证件实例身份，防止旧 Worker 异步退出误伤新 Worker 任务队列
  */
+import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { type ExtractionResult, extractFileText, isHeavyExtractExt } from "./extractText.js";
 
@@ -43,6 +45,9 @@ function getOrCreateWorker(): Worker {
   if (activeWorker) return activeWorker;
 
   const workerUrl = new URL("./extractWorker.js", import.meta.url);
+  if (!fs.existsSync(fileURLToPath(workerUrl))) {
+    throw new Error("Compiled extractWorker.js not present; fallback to inline extraction.");
+  }
   const worker = new Worker(workerUrl);
 
   worker.on("message", (msg: WorkerResponse) => {

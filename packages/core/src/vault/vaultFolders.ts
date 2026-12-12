@@ -8,7 +8,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getDatabase } from "../db/database.js";
-import type { CreatedVaultFolder, SourceMode, WatchedVaultFolder } from "../schemas/index.js";
+import type {
+  CreatedVaultFolder,
+  SourceMode,
+  VaultTargetFolder,
+  WatchedVaultFolder
+} from "../schemas/index.js";
+import { normalizePathKey, writeFileAtomicSync } from "../utils/fsAtomic.js";
+import { normalizeManagedSubDir, resolveManagedSubDirAbsPath } from "./managedPaths.js";
+
+export { normalizePathKey };
 
 const VAULT_FOLDERS_FILENAME = "vault-folders.json";
 
@@ -28,11 +37,6 @@ export function normalizeCandidatePath(raw: string): string {
   }
   if (s.includes("\0")) return "";
   return s;
-}
-
-export function normalizePathKey(p: string): string {
-  const resolved = path.resolve(p);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
 /** 登记外部受监听目录（存在则刷新标签与递归设置） */
@@ -163,10 +167,9 @@ export function createVaultCustomFolder(
       dirPath: target
     };
   } else {
-    const parentV = String(payload.parentDirPath || "")
-      .replace(/\\/g, "/")
-      .replace(/^\/+|\/+$/g, "");
-    const virtual = parentV ? `${parentV}/${name}` : name;
+    const parentV = normalizeManagedSubDir(payload.parentDirPath);
+    const virtual = normalizeManagedSubDir(parentV ? `${parentV}/${name}` : name);
+    fs.mkdirSync(resolveManagedSubDirAbsPath(resolvedRoot, virtual), { recursive: true });
     entry = {
       key: buildCustomFolderKey("managed", virtual),
       name,
@@ -178,7 +181,7 @@ export function createVaultCustomFolder(
 
   if (!list.some((f) => f.key === entry.key)) {
     list.push(entry);
-    fs.writeFileSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(list), "utf8");
+    writeFileAtomicSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(list));
   }
   return entry;
 }
@@ -222,6 +225,21 @@ export function deleteVaultCustomFolder(
       const sub = normDir(f.dirPath);
       return sub === targetSub || sub.startsWith(`${targetSub}/`);
     });
+
+    // 仅清理严格为空的物理托管子目录（深层优先）
+    const orderedDirs = [...toRemove].sort((a, b) => b.dirPath.length - a.dirPath.length);
+    for (const f of orderedDirs) {
+      try {
+        const absDir = resolveManagedSubDirAbsPath(resolvedRoot, f.dirPath);
+        if (fs.existsSync(absDir) && fs.statSync(absDir).isDirectory()) {
+          if (fs.readdirSync(absDir).length === 0) {
+            fs.rmdirSync(absDir);
+          }
+        }
+      } catch {
+        // 物理目录被占用或已有其他文件时，仅移除空文件夹登记条目
+      }
+    }
   } else {
     const normAbs = (p: string) => path.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
     const targetAbsLow = normAbs(target.dirPath);
@@ -258,7 +276,7 @@ export function deleteVaultCustomFolder(
 
   const removeKeys = new Set(toRemove.map((f) => f.key.toLowerCase()));
   const nextList = list.filter((f) => !removeKeys.has(f.key.toLowerCase()));
-  fs.writeFileSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(nextList), "utf8");
+  writeFileAtomicSync(path.join(resolvedRoot, VAULT_FOLDERS_FILENAME), JSON.stringify(nextList));
   return { deleted: toRemove.length > 0, removedCount: toRemove.length };
 }
 
@@ -297,4 +315,62 @@ export function assertAllowedVaultDirectory(root: string, dirPath: string): stri
     }
   }
   throw new Error("仅允许打开已纳入文件台或监听列表的目录");
+}
+
+/**
+ * 解析并校验文件台任意文件夹（托管根目录 / 托管子目录 / 外链目录）的真实磁盘绝对路径：
+ * - 外链目录走 `assertAllowedVaultDirectory` 白名单校验
+ * - 托管目录严格校验在 `<root>/blobs` 内，并在合法且缺失时按需创建物理子目录
+ */
+export function resolveVaultFolderPath(
+  root: string,
+  target: VaultTargetFolder,
+  opts: { ensureManagedExists?: boolean } = {}
+): string {
+  if (target.sourceMode === "linked") {
+    return assertAllowedVaultDirectory(root, String(target.dirPath || ""));
+  }
+
+  const absRoot = path.resolve(root);
+  const cleanSub = normalizeManagedSubDir(target.dirPath);
+  const abs = resolveManagedSubDirAbsPath(absRoot, cleanSub);
+
+  if (!cleanSub) {
+    if (opts.ensureManagedExists) {
+      fs.mkdirSync(abs, { recursive: true });
+    }
+    return abs;
+  }
+
+  if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
+    return abs;
+  }
+
+  const targetLower = cleanSub.toLowerCase();
+  const customMatched = listVaultCustomFolders(absRoot).some((f) => {
+    if (f.sourceMode !== "managed") return false;
+    const subLower = normalizeManagedSubDir(f.dirPath).toLowerCase();
+    return subLower === targetLower || subLower.startsWith(`${targetLower}/`);
+  });
+
+  let hasAssetInFolder = false;
+  if (!customMatched) {
+    const db = getDatabase(absRoot);
+    const escapedSub = targetLower.replace(/[\\%_]/g, "\\$&");
+    const hit = db
+      .prepare(
+        "SELECT 1 AS ok FROM assets WHERE kind = 'file' AND source_mode = 'managed' AND LOWER(title) LIKE ? ESCAPE '\\' LIMIT 1"
+      )
+      .get(`${escapedSub}/%`) as { ok?: number } | undefined;
+    hasAssetInFolder = Boolean(hit?.ok);
+  }
+
+  if (!customMatched && !hasAssetInFolder) {
+    throw new Error(`目标托管文件夹不存在或未纳入文件台：${cleanSub}`);
+  }
+
+  if (opts.ensureManagedExists) {
+    fs.mkdirSync(abs, { recursive: true });
+  }
+  return abs;
 }

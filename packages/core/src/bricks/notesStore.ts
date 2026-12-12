@@ -3,9 +3,15 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { getDatabase, replaceAssetTags, upsertFtsEntry } from "../db/database.js";
+import {
+  getDatabase,
+  replaceAssetTags,
+  runInImmediateTransaction,
+  upsertFtsEntry
+} from "../db/database.js";
 import type { NoteMeta, SensitiveWarning } from "../schemas/index.js";
 import { scanCouplingWarnings, scanSensitivePatterns } from "../security/scanner.js";
+import { writeFileAtomicSync } from "../utils/fsAtomic.js";
 import {
   formatNoteDomainLabel,
   inferNoteDomain,
@@ -254,7 +260,7 @@ export function regenerateNotesCatalog(root: string): void {
   }
 
   lines.push("");
-  fs.writeFileSync(path.join(root, NOTES_CATALOG_NAME), lines.join("\n"), "utf8");
+  writeFileAtomicSync(path.join(root, NOTES_CATALOG_NAME), lines.join("\n"));
 }
 
 export function getNote(root: string, idOrName: string): { meta: NoteMeta; content: string; filePath: string } {
@@ -285,41 +291,44 @@ export function syncNoteToDb(root: string, meta: NoteMeta, bodyText: string): vo
     ...(hydrated.stack || []),
     ...(hydrated.symptoms || [])
   ]);
-  const existing = db.prepare("SELECT created_at FROM assets WHERE id = ?").get(assetId) as
-    | { created_at: string }
-    | undefined;
   const now = hydrated.updatedAt || new Date().toISOString();
 
-  db.prepare(
-    `INSERT INTO assets (
-      id, kind, sub_kind, title, summary, source_mode, open_mode, file_path, ext,
-      companion_note_path, companion_preview, has_sensitive_hint, file_size, file_mtime_ms, content_hash,
-      index_status, created_at, updated_at
-    ) VALUES (?, 'note', ?, ?, ?, 'managed', 'inline_edit', ?, '.md', NULL, '', ?, 0, 0, '', 'ready', ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      sub_kind = excluded.sub_kind,
-      title = excluded.title,
-      summary = excluded.summary,
-      file_path = excluded.file_path,
-      has_sensitive_hint = excluded.has_sensitive_hint,
-      updated_at = excluded.updated_at`
-  ).run(
-    assetId,
-    meta.topic,
-    meta.title || meta.slug,
-    meta.summary || "",
-    relPath,
-    meta.hasSensitiveHint ? 1 : 0,
-    existing?.created_at || now,
-    now
-  );
+  runInImmediateTransaction(db, () => {
+    const existing = db.prepare("SELECT created_at FROM assets WHERE id = ?").get(assetId) as
+      | { created_at: string }
+      | undefined;
 
-  replaceAssetTags(db, assetId, tags);
-  upsertFtsEntry(db, assetId, {
-    title: meta.title || meta.slug,
-    tags,
-    companion: meta.summary || "",
-    body: bodyText
+    db.prepare(
+      `INSERT INTO assets (
+        id, kind, sub_kind, title, summary, source_mode, open_mode, file_path, ext,
+        companion_note_path, companion_preview, has_sensitive_hint, file_size, file_mtime_ms, content_hash,
+        index_status, created_at, updated_at
+      ) VALUES (?, 'note', ?, ?, ?, 'managed', 'inline_edit', ?, '.md', NULL, '', ?, 0, 0, '', 'ready', ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        sub_kind = excluded.sub_kind,
+        title = excluded.title,
+        summary = excluded.summary,
+        file_path = excluded.file_path,
+        has_sensitive_hint = excluded.has_sensitive_hint,
+        updated_at = excluded.updated_at`
+    ).run(
+      assetId,
+      meta.topic,
+      meta.title || meta.slug,
+      meta.summary || "",
+      relPath,
+      meta.hasSensitiveHint ? 1 : 0,
+      existing?.created_at || now,
+      now
+    );
+
+    replaceAssetTags(db, assetId, tags);
+    upsertFtsEntry(db, assetId, {
+      title: meta.title || meta.slug,
+      tags,
+      companion: meta.summary || "",
+      body: bodyText
+    });
   });
 }
 
@@ -360,16 +369,16 @@ export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult
   const {
     id,
     title,
-    aliases = [],
+    aliases,
     topicLabel,
     domain,
     projects,
     summary,
-    stack = [],
-    tags = [],
-    symptoms = [],
-    triggers = [],
-    relatedBricks = [],
+    stack,
+    tags,
+    symptoms,
+    triggers,
+    relatedBricks,
     content,
     append = false,
     commitMessage,
@@ -412,12 +421,17 @@ export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult
   const resolvedTopicLabel =
     topicLabel?.trim() || prevMeta?.topicLabel || DEFAULT_TOPIC_LABELS[topic] || topic;
 
-  const mergeOrReplace = (nextArr: string[], prevArr?: string[]) => {
-    const cleanNext = normalizeStringArray(nextArr);
+  const mergeOrReplace = (nextArr: string[] | undefined, prevArr?: string[]) => {
     if (isAppend) {
-      return normalizeStringArray([...(Array.isArray(prevArr) ? prevArr : []), ...cleanNext]);
+      return normalizeStringArray([
+        ...(Array.isArray(prevArr) ? prevArr : []),
+        ...normalizeStringArray(nextArr || [])
+      ]);
     }
-    return cleanNext.length > 0 ? cleanNext : normalizeStringArray(prevArr || []);
+    if (nextArr !== undefined) {
+      return normalizeStringArray(nextArr);
+    }
+    return normalizeStringArray(prevArr || []);
   };
 
   let finalContent: string;
@@ -479,8 +493,8 @@ export function saveNote(root: string, payload: SaveNotePayload): SaveNoteResult
   };
 
   fs.mkdirSync(noteDir, { recursive: true });
-  fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2) + "\n", "utf8");
-  fs.writeFileSync(noteMdPath, finalContent, "utf8");
+  writeFileAtomicSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
+  writeFileAtomicSync(noteMdPath, finalContent);
 
   syncNoteToDb(root, meta, finalContent);
   regenerateNotesCatalog(root);
@@ -516,8 +530,10 @@ export function deleteNote(
   }
 
   const db = getDatabase(root);
-  db.prepare("DELETE FROM assets WHERE id = ?").run(`note:${id}`);
-  db.prepare("DELETE FROM fts_assets WHERE asset_id = ?").run(`note:${id}`);
+  runInImmediateTransaction(db, () => {
+    db.prepare("DELETE FROM fts_assets WHERE asset_id = ?").run(`note:${id}`);
+    db.prepare("DELETE FROM assets WHERE id = ?").run(`note:${id}`);
+  });
 
   regenerateNotesCatalog(root);
   const gitResult = tryAutoCommit(root, `note: delete ${id}`);

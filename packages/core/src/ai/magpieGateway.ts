@@ -437,15 +437,22 @@ function resolveClosestReasoningLevel(
   };
 
   const start = performance.now();
-  const resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.apiKey || DEFAULT_MAGPIE_API_KEY}`
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(cfg.timeoutMs)
-  });
+  let resp: Response;
+  try {
+    resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.apiKey || DEFAULT_MAGPIE_API_KEY}`
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(cfg.timeoutMs)
+    });
+  } catch (err) {
+    // 网关重启或断连时立即失效旧目录缓存，避免后续探活复用过期快照
+    clearGatewayCatalogCache();
+    throw err;
+  }
 
   if (!resp.ok) {
     const errText = (await resp.text().catch(() => "")).slice(0, 400);

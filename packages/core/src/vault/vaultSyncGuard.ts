@@ -4,7 +4,7 @@
  * - 对内部主动触发的磁盘写入/移动/删除登记短时抑制路径，避免 `fs.watch` 回环触发多余巡检或误报
  */
 import path from "node:path";
-import { normalizePathKey } from "./vaultFolders.js";
+import { normalizePathKey } from "../utils/fsAtomic.js";
 
 const mutationQueues = new Map<string, Promise<void>>();
 const suppressedPathExpiry = new Map<string, number>();

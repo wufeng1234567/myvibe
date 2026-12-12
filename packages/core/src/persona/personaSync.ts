@@ -8,17 +8,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { PersonaRuleSyncReport, PersonaRuleSyncTargetStatus } from "../schemas/index.js";
+import { writeFileAtomicSync } from "../utils/fsAtomic.js";
 import {
   getPersonaConfig,
   registerPersonaConfigSyncHook,
   registerPersonaProfileSyncHooks
 } from "./personaConfig.js";
+import { selectL0CharterBuckets } from "./personaCompiler.js";
 import {
   estimatePersonaTokens,
   getPersonaProfilePath,
-  parseProfileEntries,
-  selectL0CharterBuckets
-} from "./personaFiles.js";
+  parseProfileEntries
+} from "./personaStorage.js";
 
 export const PERSONA_SYNC_BEGIN = "<!-- BEGIN myvibe-persona-l0 -->";
 export const PERSONA_SYNC_END = "<!-- END myvibe-persona-l0 -->";
@@ -221,10 +222,7 @@ export function syncPersonaToRuleFiles(
         continue;
       }
 
-      fs.mkdirSync(path.dirname(target.path), { recursive: true });
-      const tmpPath = `${target.path}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpPath, nextNorm, "utf8");
-      fs.renameSync(tmpPath, target.path);
+      writeFileAtomicSync(target.path, nextNorm);
       results.push({ path: target.path, label: target.label, synced: true, changed: true });
     } catch {
       results.push({ path: target.path, label: target.label, synced: false, changed: false });

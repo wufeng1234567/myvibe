@@ -12,10 +12,35 @@ import type {
   PersonaRuntimeState
 } from "../schemas/index.js";
 import { scanSensitivePatterns } from "../security/scanner.js";
+import { normalizePathKey, writeFileAtomicSync } from "../utils/fsAtomic.js";
 
 const configSyncHooks: Array<(root: string) => void> = [];
 let profileSyncHook: ((root: string) => void) | null = null;
 let profileInspectHook: ((root: string) => PersonaRuleSyncTargetStatus[]) | null = null;
+
+export type ReflectionTriggerCallback = (root: string) => void;
+let backgroundTriggerHandler: ReflectionTriggerCallback | null = null;
+const pendingReflectionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function registerBackgroundReflectionTrigger(cb: ReflectionTriggerCallback): void {
+  backgroundTriggerHandler = cb;
+}
+
+/** 防抖调度后台自动反刍（3.5s 合并窗口 + `unref()` 不阻塞 CLI/Hook 进程正常退出） */
+export function scheduleBackgroundReflection(root: string): void {
+  if (!backgroundTriggerHandler) return;
+  const absRoot = path.resolve(root);
+  const key = normalizePathKey(absRoot);
+  const prev = pendingReflectionTimers.get(key);
+  if (prev) clearTimeout(prev);
+
+  const timer = setTimeout(() => {
+    pendingReflectionTimers.delete(key);
+    backgroundTriggerHandler?.(absRoot);
+  }, 3500);
+  if (typeof timer.unref === "function") timer.unref();
+  pendingReflectionTimers.set(key, timer);
+}
 
 export function registerPersonaConfigSyncHook(fn: (root: string) => void): void {
   if (!configSyncHooks.includes(fn)) configSyncHooks.push(fn);
@@ -50,6 +75,7 @@ const PERSONA_RUNTIME_FILE = "persona-runtime.json";
 const PERSONA_LOCK_FILE = "persona.lock";
 const LOCK_STALE_MS = 8000;
 const SLEEP_BUF = typeof SharedArrayBuffer === "function" ? new Int32Array(new SharedArrayBuffer(4)) : null;
+const heldLockKeys = new Set<string>();
 
 const VALID_MODES = new Set<PersonaCaptureMode>(["auto", "review", "off"]);
 
@@ -62,17 +88,23 @@ export function getPersonaRuntimePath(root: string): string {
 }
 
 /**
- * 跨进程文件互斥锁（`wx` 原子创建 + 过期陈旧锁自动清理），
+ * 跨进程文件互斥锁（`wx` 原子创建 + 过期陈旧锁自动清理 + 同线程可重入 + 超时 fail-closed 报错），
  * 避免多个 IDE 窗口的 MCP / Hook / 桌面端并发读写队列或白盒画像时相互覆盖。
  */
-export function withPersonaLock<T>(root: string, fn: () => T, maxWaitMs = 260): T {
+export function withPersonaLock<T>(root: string, fn: () => T, maxWaitMs = 2500): T {
   const absRoot = path.resolve(root);
+  const lockKey = normalizePathKey(absRoot);
+  if (heldLockKeys.has(lockKey)) {
+    return fn();
+  }
+
   fs.mkdirSync(absRoot, { recursive: true });
   const lockPath = path.join(absRoot, PERSONA_LOCK_FILE);
   let acquired = false;
-  const deadline = Date.now() + maxWaitMs;
+  const safeMaxWait = Math.max(0, maxWaitMs);
+  const deadline = Date.now() + safeMaxWait;
 
-  for (let i = 0; i < 32; i += 1) {
+  while (true) {
     try {
       const fd = fs.openSync(lockPath, "wx");
       try {
@@ -84,7 +116,9 @@ export function withPersonaLock<T>(root: string, fn: () => T, maxWaitMs = 260): 
       break;
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== "EEXIST") break;
+      if (code !== "EEXIST") {
+        throw err;
+      }
       try {
         const st = fs.statSync(lockPath);
         if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
@@ -98,7 +132,7 @@ export function withPersonaLock<T>(root: string, fn: () => T, maxWaitMs = 260): 
       if (Date.now() >= deadline) break;
       if (SLEEP_BUF) {
         try {
-          Atomics.wait(SLEEP_BUF, 0, 0, 8);
+          Atomics.wait(SLEEP_BUF, 0, 0, Math.min(12, Math.max(1, deadline - Date.now())));
         } catch {
           // 忽略中断
         }
@@ -106,15 +140,19 @@ export function withPersonaLock<T>(root: string, fn: () => T, maxWaitMs = 260): 
     }
   }
 
+  if (!acquired) {
+    throw new Error(`开发者画像文件正忙，请稍后重试（获取锁超时 ${safeMaxWait}ms）`);
+  }
+
+  heldLockKeys.add(lockKey);
   try {
     return fn();
   } finally {
-    if (acquired) {
-      try {
-        fs.rmSync(lockPath, { force: true });
-      } catch {
-        // 忽略释放锁清理异常
-      }
+    heldLockKeys.delete(lockKey);
+    try {
+      fs.rmSync(lockPath, { force: true });
+    } catch {
+      // 忽略释放锁清理异常
     }
   }
 }
@@ -236,7 +274,7 @@ export function savePersonaConfig(root: string, patch: Partial<PersonaConfig>): 
     updatedAt: new Date().toISOString()
   };
 
-  fs.writeFileSync(getPersonaConfigPath(root), `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  writeFileAtomicSync(getPersonaConfigPath(root), `${JSON.stringify(next, null, 2)}\n`);
   for (const hook of configSyncHooks) {
     try {
       hook(root);
@@ -285,7 +323,7 @@ export function savePersonaRuntimeState(
     ...getPersonaRuntimeState(root),
     ...patch
   };
-  fs.writeFileSync(getPersonaRuntimePath(root), `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  writeFileAtomicSync(getPersonaRuntimePath(root), `${JSON.stringify(next, null, 2)}\n`);
   return next;
 }
 
@@ -297,6 +335,42 @@ export function resetPersonaCircuit(root: string): PersonaRuntimeState {
     lastErrorMessage: "",
     lastErrorAt: ""
   });
+}
+
+/** 判断画像错误码是否属于网关重连或模型恢复后可自动自愈的类型 */
+export function isGatewayRecoverablePersonaError(code: PersonaGatewayErrorCode): boolean {
+  return code === "CONNECTION_FAILED" || code === "MODEL_UNAVAILABLE";
+}
+
+/** 计算当前熔断状态下的半开重试冷却时间（ms）；不可自动恢复类错误返回 Infinity */
+export function getPersonaCircuitCooldownMs(runtime: PersonaRuntimeState): number {
+  if (!runtime.circuitOpen) return 0;
+  const extraFailures = Math.max(1, runtime.consecutiveFailures - 2);
+  switch (runtime.lastErrorCode) {
+    case "CONNECTION_FAILED":
+      return Math.min(300_000, 60_000 * extraFailures);
+    case "MODEL_UNAVAILABLE":
+    case "UNKNOWN_ERROR":
+      return Math.min(600_000, 120_000 * extraFailures);
+    case "QUOTA_EXCEEDED":
+      return 30 * 60_000;
+    case "AUTH_INVALID":
+    case "PARSE_ERROR":
+      return Number.POSITIVE_INFINITY;
+    default:
+      return 0;
+  }
+}
+
+/** 判定当前是否允许触发自动反刍或半开重试（遵循指数退避冷却，防离线死循环） */
+export function canAttemptAutoReflection(runtime: PersonaRuntimeState, nowMs = Date.now()): boolean {
+  if (!runtime.circuitOpen) return true;
+  const cooldownMs = getPersonaCircuitCooldownMs(runtime);
+  if (!Number.isFinite(cooldownMs)) return false;
+  if (!runtime.lastErrorAt) return true;
+  const lastErrMs = Date.parse(runtime.lastErrorAt);
+  if (!Number.isFinite(lastErrMs)) return true;
+  return nowMs - lastErrMs >= cooldownMs;
 }
 
 /**
@@ -343,12 +417,18 @@ export function classifyGatewayError(err: unknown): {
 
   if (
     lower.includes("econnrefused") ||
+    lower.includes("econnreset") ||
+    lower.includes("epipe") ||
+    lower.includes("ehostunreach") ||
+    lower.includes("enetunreach") ||
     lower.includes("enotfound") ||
     lower.includes("etimedout") ||
     lower.includes("timeout") ||
     lower.includes("aborted") ||
     lower.includes("fetch failed") ||
     lower.includes("socket") ||
+    lower.includes("other side closed") ||
+    lower.includes("und_err_") ||
     raw.includes("无法连接模型网关")
   ) {
     return {

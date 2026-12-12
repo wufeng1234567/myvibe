@@ -7,7 +7,7 @@ import path from "node:path";
 import { getDatabase } from "../db/database.js";
 import { backfillDialogueHistoryFromStreams } from "../persona/dialogueHistory.js";
 import type { ReconcileReport } from "../schemas/index.js";
-import { getBricksRoot, readAllBricks, syncBrickToDb } from "./bricksStore.js";
+import { getBricksRoot, readAllBricks, syncBrickToDb } from "./bricksCore.js";
 import { getNotesRoot, readAllNotes, syncNoteToDb } from "./notesStore.js";
 import { collectFilesRecursive } from "./repoCommon.js";
 

@@ -5,13 +5,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDatabase } from "../db/database.js";
+import { compilePersonaPrompt } from "../persona/personaCompiler.js";
 import { getPersonaConfig } from "../persona/personaConfig.js";
+import { searchDialogues } from "../persona/dialogueHistory.js";
 import {
-  compilePersonaPrompt,
   getPersonaObservationsPath,
   parseObservationsMarkdown
-} from "../persona/personaFiles.js";
-import { searchDialogues } from "../persona/dialogueHistory.js";
+} from "../persona/personaStorage.js";
 import type {
   BrickMeta,
   CompiledPersonaContext,
@@ -20,10 +20,13 @@ import type {
   NoteMeta,
   VaultSearchHit
 } from "../schemas/index.js";
-import { searchVault } from "../vault/vaultStore.js";
-import { readAllBricks } from "./bricksStore.js";
+import { searchVault } from "../vault/vaultSearch.js";
+import { readAllBricks } from "./bricksCore.js";
 import { formatNoteDomainLabel, normalizeNoteDomain } from "./noteTaxonomy.js";
 import { readAllNotes } from "./notesStore.js";
+import { detectWorkspaceContext, detectWorkspaceStack } from "./workspaceDetect.js";
+
+export { detectWorkspaceContext, detectWorkspaceStack };
 
 const CJK_WORD_SEGMENTER = new Intl.Segmenter("zh-CN", { granularity: "word" });
 
@@ -52,132 +55,6 @@ const UNIVERSAL_STOPWORDS = new Set([
 
 const ASCII_TOKEN_RE = /^[a-z0-9][a-z0-9_.-]*$/;
 const CJK_RE = /[\u4e00-\u9fff]/;
-
-/** 探测工作区所属项目名、工程端层倾向与技术栈信号，作为精排上下文加权/跨专项防串台依据 */
-export function detectWorkspaceContext(cwd?: string): {
-  projectName?: string;
-  domains: NoteDomain[];
-  stack: string[];
-} {
-  if (!cwd || typeof cwd !== "string") {
-    return { domains: [], stack: [] };
-  }
-  const signals = new Set<string>();
-  const domainSet = new Set<NoteDomain>();
-  const resolved = path.resolve(cwd);
-  const baseName = path.basename(resolved).trim().toLowerCase();
-  const projectName = baseName && baseName !== path.parse(resolved).root.toLowerCase() ? baseName : undefined;
-
-  const exists = (rel: string) => {
-    try {
-      return fs.existsSync(path.join(cwd, rel));
-    } catch {
-      return false;
-    }
-  };
-
-  let hasUiFramework = false;
-  let hasServerFramework = false;
-
-  if (exists("pages.json") || exists("manifest.json")) {
-    signals.add("uniapp");
-    signals.add("微信小程序");
-    domainSet.add("mobile");
-  }
-  if (exists("project.config.json")) {
-    signals.add("微信小程序");
-    domainSet.add("mobile");
-  }
-  if (exists("pubspec.yaml")) {
-    signals.add("flutter");
-    domainSet.add("mobile");
-  }
-  if (exists("pom.xml") || exists("build.gradle") || exists("go.mod")) {
-    hasServerFramework = true;
-  }
-
-  try {
-    const pkgPath = path.join(cwd, "package.json");
-    if (fs.existsSync(pkgPath)) {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
-        dependencies?: Record<string, string>;
-        devDependencies?: Record<string, string>;
-      };
-      const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-      const depNames = Object.keys(deps);
-      const hasDep = (name: string) => Object.prototype.hasOwnProperty.call(deps, name);
-
-      if (hasDep("@dcloudio/uni-app")) {
-        signals.add("uniapp");
-        signals.add("微信小程序");
-        domainSet.add("mobile");
-      }
-      if (hasDep("electron")) {
-        signals.add("electron");
-        domainSet.add("desktop");
-      }
-      if (hasDep("vue") || hasDep("nuxt") || hasDep("element-plus") || hasDep("ant-design-vue")) {
-        signals.add("vue");
-        signals.add("vue-ui");
-        hasUiFramework = true;
-      }
-      if (hasDep("react") || hasDep("next")) {
-        signals.add("react");
-        signals.add("react-ui");
-        hasUiFramework = true;
-      }
-      if (hasDep("tailwindcss")) signals.add("tailwind");
-      if (hasDep("typescript") || depNames.some((d) => d.startsWith("@types/"))) signals.add("typescript");
-      if (hasDep("express") || hasDep("fastify") || hasDep("koa") || hasDep("@nestjs/core")) {
-        signals.add("node-backend");
-        hasServerFramework = true;
-      }
-    }
-  } catch {
-    // Ignore malformed package.json
-  }
-
-  try {
-    for (const pyFile of ["requirements.txt", "pyproject.toml"]) {
-      const full = path.join(cwd, pyFile);
-      if (!fs.existsSync(full)) continue;
-      const text = fs.readFileSync(full, "utf8").toLowerCase();
-      if (text.includes("sqlalchemy") || text.includes("pymysql") || text.includes("alembic")) {
-        signals.add("python");
-        signals.add("database");
-        signals.add("mysql");
-        hasServerFramework = true;
-      }
-      if (text.includes("fastapi") || text.includes("flask") || text.includes("django")) {
-        signals.add("python");
-        hasServerFramework = true;
-      }
-    }
-  } catch {
-    // Ignore
-  }
-
-  if (hasUiFramework && hasServerFramework) {
-    domainSet.add("fullstack");
-    domainSet.add("frontend");
-    domainSet.add("backend");
-  } else if (hasUiFramework) {
-    domainSet.add("frontend");
-  } else if (hasServerFramework) {
-    domainSet.add("backend");
-  }
-
-  return {
-    ...(projectName ? { projectName } : {}),
-    domains: [...domainSet],
-    stack: [...signals]
-  };
-}
-
-/** 识别并探测当前工作区目录的技术栈信号，仅作为平分/接近场景的轻量加权依据 */
-export function detectWorkspaceStack(cwd?: string): string[] {
-  return detectWorkspaceContext(cwd).stack;
-}
 
 function shorten(text: string, maxLen = 60): string {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
@@ -767,11 +644,20 @@ export function recallContext(
       const obsPath = getPersonaObservationsPath(root);
       if (fs.existsSync(obsPath)) {
         const obs = parseObservationsMarkdown(fs.readFileSync(obsPath, "utf8"));
+        const matchedDomainSet = new Set(personaCtx.matchedDomains.map((d) => d.toLowerCase()));
+        const matchedStackSet = new Set([
+          ...activeStackSet,
+          ...personaCtx.matchedStacks.map((s) => s.toLowerCase())
+        ]);
         const matchingObs = obs
           .filter((c) => {
-            if (!c.scope || c.scope === "global") return activeStack.length === 0;
-            const scopeVal = c.scope.replace(/^stack:/i, "").toLowerCase();
-            return activeStackSet.has(scopeVal);
+            const rawScope = (c.scope || "global").trim().toLowerCase();
+            if (!rawScope || rawScope === "global") return true;
+            if (rawScope.startsWith("domain:")) {
+              return matchedDomainSet.has(rawScope.slice(7).trim());
+            }
+            const scopeVal = rawScope.replace(/^stack:/i, "").trim();
+            return matchedStackSet.has(scopeVal);
           })
           .slice(0, 2);
         for (const item of matchingObs) {

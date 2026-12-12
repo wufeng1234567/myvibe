@@ -1,18 +1,29 @@
 /**
  * 外链目录轻量后台文件监听服务：
  * - 对已入库的外部文件夹启用防抖监听（默认 900ms 合并批量变更）
- * - 本地新增、修改或移动文件时静默增量同步进 SQLite，并通过回调通知渲染层刷新
+ * - 复用 `vaultCommon` 的 `SKIP_SCAN_DIRS` 与 `isSkippedNoiseFile`，杜绝构建目录分叉引发高频误触发
  * - 自动挂载 `registerDbCloseCleanup` 确保单测与主进程退出时不残留 `fs.FSWatcher` 句柄
  */
 import fs from "node:fs";
 import path from "node:path";
 import { registerDbCloseCleanup } from "../db/database.js";
 import type { VaultHealthReport } from "../schemas/index.js";
-import { listWatchedFolders, refreshVaultHealth } from "./vaultStore.js";
+import { normalizePathKey } from "../utils/fsAtomic.js";
+import { SKIP_SCAN_DIRS, isSkippedNoiseFile } from "./vaultCommon.js";
+import { refreshVaultHealth } from "./vaultCrudAndHealth.js";
+import { listWatchedFolders } from "./vaultFolders.js";
 import { isSuppressedVaultFsPath } from "./vaultSyncGuard.js";
 
-const IGNORE_SEGMENT_RE = /(?:^|[\\/])(?:\.git|node_modules|dist|out|build|__pycache__|\.venv|\.vscode|\.idea)(?:[\\/]|$)/i;
-const IGNORE_BASENAME_RE = /^(?:~\$|thumbs\.db$|\.ds_store$|desktop\.ini$)/i;
+const SKIP_SCAN_DIRS_LOWER = new Set([...SKIP_SCAN_DIRS].map((d) => d.toLowerCase()));
+
+function shouldIgnoreWatchedEventPath(relPath: string): boolean {
+  const segments = relPath.split(/[\\/]+/).filter(Boolean);
+  for (const seg of segments) {
+    if (SKIP_SCAN_DIRS_LOWER.has(seg.toLowerCase())) return true;
+  }
+  const base = segments[segments.length - 1] || path.basename(relPath);
+  return isSkippedNoiseFile(base);
+}
 
 export interface VaultFolderWatcherHandle {
   refreshWatchers: () => void;
@@ -71,7 +82,7 @@ export function startVaultFolderWatcher(
       return;
     }
 
-    const activeSet = new Set(enabledDirs.map((d) => (process.platform === "win32" ? d.toLowerCase() : d)));
+    const activeSet = new Set(enabledDirs.map((d) => normalizePathKey(d)));
 
     for (const [key, w] of watchers.entries()) {
       if (!activeSet.has(key)) {
@@ -85,7 +96,7 @@ export function startVaultFolderWatcher(
     }
 
     for (const dir of enabledDirs) {
-      const key = process.platform === "win32" ? dir.toLowerCase() : dir;
+      const key = normalizePathKey(dir);
       if (watchers.has(key)) continue;
       if (!fs.existsSync(dir)) continue;
 
@@ -98,7 +109,7 @@ export function startVaultFolderWatcher(
         const w = fs.watch(dir, { recursive: true }, (_eventType, filename) => {
           const fname = filename ? String(filename) : "";
           if (fname) {
-            if (IGNORE_SEGMENT_RE.test(fname) || IGNORE_BASENAME_RE.test(path.basename(fname))) {
+            if (shouldIgnoreWatchedEventPath(fname)) {
               return;
             }
             const absEventPath = path.resolve(dir, fname);

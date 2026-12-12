@@ -6,22 +6,30 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { detectWorkspaceStack } from "../bricks/recall.js";
+import { detectWorkspaceStack } from "../bricks/workspaceDetect.js";
 import type {
   DiscoveredGitRepo,
   PersonaDimension,
   PersonaObservationItem,
   PersonaSignalKind
 } from "../schemas/index.js";
+import { normalizePathKey } from "../utils/fsAtomic.js";
 import { listWatchedFolders } from "../vault/vaultFolders.js";
+import { countAllPendingDialogueTurns } from "./dialogueStreamStore.js";
 import {
+  type ReflectionTriggerCallback,
+  canAttemptAutoReflection,
   getPersonaConfig,
   getPersonaRuntimeState,
   isWorkspaceExcluded,
   redactObservationText,
-  savePersonaRuntimeState
+  registerBackgroundReflectionTrigger,
+  savePersonaRuntimeState,
+  scheduleBackgroundReflection
 } from "./personaConfig.js";
-import { appendPersonaInbox, readPersonaInbox } from "./personaFiles.js";
+import { appendPersonaInbox, readPersonaInbox } from "./personaStorage.js";
+
+export { registerBackgroundReflectionTrigger, type ReflectionTriggerCallback };
 
 const VALID_SIGNALS = new Set<PersonaSignalKind>([
   "correction",
@@ -57,32 +65,6 @@ export interface LogObservationResult {
   gatewayWarning?: string;
 }
 
-export type ReflectionTriggerCallback = (root: string) => void;
-
-let backgroundTriggerHandler: ReflectionTriggerCallback | null = null;
-const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-export function registerBackgroundReflectionTrigger(cb: ReflectionTriggerCallback): void {
-  backgroundTriggerHandler = cb;
-}
-
-function scheduleBackgroundReflection(root: string): void {
-  if (!backgroundTriggerHandler) return;
-  const key = path.resolve(root);
-  const prev = pendingTimers.get(key);
-  if (prev) clearTimeout(prev);
-
-  const timer = setTimeout(() => {
-    pendingTimers.delete(key);
-    backgroundTriggerHandler?.(key);
-  }, 3500);
-  if (typeof timer.unref === "function") timer.unref();
-  pendingTimers.set(key, timer);
-}
-
-/**
- * 以极低延迟（< 5ms）脱敏写入本地收件箱队列，绝不在前线对话阻塞等待模型网关响应。
- */
 export function logPersonaObservation(
   root: string,
   input: LogObservationInput,
@@ -90,12 +72,14 @@ export function logPersonaObservation(
 ): LogObservationResult {
   const cfg = getPersonaConfig(root);
   const existing = readPersonaInbox(root);
+  const dialoguePending = countAllPendingDialogueTurns(root);
+  const currentTotalPending = existing.length + dialoguePending;
 
   if (!cfg.enabled || cfg.mode === "off") {
-    return { recorded: false, reason: "persona_capture_disabled", pendingCount: existing.length };
+    return { recorded: false, reason: "persona_capture_disabled", pendingCount: currentTotalPending };
   }
   if (isWorkspaceExcluded(cfg, input.cwd)) {
-    return { recorded: false, reason: "workspace_excluded", pendingCount: existing.length };
+    return { recorded: false, reason: "workspace_excluded", pendingCount: currentTotalPending };
   }
 
   const signalType = VALID_SIGNALS.has(input.signalType) ? input.signalType : "workflow";
@@ -105,7 +89,7 @@ export function logPersonaObservation(
   const contextSummary = redactObservationText(input.contextSummary, 220);
 
   if (!userQuote && !contextSummary) {
-    return { recorded: false, reason: "empty_observation", pendingCount: existing.length };
+    return { recorded: false, reason: "empty_observation", pendingCount: currentTotalPending };
   }
 
   // 防短时间内同质微切片重复入队
@@ -113,7 +97,7 @@ export function logPersonaObservation(
     .slice(-6)
     .some((x) => x.signalType === signalType && x.userQuote === userQuote && x.scene === scene);
   if (isRecentDup) {
-    return { recorded: false, reason: "duplicate_recent_slice", pendingCount: existing.length };
+    return { recorded: false, reason: "duplicate_recent_slice", pendingCount: currentTotalPending };
   }
 
   const item: PersonaObservationItem = {
@@ -130,6 +114,7 @@ export function logPersonaObservation(
   };
 
   const nextList = appendPersonaInbox(root, item);
+  const totalPendingCount = nextList.length + dialoguePending;
   const runtime = getPersonaRuntimeState(root);
 
   let gatewayWarning: string | undefined;
@@ -137,7 +122,7 @@ export function logPersonaObservation(
     const lastWarnMs = Date.parse(runtime.lastWarnedAt || "");
     const shouldWarn = !Number.isFinite(lastWarnMs) || Date.now() - lastWarnMs > 30 * 60_000;
     if (shouldWarn) {
-      gatewayWarning = `${runtime.lastErrorMessage}（当前已有 ${nextList.length} 条记录暂存队列）`;
+      gatewayWarning = `${runtime.lastErrorMessage}（当前已有 ${totalPendingCount} 条记录暂存队列）`;
       savePersonaRuntimeState(root, { lastWarnedAt: new Date().toISOString() });
     }
   }
@@ -145,8 +130,8 @@ export function logPersonaObservation(
   if (
     opts.triggerBackgroundReflect !== false &&
     cfg.autoReflectThreshold > 0 &&
-    nextList.length >= cfg.autoReflectThreshold &&
-    !runtime.circuitOpen
+    totalPendingCount >= cfg.autoReflectThreshold &&
+    canAttemptAutoReflection(runtime)
   ) {
     scheduleBackgroundReflection(root);
   }
@@ -154,7 +139,7 @@ export function logPersonaObservation(
   return {
     recorded: true,
     item,
-    pendingCount: nextList.length,
+    pendingCount: totalPendingCount,
     ...(gatewayWarning ? { gatewayWarning } : {})
   };
 }
@@ -172,7 +157,7 @@ export function logPersonaEditDiff(
     return {
       recorded: false,
       reason: "no_meaningful_diff",
-      pendingCount: readPersonaInbox(root).length
+      pendingCount: readPersonaInbox(root).length + countAllPendingDialogueTurns(root)
     };
   }
 
@@ -181,7 +166,7 @@ export function logPersonaEditDiff(
     return {
       recorded: false,
       reason: "whitespace_only_diff",
-      pendingCount: readPersonaInbox(root).length
+      pendingCount: readPersonaInbox(root).length + countAllPendingDialogueTurns(root)
     };
   }
 
@@ -383,12 +368,12 @@ export function discoverLocalGitRepos(root: string): DiscoveredGitRepo[] {
 
   const seen = new Set<string>();
   const repos: DiscoveredGitRepo[] = [];
-  const rootLower = absRoot.toLowerCase();
+  const rootKey = normalizePathKey(absRoot);
 
   for (const dir of candidates) {
     const absDir = path.resolve(dir);
-    const key = absDir.toLowerCase();
-    if (key === rootLower || seen.has(key)) continue;
+    const key = normalizePathKey(absDir);
+    if (key === rootKey || seen.has(key)) continue;
     seen.add(key);
     try {
       if (fs.existsSync(path.join(absDir, ".git")) && fs.statSync(absDir).isDirectory()) {

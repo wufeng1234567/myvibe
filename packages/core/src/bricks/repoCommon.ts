@@ -25,7 +25,10 @@ export const LOCAL_MACHINE_IGNORED_FILES = [
   "persona-runtime.json",
   "persona-last-trace.json",
   "persona-streams/",
-  "persona.lock"
+  "persona.lock",
+  "practice/progress.json",
+  "practice/submissions.json",
+  "practice/settings.json"
 ] as const;
 
 const DEFAULT_DATA_GITIGNORE_ENTRIES = [
@@ -99,6 +102,9 @@ export function resolveContainedDir(
   return { dir, first, second };
 }
 
+const WIN_ILLEGAL_SEGMENT_CHARS_RE = /[<>:"|?*\x00-\x1f]/;
+const WIN_RESERVED_DEVICE_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 export function validateRelativeFilePath(filePath: string): string {
   if (typeof filePath !== "string") {
     throw new Error("File path must be a string.");
@@ -114,6 +120,17 @@ export function validateRelativeFilePath(filePath: string): string {
   for (const seg of segments) {
     if (!seg || seg === "." || seg === "..") {
       throw new Error(`Invalid relative file path "${filePath}": disallowed segment "${seg}".`);
+    }
+    if (WIN_ILLEGAL_SEGMENT_CHARS_RE.test(seg) || /[ .]$/.test(seg)) {
+      throw new Error(
+        `Invalid relative file path "${filePath}": disallowed Windows characters or trailing dot/space in "${seg}".`
+      );
+    }
+    const stem = seg.split(".")[0] || "";
+    if (WIN_RESERVED_DEVICE_RE.test(stem)) {
+      throw new Error(
+        `Invalid relative file path "${filePath}": reserved Windows device name "${seg}".`
+      );
     }
   }
   return segments.join("/");

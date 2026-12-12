@@ -5,7 +5,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { ensureDataRepoGitignore } from "../bricks/repoCommon.js";
 import type { AiGatewayConfig } from "../schemas/index.js";
+import { writeFileAtomicSync } from "../utils/fsAtomic.js";
 
 export const DEFAULT_MAGPIE_BASE_URL = "http://127.0.0.1:3425/v1";
 export const DEFAULT_MAGPIE_API_KEY = "magpie";
@@ -96,7 +98,7 @@ export function getAiGatewayConfig(root: string): AiGatewayConfig {
 
 export function saveAiGatewayConfig(root: string, patch: Partial<AiGatewayConfig>): AiGatewayConfig {
   const resolvedRoot = path.resolve(root);
-  fs.mkdirSync(resolvedRoot, { recursive: true });
+  ensureDataRepoGitignore(resolvedRoot);
   const prev = getAiGatewayConfig(resolvedRoot);
   const nextBase = patch.baseUrl !== undefined ? normalizeGatewayBaseUrl(patch.baseUrl) : prev.baseUrl;
   const mergedEfforts: Record<string, string> = { ...(prev.modelReasoningEfforts || {}) };
@@ -136,6 +138,6 @@ export function saveAiGatewayConfig(root: string, patch: Partial<AiGatewayConfig
     updatedAt: new Date().toISOString()
   };
 
-  fs.writeFileSync(getGatewayConfigPath(resolvedRoot), JSON.stringify(next, null, 2), "utf8");
+  writeFileAtomicSync(getGatewayConfigPath(resolvedRoot), JSON.stringify(next, null, 2));
   return next;
 }
