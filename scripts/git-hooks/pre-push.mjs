@@ -30,6 +30,7 @@ function runStep(label, args) {
   }
 }
 
+runStep("源码行数上限检查 (pnpm check:lines)", ["check:lines"]);
 runStep("全量类型检查 (pnpm typecheck)", ["typecheck"]);
 runStep("核心与 75 夹具回归单测 (pnpm test)", ["test"]);
 

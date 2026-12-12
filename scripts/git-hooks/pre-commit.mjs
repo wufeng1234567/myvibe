@@ -2,10 +2,12 @@
  * 极速提交前守卫（目标 < 300ms）：
  * 1. 拦截误暂存的 `.env`、`.sqlite`、`fixtures/samples/` 及 > 2MB 大二进制文件（防止 `git add -A` 事故）
  * 2. 扫描暂存区文本内容中的高危私钥与 API Token，从源头阻断密钥入库
+ * 3. 检查暂存区源码文件行数（600 行预警 / 800 行硬拦截），防止巨石文件回潮
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { MAX_LINES, WARN_LINES, countTextLines, isTrackedSourcePath } from "../check-file-lines.mjs";
 
 const MAX_STAGED_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -33,6 +35,7 @@ function getStagedFiles() {
 const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
 const staged = getStagedFiles();
 const violations = [];
+const lineWarnings = [];
 
 for (const rel of staged) {
   const normalized = rel.replace(/\\/g, "/");
@@ -59,6 +62,25 @@ for (const rel of staged) {
     if (rule.re.test(content)) {
       violations.push(`疑似明文凭据 [${rule.name}]: ${normalized}`);
     }
+  }
+
+  if (isTrackedSourcePath(normalized)) {
+    const lines = countTextLines(content);
+    if (lines > MAX_LINES) {
+      violations.push(`源码行数超限 (${lines} 行 > ${MAX_LINES} 行上限，请先拆分子模块): ${normalized}`);
+    } else if (lines > WARN_LINES) {
+      lineWarnings.push({ path: normalized, lines });
+    }
+  }
+}
+
+if (lineWarnings.length > 0) {
+  lineWarnings.sort((a, b) => b.lines - a.lines);
+  console.warn(
+    `\n[MyVibe pre-commit 提醒] 以下暂存源码超过 ${WARN_LINES} 行预警线（上限 ${MAX_LINES} 行），建议尽早拆分子模块：`
+  );
+  for (const item of lineWarnings) {
+    console.warn(`  - ${String(item.lines).padStart(4)} 行  ${item.path}`);
   }
 }
 

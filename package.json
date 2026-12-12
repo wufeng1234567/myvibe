@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "prepare": "node scripts/install-hooks.mjs",
+    "check:lines": "node scripts/check-file-lines.mjs",
     "build": "pnpm -r --workspace-concurrency=1 build",
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "test": "pnpm --filter @myvibe/core test && pnpm --filter @myvibe/mcp test && pnpm --filter @myvibe/desktop test",
