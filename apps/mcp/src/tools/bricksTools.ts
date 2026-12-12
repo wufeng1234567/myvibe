@@ -10,7 +10,7 @@ import {
   getNotesStats,
   getStatus,
   listBricks,
-  listVaultFiles,
+  countVaultFiles,
   publishBrick
 } from "@myvibe/core";
 import { z } from "zod";
@@ -31,12 +31,11 @@ export function registerBricksTools(server: McpServer, root: string): void {
         ensureNotesInitialized(root);
         const brickStatus = getStatus(root);
         const noteStatus = getNotesStats(root);
-        const vaultStats = listVaultFiles(root);
         const totalAssets = brickStatus.totalBricks + noteStatus.totalNotes;
         return okJson({
           ...brickStatus,
           ...noteStatus,
-          totalVaultFiles: vaultStats.allTotal,
+          totalVaultFiles: countVaultFiles(root),
           progressiveMode: totalAssets <= 30 ? "inline-catalog" : "recall-on-demand"
         });
       } catch (err) {

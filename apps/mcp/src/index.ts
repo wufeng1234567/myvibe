@@ -11,6 +11,7 @@ import {
   CORE_VERSION,
   ensureNotesInitialized,
   ensureRepoInitialized,
+  probeAndRecoverPersonaGateway,
   reconcileDiskAssetsToDb,
   shutdownAllDshJobs,
   syncPersonaToRuleFiles
@@ -57,7 +58,13 @@ registerAiTools(server, MYVIBE_HOME);
 registerDshTools(server, MYVIBE_HOME);
 registerPersonaTools(server, MYVIBE_HOME);
 
+let startupProbeTimer: NodeJS.Timeout | undefined;
+
 function cleanup(): void {
+  if (startupProbeTimer) {
+    clearTimeout(startupProbeTimer);
+    startupProbeTimer = undefined;
+  }
   shutdownAllDshJobs();
   closeAllDatabases();
 }
@@ -74,6 +81,15 @@ process.on("SIGTERM", () => {
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  if (process.env.MYVIBE_SKIP_STARTUP_PROBE !== "1") {
+    startupProbeTimer = setTimeout(() => {
+      startupProbeTimer = undefined;
+      void probeAndRecoverPersonaGateway(MYVIBE_HOME).catch(() => {});
+    }, 1500);
+    if (typeof startupProbeTimer.unref === "function") {
+      startupProbeTimer.unref();
+    }
+  }
   console.error(`[myvibe-mcp] v${CORE_VERSION} running on stdio (MYVIBE_HOME=${MYVIBE_HOME})`);
 }
 

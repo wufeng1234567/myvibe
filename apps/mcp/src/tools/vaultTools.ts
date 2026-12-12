@@ -81,6 +81,7 @@ export function registerVaultTools(server: McpServer, root: string): void {
         "List managed and linked local files with format category, source mode, open mode, index status, tags, and chunk counts.",
       inputSchema: {
         subKind: z.enum(["light_text", "heavy_doc"]).optional(),
+        category: CATEGORY_ENUM.optional().describe("Optional file category filter"),
         sourceMode: z.enum(["managed", "linked"]).optional(),
         tag: z.string().optional(),
         status: z

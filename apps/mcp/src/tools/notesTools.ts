@@ -74,7 +74,7 @@ export function registerNotesTools(server: McpServer, root: string): void {
       inputSchema: {
         id: z.string().describe("Pure lowercase ASCII '<topic>/<slug>' (prefs/pitfalls/patterns/refs)"),
         title: z.string().optional().describe("Human-readable title"),
-        aliases: z.array(z.string()).optional().default([]).describe("Alternative search aliases"),
+        aliases: z.array(z.string()).optional().describe("Alternative search aliases"),
         topicLabel: z.string().optional().describe("Localized topic label"),
         domain: z
           .string()
@@ -87,11 +87,11 @@ export function registerNotesTools(server: McpServer, root: string): void {
           .optional()
           .describe("Project slugs this note belongs to; pass empty array [] for cross-project universal notes"),
         summary: z.string().optional().describe("One-sentence summary (required for new notes)"),
-        stack: z.array(z.string()).optional().default([]).describe("Relevant tech stack"),
-        tags: z.array(z.string()).optional().default([]).describe("Search tags"),
-        symptoms: z.array(z.string()).optional().default([]).describe("Observable error or defect symptoms"),
-        triggers: z.array(z.string()).optional().default([]).describe("Optional explicit recall triggers"),
-        relatedBricks: z.array(z.string()).optional().default([]).describe("Related brick IDs"),
+        stack: z.array(z.string()).optional().describe("Relevant tech stack"),
+        tags: z.array(z.string()).optional().describe("Search tags"),
+        symptoms: z.array(z.string()).optional().describe("Observable error or defect symptoms"),
+        triggers: z.array(z.string()).optional().describe("Optional explicit recall triggers"),
+        relatedBricks: z.array(z.string()).optional().describe("Related brick IDs"),
         content: z.string().describe("Markdown body formatted for its category"),
         append: z.boolean().optional().default(false).describe("Append cleanly onto an existing note"),
         commitMessage: z.string().optional().describe("Optional Git commit message"),
