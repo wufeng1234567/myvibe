@@ -34,6 +34,7 @@
           class="qn-title-input"
           placeholder="标题（可选，不填默认取首行）"
           spellcheck="false"
+          @keydown="onKeydown"
         />
         <textarea
           ref="inputEl"
@@ -126,6 +127,7 @@
  */
 import type { QuickNoteItem } from "@myvibe/core";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { mountGlobalMicroTip } from "../../utils/microTip.js";
 import LineIcon from "../icons/LineIcon.vue";
 import { formatRelativeTime, splitVaultTitle } from "../tray/trayModel.js";
 import "./quickNote.css";
@@ -158,6 +160,7 @@ const feedback = ref<{ text: string; isError: boolean } | null>(null);
 const pendingItems = ref<QuickNoteItem[]>([]);
 const pendingTotal = ref(0);
 let stopSavedListener: (() => void) | undefined;
+let stopMicroTip: (() => void) | undefined;
 
 const charCount = computed(() => draft.value.trim().length);
 const canSave = computed(() => charCount.value > 0 && !saving.value);
@@ -283,12 +286,16 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 function onFocus(): void {
-  inputEl.value?.focus();
+  const active = document.activeElement;
+  if (!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) {
+    inputEl.value?.focus();
+  }
   void refreshList();
   void syncWindowState();
 }
 
 onMounted(() => {
+  stopMicroTip = mountGlobalMicroTip();
   void syncWindowState();
   void refreshList();
   inputEl.value?.focus();
@@ -300,6 +307,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onFocus);
+  stopMicroTip?.();
   stopSavedListener?.();
 });
 </script>

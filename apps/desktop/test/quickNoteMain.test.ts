@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { buildWinContextMenuCommand } from "../src/main/winContextMenu.js";
+import { buildWinContextMenuCommand, decodeWinCmdOutput } from "../src/main/winContextMenu.js";
 import { IPC_CHANNELS } from "../src/shared/ipcContract.js";
 import {
   QUICK_NOTE_IPC_CHANNELS,
@@ -47,5 +47,14 @@ describe("quick note main helpers & IPC channels", () => {
     for (const [k, v] of entries) {
       assert.equal((IPC_CHANNELS as Record<string, string>)[k], v);
     }
+  });
+
+  it("decodes UTF-8 and GBK reg.exe output buffers accurately", () => {
+    assert.equal(decodeWinCmdOutput("plain text"), "plain text");
+    assert.equal(decodeWinCmdOutput(Buffer.from("已成功写入", "utf8")), "已成功写入");
+    // 中文 Windows (CP936/GBK) 下 "找不到" 字节序列
+    const gbkNotFound = Buffer.from([0xd5, 0xd2, 0xb2, 0xbb, 0xb5, 0xbd]);
+    assert.equal(decodeWinCmdOutput(gbkNotFound), "找不到");
+    assert.equal(decodeWinCmdOutput(null), "");
   });
 });

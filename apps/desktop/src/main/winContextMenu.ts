@@ -36,12 +36,35 @@ export function buildWinContextMenuCommand(opts: WinContextMenuCommandOptions): 
   };
 }
 
+/** 解码 Windows reg.exe 命令行缓冲输出：优先按 UTF-8 严格解码，失败回退中文 Windows 常见 GBK */
+export function decodeWinCmdOutput(buf: Buffer | string | null | undefined): string {
+  if (buf == null) return "";
+  if (typeof buf === "string") return buf;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    try {
+      return new TextDecoder("gbk").decode(buf);
+    } catch {
+      return buf.toString("utf8");
+    }
+  }
+}
+
 function runRegCommand(args: string[]): string {
-  return execFileSync("reg.exe", args, {
-    encoding: "utf8",
+  const out = execFileSync("reg.exe", args, {
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"]
   });
+  return decodeWinCmdOutput(out);
+}
+
+function formatRegError(err: unknown): string {
+  if (!err || typeof err !== "object") return String(err);
+  const e = err as { message?: string; stderr?: Buffer | string; stdout?: Buffer | string };
+  const stderr = decodeWinCmdOutput(e.stderr).trim();
+  const stdout = decodeWinCmdOutput(e.stdout).trim();
+  return [stderr, stdout, e.message || ""].filter(Boolean).join("\n");
 }
 
 function queryRegisteredCommand(): string | undefined {
@@ -86,20 +109,20 @@ export function setWinContextMenuEnabled(
       runRegCommand(["add", WIN_CONTEXT_MENU_REG_KEY, "/ve", "/t", "REG_SZ", "/d", WIN_CONTEXT_MENU_LABEL, "/f"]);
       runRegCommand(["add", WIN_CONTEXT_MENU_REG_KEY, "/v", "Icon", "/t", "REG_SZ", "/d", icon, "/f"]);
       runRegCommand(["add", `${WIN_CONTEXT_MENU_REG_KEY}\\command`, "/ve", "/t", "REG_SZ", "/d", command, "/f"]);
-    } else {
+    } else if (queryRegisteredCommand()) {
       try {
         runRegCommand(["delete", WIN_CONTEXT_MENU_REG_KEY, "/f"]);
       } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
+        const detail = formatRegError(err);
         // 键本就不存在时视为已成功关闭
         if (!/unable to find|找不到/i.test(detail)) {
-          throw err;
+          throw new Error(detail);
         }
       }
     }
     return getWinContextMenuStatus(opts, platform);
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+    const detail = formatRegError(err);
     return {
       ...getWinContextMenuStatus(opts, platform),
       error: detail

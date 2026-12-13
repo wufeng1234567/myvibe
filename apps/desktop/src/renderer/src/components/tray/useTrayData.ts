@@ -10,7 +10,6 @@ import {
   assetActivityTs,
   assetToItem,
   brickToItem,
-  buildCaptureFileName,
   CAPTURE_DIR,
   formatRelativeTime,
   hitToItem,
@@ -113,8 +112,16 @@ export function useTrayData() {
         .sort((a, b) => assetActivityTs(b) - assetActivityTs(a))
         .slice(0, RECENT_LIMIT);
       const capturePrefix = `${CAPTURE_DIR}/`;
+      const archivePrefix = `${CAPTURE_DIR}/已整理/`;
       captureItems.value = items
-        .filter((a) => a.sourceMode === "managed" && String(a.title || "").startsWith(capturePrefix))
+        .filter((a) => {
+          const normTitle = String(a.title || "").replace(/\\/g, "/");
+          return (
+            a.sourceMode === "managed" &&
+            normTitle.startsWith(capturePrefix) &&
+            !normTitle.startsWith(archivePrefix)
+          );
+        })
         .sort((a, b) => assetActivityTs(b) - assetActivityTs(a))
         .slice(0, CAPTURE_LIMIT)
         .map((a) => ({ ...assetToItem(a, now), meta: formatRelativeTime(assetActivityTs(a), now) }));
@@ -246,13 +253,7 @@ export function useTrayData() {
   }
 
   async function captureText(text: string): Promise<{ id: string; title: string }> {
-    const content = text.replace(/\s+$/, "") + "\n";
-    const asset = await window.myvibe.createVaultTextFile({
-      sourceMode: "managed",
-      dirPath: CAPTURE_DIR,
-      name: buildCaptureFileName(text),
-      content
-    });
+    const asset = await window.myvibe.createQuickNote({ content: text });
     void refreshDefault();
     return { id: asset.id, title: asset.title };
   }
