@@ -1,0 +1,193 @@
+/* ==========================================================================
+   练习台 / 练手台报错单行复制、全部复制与自由拖拽拉伸样式（独立拆出以控制 10-practice.css 行数）
+   ========================================================================== */
+
+.practice-judge-drawer.has-custom-height {
+  max-height: calc(100% - 140px);
+}
+
+.practice-judge-resizer {
+  flex: none;
+  height: 7px;
+  margin-top: -4px;
+  position: relative;
+  z-index: 12;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.practice-judge-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: transparent;
+  transition: background 0.14s ease;
+}
+
+.practice-judge-resizer:hover::after {
+  background: rgba(22, 29, 41, 0.24);
+}
+
+.practice-judge-resizer.is-active::after {
+  background: var(--btn-ink, #161d29);
+}
+
+body.mv-global-row-resizing {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+body.mv-global-row-resizing iframe,
+body.mv-global-row-resizing embed,
+body.mv-global-row-resizing object,
+body.mv-global-row-resizing webview {
+  pointer-events: none !important;
+}
+
+.practice-scratchpad-output.has-custom-width {
+  max-width: calc(100% - 260px);
+}
+
+.practice-scratchpad-resizer {
+  flex: none;
+  width: 7px;
+  margin-left: -4px;
+  margin-right: -3px;
+  position: relative;
+  z-index: 12;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.practice-scratchpad-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: transparent;
+  transition: background 0.14s ease;
+}
+
+.practice-scratchpad-resizer:hover::after {
+  background: rgba(22, 29, 41, 0.24);
+}
+
+.practice-scratchpad-resizer.is-active::after {
+  background: var(--btn-ink, #161d29);
+}
+
+/* 覆盖默认单按钮诊断行：左侧定位代码行按钮 + 右侧独立单行复制按钮 */
+.practice-diag-row {
+  padding: 3px 6px 3px 9px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: default;
+}
+
+.practice-diag-row:hover {
+  filter: none;
+  border-color: #e59a9a;
+}
+
+.practice-diag-jump {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 3px 0;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.practice-diag-jump:hover .practice-diag-msg {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.practice-diag-copy-btn {
+  flex: none;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(185, 28, 28, 0.25);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--danger-text);
+  font-family: inherit;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.practice-diag-copy-btn:hover {
+  background: #ffffff;
+  border-color: rgba(185, 28, 28, 0.5);
+}
+
+.practice-diag-copy-btn.is-copied {
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.practice-err-inline-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.practice-err-inline-row .practice-case-err {
+  margin-top: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.practice-err-block-wrap {
+  position: relative;
+}
+
+.practice-err-block-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.practice-stdio-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.practice-scratchpad-out-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+@media (max-width: 860px) {
+  .practice-scratchpad-resizer {
+    display: none;
+  }
+}

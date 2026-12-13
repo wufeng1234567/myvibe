@@ -110,4 +110,25 @@ describe("codeCompletionEngine", () => {
     assert.equal(numItems[0]?.kind, "type");
     assert.equal(numItems[1]?.label, "Number");
   });
+
+  it("suggests `undefined` and `null` in both expression and type annotation positions while staying silent once complete", () => {
+    const exprSrc = "if (val === un";
+    const exprItems = getCodeCompletions(exprSrc, exprSrc.length);
+    assert.ok(exprItems.some((i) => i.label === "undefined"));
+    const retSrc = "return und";
+    const retItems = getCodeCompletions(retSrc, retSrc.length);
+    assert.equal(retItems[0]?.label, "undefined");
+    assert.equal(applyCompletionItem(retSrc, retItems[0]!).code, "return undefined");
+
+    const typeSrc = "function f(a: string | un";
+    const typeItems = getCodeCompletions(typeSrc, typeSrc.length);
+    assert.equal(typeItems[0]?.label, "undefined");
+    assert.equal(typeItems[0]?.kind, "type");
+
+    const nullTypeSrc = "let x: nu";
+    const nullItems = getCodeCompletions(nullTypeSrc, nullTypeSrc.length);
+    assert.ok(nullItems.some((i) => i.label === "null" && i.kind === "type"));
+
+    assert.deepEqual(getCodeCompletions("const a = undefined", "const a = undefined".length), []);
+  });
 });

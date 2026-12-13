@@ -116,6 +116,7 @@
           @export-pitfall="exportPitfallNote"
           @jump-note="emit('jump-note', $event)"
           @switch-mode="setWorkspaceMode"
+          @notify="notify"
         />
       </div>
     </template>

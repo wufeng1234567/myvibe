@@ -1,5 +1,5 @@
 <template>
-  <section class="practice-editor-pane">
+  <section ref="editorPaneRef" class="practice-editor-pane">
     <div class="practice-editor-toolbar">
       <div class="practice-editor-tools-left">
         <button
@@ -81,7 +81,28 @@
 
     <PracticeCodeEditor ref="codeEditorRef" :code="code" :disabled="!detail" :readonly="judging || detailLoading" :diag-lines="diagLineSet" :editor-font-size="editorFontSize" @update:code="emit('update:code', $event)" />
 
-    <div v-if="judgeResult" class="practice-judge-drawer" :class="{ 'is-collapsed': !judgeDrawerOpen }" data-testid="practice-judge-result">
+    <div
+      v-if="judgeResult"
+      ref="judgeDrawerRef"
+      class="practice-judge-drawer"
+      :class="{
+        'is-collapsed': !judgeDrawerOpen,
+        'has-custom-height': judgeDrawerOpen && judgeDrawerHeight !== null
+      }"
+      :style="judgeDrawerStyle"
+      data-testid="practice-judge-result"
+    >
+      <div
+        v-if="judgeDrawerOpen"
+        class="practice-judge-resizer"
+        :class="{ 'is-active': resizingJudge }"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="拖拽调整报错框高度"
+        data-tip="拖拽上下拉伸报错框（双击恢复默认）"
+        @pointerdown="onJudgeResizeStart"
+        @dblclick="resetJudgeDrawerHeight"
+      />
       <div class="practice-judge-head">
         <div class="practice-judge-head-left">
           <span class="practice-verdict-pill" :class="`is-${judgeResult.status}`">{{ PRACTICE_JUDGE_STATUS_LABELS[judgeResult.status] }}</span>
@@ -89,6 +110,17 @@
           <span class="practice-tag-mini">{{ judgeModeTag === "dryRun" ? "试跑可见用例" : "正式提交" }}</span>
         </div>
         <div class="practice-judge-head-right">
+          <button
+            v-if="allErrorCopyText"
+            type="button"
+            class="btn btn-sm"
+            :class="{ 'is-copied': copiedKey === 'all' }"
+            data-tip="一键复制当前全部报错"
+            @click="copyErrorText('all', allErrorCopyText, '已复制全部报错')"
+          >
+            <LineIcon :name="copiedKey === 'all' ? 'check' : 'clipboard'" :size="13" />
+            <span>{{ copiedKey === "all" ? "已复制" : "复制全部报错" }}</span>
+          </button>
           <button v-if="lastExportedNoteId" type="button" class="practice-pitfall-link" data-tip="跳转到经验笔记查看与补充复盘" @click="emit('jump-note', lastExportedNoteId)">
             <LineIcon name="check" :size="12" /><span>已记错题 · 查看笔记</span>
           </button>
@@ -109,14 +141,37 @@
 
       <div v-if="judgeDrawerOpen" class="practice-judge-body">
         <div v-if="judgeResult.diagnostics.length > 0" class="practice-diag-list">
-          <button v-for="(diag, idx) in judgeResult.diagnostics" :key="`${diag.line}:${diag.column}:${diag.code}:${idx}`" type="button" class="practice-diag-row" data-tip="点击定位到对应代码行" @click="focusLine(diag.line, diag.column)">
-            <span class="practice-diag-loc">[L{{ diag.line }}:{{ diag.column }}]</span>
-            <span class="practice-diag-src">[{{ diagnosticSourceLabel(diag) }}]</span>
-            <span class="practice-diag-msg">{{ diag.message }}</span>
-          </button>
+          <div v-for="(diag, idx) in judgeResult.diagnostics" :key="`${diag.line}:${diag.column}:${diag.code}:${idx}`" class="practice-diag-row">
+            <button type="button" class="practice-diag-jump" data-tip="点击定位到对应代码行" @click="focusLine(diag.line, diag.column)">
+              <span class="practice-diag-loc">[L{{ diag.line }}:{{ diag.column }}]</span>
+              <span class="practice-diag-src">[{{ diagnosticSourceLabel(diag) }}]</span>
+              <span class="practice-diag-msg">{{ diag.message }}</span>
+            </button>
+            <button
+              type="button"
+              class="practice-diag-copy-btn"
+              :class="{ 'is-copied': copiedKey === `diag:${idx}` }"
+              data-tip="复制此条报错"
+              @click.stop="copyErrorText(`diag:${idx}`, formatDiagnosticLine(diag, diagnosticSourceLabel(diag)), '已复制该条报错')"
+            >
+              <LineIcon :name="copiedKey === `diag:${idx}` ? 'check' : 'clipboard'" :size="11" />
+              <span>{{ copiedKey === `diag:${idx}` ? "已复制" : "复制" }}</span>
+            </button>
+          </div>
         </div>
 
-        <div v-if="judgeResult.errorMessage && judgeResult.diagnostics.length === 0 && !hasMatchingCaseError" class="alert-box danger" style="margin-bottom: 0">{{ judgeResult.errorMessage }}</div>
+        <div v-if="judgeResult.errorMessage && judgeResult.diagnostics.length === 0 && !hasMatchingCaseError" class="alert-box danger practice-err-inline-row" style="margin-bottom: 0">
+          <span style="flex: 1; min-width: 0; word-break: break-word">{{ judgeResult.errorMessage }}</span>
+          <button
+            type="button"
+            class="practice-diag-copy-btn"
+            :class="{ 'is-copied': copiedKey === 'topErr' }"
+            @click="copyErrorText('topErr', judgeResult.errorMessage, '已复制该条报错')"
+          >
+            <LineIcon :name="copiedKey === 'topErr' ? 'check' : 'clipboard'" :size="11" />
+            <span>{{ copiedKey === "topErr" ? "已复制" : "复制" }}</span>
+          </button>
+        </div>
 
         <div v-if="judgeResult.caseResults.length > 0" class="practice-case-grid">
           <div v-for="c in judgeResult.caseResults" :key="c.caseId" class="practice-case-card" :class="c.passed ? 'is-pass' : 'is-fail'">
@@ -125,7 +180,18 @@
                 <span>隐藏边界用例</span>
                 <span class="practice-case-tag" :class="c.passed ? 'is-ac' : 'is-fail'">{{ c.passed ? "AC · 通过" : `${caseFailTag(c)} · 未通过` }}</span>
               </div>
-              <div v-if="!c.passed && c.errorMessage" class="practice-case-err">{{ c.errorMessage }}</div>
+              <div v-if="!c.passed && c.errorMessage" class="practice-err-inline-row">
+                <div class="practice-case-err">{{ c.errorMessage }}</div>
+                <button
+                  type="button"
+                  class="practice-diag-copy-btn"
+                  :class="{ 'is-copied': copiedKey === `case:${c.caseId}` }"
+                  @click="copyErrorText(`case:${c.caseId}`, `[隐藏边界用例] ${c.errorMessage}`, '已复制该条报错')"
+                >
+                  <LineIcon :name="copiedKey === `case:${c.caseId}` ? 'check' : 'clipboard'" :size="11" />
+                  <span>{{ copiedKey === `case:${c.caseId}` ? "已复制" : "复制" }}</span>
+                </button>
+              </div>
             </template>
             <template v-else>
               <div class="practice-case-card-top">
@@ -137,7 +203,18 @@
               </div>
               <div v-if="!c.passed && c.expected !== undefined" class="practice-case-io">期望: {{ formatCaseVal(c.expected) }}</div>
               <div v-if="!c.passed && c.actual !== undefined" class="practice-case-io">实际: {{ formatCaseVal(c.actual) }}</div>
-              <div v-if="!c.passed && c.errorMessage" class="practice-case-err">{{ c.errorMessage }}</div>
+              <div v-if="!c.passed && c.errorMessage" class="practice-err-inline-row">
+                <div class="practice-case-err">{{ c.errorMessage }}</div>
+                <button
+                  type="button"
+                  class="practice-diag-copy-btn"
+                  :class="{ 'is-copied': copiedKey === `case:${c.caseId}` }"
+                  @click="copyErrorText(`case:${c.caseId}`, `[${c.name}] ${c.errorMessage}`, '已复制该条报错')"
+                >
+                  <LineIcon :name="copiedKey === `case:${c.caseId}` ? 'check' : 'clipboard'" :size="11" />
+                  <span>{{ copiedKey === `case:${c.caseId}` ? "已复制" : "复制" }}</span>
+                </button>
+              </div>
               <div v-if="c.explanation && !c.passed" class="practice-case-io">说明: {{ c.explanation }}</div>
             </template>
           </div>
@@ -149,7 +226,18 @@
         </details>
 
         <details v-if="judgeResult.stderr" class="practice-stdio-details">
-          <summary>错误输出 (stderr)</summary>
+          <summary class="practice-stdio-summary-row">
+            <span>错误输出 (stderr)</span>
+            <button
+              type="button"
+              class="practice-diag-copy-btn"
+              :class="{ 'is-copied': copiedKey === 'stderr' }"
+              @click.stop.prevent="copyErrorText('stderr', judgeResult.stderr, '已复制 stderr')"
+            >
+              <LineIcon :name="copiedKey === 'stderr' ? 'check' : 'clipboard'" :size="11" />
+              <span>{{ copiedKey === "stderr" ? "已复制" : "复制" }}</span>
+            </button>
+          </summary>
           <pre class="practice-stdio-pre">{{ judgeResult.stderr }}</pre>
         </details>
       </div>
@@ -164,11 +252,18 @@
  * - 严格脱敏隐藏测试用例（仅展示通过/未通过，不泄露输入与断言）
  */
 import type { PracticeCaseResult, PracticeDiagnostic, PracticeJudgeResult, PracticeProblemDetail } from "@myvibe/core";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import LineIcon from "../icons/LineIcon.vue";
 import PracticeCodeEditor from "./PracticeCodeEditor.vue";
 import { formatMmSs } from "./practiceAsyncGuard.js";
+import {
+  clampJudgeDrawerHeight,
+  copyTextToClipboard,
+  formatAllJudgeErrors,
+  formatDiagnosticLine
+} from "./practiceErrorHelpers.js";
 import { PRACTICE_JUDGE_STATUS_LABELS } from "./usePracticeController.js";
+import "./practiceErrorPanel.css";
 
 const props = defineProps<{
   detail: PracticeProblemDetail | null;
@@ -207,13 +302,133 @@ const emit = defineEmits<{
   (e: "export-pitfall", reflection?: string): void;
   (e: "jump-note", id: string): void;
   (e: "switch-mode", mode: "problems" | "scratchpad"): void;
+  (e: "notify", msg: string, isError?: boolean): void;
 }>();
 
+const JUDGE_HEIGHT_KEY = "myvibe:pane-height:practice-judge";
+function loadSavedJudgeHeight(): number | null {
+  try {
+    const raw = window.localStorage.getItem(JUDGE_HEIGHT_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 110 ? Math.round(n) : null;
+  } catch {
+    return null;
+  }
+}
+
+const editorPaneRef = ref<HTMLElement | null>(null);
+const judgeDrawerRef = ref<HTMLElement | null>(null);
 const codeEditorRef = ref<InstanceType<typeof PracticeCodeEditor> | null>(null);
 const pitfallInputRef = ref<HTMLInputElement | null>(null);
 const pitfallInputOpen = ref(false);
 const pitfallReflection = ref("");
 const pitfallComposing = ref(false);
+
+const judgeDrawerHeight = ref<number | null>(loadSavedJudgeHeight());
+const resizingJudge = ref(false);
+const copiedKey = ref("");
+let copyResetTimer: number | undefined;
+let judgeCleanupDrag: (() => void) | undefined;
+
+const judgeDrawerStyle = computed(() =>
+  props.judgeDrawerOpen && judgeDrawerHeight.value !== null
+    ? { height: `${judgeDrawerHeight.value}px` }
+    : undefined
+);
+
+const allErrorCopyText = computed(() =>
+  props.judgeResult ? formatAllJudgeErrors(props.judgeResult, diagnosticSourceLabel) : ""
+);
+
+async function copyErrorText(key: string, text: string, okMsg: string): Promise<void> {
+  if (!text) return;
+  const ok = await copyTextToClipboard(text);
+  if (!ok) {
+    emit("notify", "剪贴板写入失败", true);
+    return;
+  }
+  copiedKey.value = key;
+  if (copyResetTimer !== undefined) window.clearTimeout(copyResetTimer);
+  copyResetTimer = window.setTimeout(() => {
+    copiedKey.value = "";
+  }, 1500);
+  emit("notify", okMsg);
+}
+
+function resetJudgeDrawerHeight(): void {
+  judgeDrawerHeight.value = null;
+  try {
+    window.localStorage.removeItem(JUDGE_HEIGHT_KEY);
+  } catch {
+    // 忽略受限存储异常
+  }
+}
+
+function onJudgeResizeStart(e: PointerEvent): void {
+  if (e.button !== 0 || !props.judgeDrawerOpen) return;
+  const drawerEl = judgeDrawerRef.value;
+  const containerEl = editorPaneRef.value;
+  if (!drawerEl || !containerEl) return;
+
+  e.preventDefault();
+  judgeCleanupDrag?.();
+
+  const handle = e.currentTarget as HTMLElement | null;
+  if (handle && typeof handle.setPointerCapture === "function") {
+    try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  }
+
+  const startY = e.clientY;
+  const startHeight = judgeDrawerHeight.value ?? Math.round(drawerEl.getBoundingClientRect().height);
+  const containerHeight = Math.round(containerEl.getBoundingClientRect().height);
+  let latestHeight = startHeight;
+  let rafId = 0;
+
+  resizingJudge.value = true;
+  document.body.classList.add("mv-global-row-resizing");
+
+  const commit = () => {
+    rafId = 0;
+    judgeDrawerHeight.value = latestHeight;
+  };
+  const onMove = (ev: PointerEvent) => {
+    latestHeight = clampJudgeDrawerHeight(startHeight, ev.clientY - startY, containerHeight);
+    if (!rafId) rafId = window.requestAnimationFrame(commit);
+  };
+  const cleanup = () => {
+    if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
+    resizingJudge.value = false;
+    document.body.classList.remove("mv-global-row-resizing");
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    if (handle && typeof handle.releasePointerCapture === "function") {
+      try { if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
+    judgeCleanupDrag = undefined;
+  };
+  const onUp = () => {
+    cleanup();
+    judgeDrawerHeight.value = latestHeight;
+    try {
+      window.localStorage.setItem(JUDGE_HEIGHT_KEY, String(latestHeight));
+    } catch {
+      // 忽略受限存储异常
+    }
+  };
+
+  judgeCleanupDrag = cleanup;
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+}
+
+onDeactivated(() => judgeCleanupDrag?.());
+onBeforeUnmount(() => {
+  judgeCleanupDrag?.();
+  if (copyResetTimer !== undefined) window.clearTimeout(copyResetTimer);
+});
 
 watch([() => props.detail?.problem.id, () => props.judgeResult], () => {
   pitfallInputOpen.value = false; pitfallReflection.value = "";

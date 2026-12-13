@@ -26,6 +26,7 @@
     "src/renderer/src/components/vault/vaultTransferRules.ts",
     "src/renderer/src/components/vault/quickNoteOrganizeHelpers.ts",
     "src/renderer/src/components/practice/practiceAsyncGuard.ts",
+    "src/renderer/src/components/practice/practiceErrorHelpers.ts",
     "src/renderer/src/components/practice/practiceGenerateHelpers.ts",
     "test/**/*.ts"
   ]
