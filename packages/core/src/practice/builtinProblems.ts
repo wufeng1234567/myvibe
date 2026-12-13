@@ -1,5 +1,5 @@
 /**
- * 「古法编程」内置精选 TypeScript / Node 工程 / 算法题库汇总出口（共 16 题）。
+ * 「古法编程」内置精选 TypeScript / Node 工程 / 算法题库汇总出口（共 19 题）。
  */
 import type { PracticeProblem } from "../schemas/index.js";
 import { BUILTIN_ALGORITHM_PROBLEMS } from "./builtinAlgorithm.js";

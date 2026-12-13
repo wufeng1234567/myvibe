@@ -70,9 +70,9 @@ after(() => {
   }
 });
 
-describe("BUILTIN_PRACTICE_PROBLEMS curated 16-problem bank", () => {
+describe("BUILTIN_PRACTICE_PROBLEMS curated 19-problem bank", () => {
   it("satisfies count, category distribution, schema validation, and test case visibility invariants", () => {
-    assert.equal(BUILTIN_PRACTICE_PROBLEMS.length, 16);
+    assert.equal(BUILTIN_PRACTICE_PROBLEMS.length, 19);
 
     const ids = new Set<string>();
     const categoryCounts = { ts_basics: 0, node_engineering: 0, algorithm: 0 };
@@ -93,6 +93,11 @@ describe("BUILTIN_PRACTICE_PROBLEMS curated 16-problem bank", () => {
       assert.ok(problem.hints.length >= 1 && problem.hints.length <= 5, `${problem.id} hints count out of range`);
       assert.ok(problem.tags.length >= 1 && problem.tags.length <= 12, `${problem.id} tags count out of range`);
       assert.ok(problem.testCases.length >= 4, `${problem.id} must have >= 4 testCases`);
+      assert.match(
+        problem.promptMarkdown,
+        /(场景|为什么|否则|避免|防止|业务)/,
+        `${problem.id} promptMarkdown should explain scenario and why`
+      );
 
       const visibleCount = problem.testCases.filter((tc) => !tc.hidden).length;
       const hiddenCount = problem.testCases.filter((tc) => tc.hidden === true).length;
@@ -103,13 +108,13 @@ describe("BUILTIN_PRACTICE_PROBLEMS curated 16-problem bank", () => {
     }
 
     assert.deepStrictEqual(categoryCounts, {
-      ts_basics: 4,
+      ts_basics: 7,
       node_engineering: 6,
       algorithm: 6
     });
   });
 
-  it("passes real judgePracticeCode (strictTypeCheck + forbidAny) on all 16 referenceSolutions", async () => {
+  it("passes real judgePracticeCode (strictTypeCheck + forbidAny) on all 19 referenceSolutions", async () => {
     const root = makeTempDir("myvibe-builtin-ref-");
     await runBounded(BUILTIN_PRACTICE_PROBLEMS, 4, async (problem) => {
       const res = await judgePracticeCode(root, {
@@ -132,7 +137,7 @@ describe("BUILTIN_PRACTICE_PROBLEMS curated 16-problem bank", () => {
     });
   });
 
-  it("rejects all 16 starterCodes (zero may pass) while compiling cleanly under strict TS", async () => {
+  it("rejects all 19 starterCodes (zero may pass) while compiling cleanly under strict TS", async () => {
     const root = makeTempDir("myvibe-builtin-starter-");
     await runBounded(BUILTIN_PRACTICE_PROBLEMS, 4, async (problem) => {
       const res = await judgePracticeCode(root, {
@@ -163,7 +168,7 @@ describe("BUILTIN_PRACTICE_PROBLEMS curated 16-problem bank", () => {
       assert.ok(disc.starterCode.includes(snippet), `starterCode missing ${snippet}`);
       assert.ok(disc.referenceSolution.includes(snippet), `referenceSolution missing ${snippet}`);
     }
-    assert.ok(disc.promptMarkdown.includes("### 业务场景"));
+    assert.ok(disc.promptMarkdown.includes("### 使用场景与为什么这么做"));
 
     const tree = BUILTIN_PRACTICE_PROBLEMS.find((p) => p.id === "algo-level-order-traversal");
     assert.ok(tree);

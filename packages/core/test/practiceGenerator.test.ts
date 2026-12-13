@@ -545,7 +545,9 @@ describe("practiceGenerator AI Doc-to-Problem pipeline", () => {
   });
 
   it("enforces beginner-friendly prompt rules and rejects missing or mismatched starterCode exports", async () => {
-    assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /everyday Chinese business scenario/i);
+    assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /everyday Chinese causal framing/i);
+    assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /使用场景/);
+    assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /为什么这么做/);
     assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /readonly/i);
     assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /`?starterCode`? and `?referenceSolution`? MUST export the exact same/i);
 

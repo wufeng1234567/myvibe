@@ -14,8 +14,8 @@ export const BUILTIN_TS_BASICS_PART2_PROBLEMS: PracticeProblem[] = [
     sourceRefs: [],
     summary: "在 noUncheckedIndexedAccess 严格约束下实现泛型分组，隔离原型链键名冲突。",
     promptMarkdown: [
-      "### 题目描述",
-      "日常开发中常需要按某个键（例如部门或分类）把一组数据分桶整理（类似 Java 的 `Collectors.groupingBy`），同时避开 JS 普通对象自带原型链属性引起的键名冲突。请实现泛型分组函数 `groupByKey<T, K extends string | number>(items: readonly T[], getKey: (item: T) => K): Partial<Record<K, T[]>>`：",
+      "### 使用场景与为什么这么做",
+      "日常开发中常需要按部门、状态等键把数组分桶整理（类似 Java 的 `Collectors.groupingBy`）。由于普通 JS 对象自带原型链上的 `constructor`、`toString` 等方法，如果直接写 `if (!acc[key])` 去桶里取值，键名叫 `\"constructor\"` 时会错把原型函数当成已有数组并引发 `push is not a function` 崩溃。请实现防原型冲突的泛型分组函数 `groupByKey<T, K extends string | number>(items: readonly T[], getKey: (item: T) => K): Partial<Record<K, T[]>>`：",
       "1. 按 `getKey(item)` 将元素分组，每组内保留原数组相对顺序。",
       "2. 开启 `noUncheckedIndexedAccess: true` 时安全处理桶的读取与创建，禁止使用 `any` 或 `!` 盲猜非空。",
       "3. 禁止修改原数组 `items`。",
@@ -145,8 +145,8 @@ export const BUILTIN_TS_BASICS_PART2_PROBLEMS: PracticeProblem[] = [
     sourceRefs: [],
     summary: "结合 Readonly / Partial / Pick 实现编译期与运行期双重防越权的部分更新。",
     promptMarkdown: [
-      "### 题目描述",
-      "实现用户资料的「受控部分更新」：只允许更新姓名、邮箱和启用状态这三个字段，即使运行时被传入只读字段或多余字段也一律忽略。因为 TS 的类型检查只存在于编译期、运行后会被擦除，请实现 `applyUserPatch(current, patch): UserRecord`：",
+      "### 使用场景与为什么这么做",
+      "实现用户资料的「部分字段安全更新」接口：只允许更新姓名、邮箱和启用状态。TypeScript 的 `Readonly` / `Pick` 等类型检查只在编译期生效，运行后会被完全擦除——如果偷懒直接写 `{ ...current, ...patch }`，攻击者在运行期多传一个 `role: \"admin\"` 就能越权提权。因此必须在运行期手写白名单逐项校验并重组返回值：",
       "",
       "```ts",
       "export interface UserRecord {",
