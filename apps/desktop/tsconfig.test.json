@@ -22,6 +22,7 @@
     "src/renderer/src/utils/codeIndentFormatter.ts",
     "src/renderer/src/utils/codeCompletionEngine.ts",
     "src/renderer/src/utils/bracketMatcher.ts",
+    "src/renderer/src/utils/editorFontSize.ts",
     "src/renderer/src/components/common/facetFilterTypes.ts",
     "src/renderer/src/components/vault/vaultTreeTypes.ts",
     "src/renderer/src/components/vault/vaultTreeBuilder.ts",

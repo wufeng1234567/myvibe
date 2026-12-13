@@ -18,6 +18,10 @@
       </div>
 
       <div class="practice-editor-tools-right">
+        <PracticeFontSizeControl
+          :editor-font-size="editorFontSize"
+          @update:editor-font-size="emit('update:editorFontSize', $event)"
+        />
         <div ref="moreWrapRef" class="practice-more-wrap">
           <button
             type="button"
@@ -135,6 +139,7 @@ import { runWithErrorToast } from "../../utils/errorToast.js";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import LineIcon from "../icons/LineIcon.vue";
 import PracticeCodeEditor from "./PracticeCodeEditor.vue";
+import PracticeFontSizeControl from "./PracticeFontSizeControl.vue";
 import PracticeModeSwitch, { type PracticeWorkspaceMode } from "./PracticeModeSwitch.vue";
 import PracticeScratchpadOutput from "./PracticeScratchpadOutput.vue";
 import { clampScratchpadOutputWidth } from "./practiceErrorHelpers.js";
@@ -153,6 +158,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  (e: "update:editorFontSize", size: number): void;
   (e: "switch-mode", mode: PracticeWorkspaceMode): void;
   (e: "snippet-consumed", seq: number): void;
   (e: "notify", msg: string, isError?: boolean): void;

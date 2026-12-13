@@ -44,6 +44,10 @@
           <span>{{ formattedTimer }}</span>
         </button>
 
+        <PracticeFontSizeControl
+          :editor-font-size="editorFontSize"
+          @update:editor-font-size="emit('update:editorFontSize', $event)"
+        />
         <PracticeEditorMoreMenu
           :actions-disabled="!detail || judging || detailLoading"
           :editor-fullscreen="editorFullscreen"
@@ -237,6 +241,7 @@ import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from "
 import LineIcon from "../icons/LineIcon.vue";
 import PracticeCodeEditor from "./PracticeCodeEditor.vue";
 import PracticeEditorMoreMenu from "./PracticeEditorMoreMenu.vue";
+import PracticeFontSizeControl from "./PracticeFontSizeControl.vue";
 import PracticeModeSwitch, { type PracticeWorkspaceMode } from "./PracticeModeSwitch.vue";
 import { formatMmSs } from "./practiceAsyncGuard.js";
 import {
@@ -286,6 +291,7 @@ const emit = defineEmits<{
   (e: "export-pitfall", reflection?: string): void;
   (e: "jump-note", id: string): void;
   (e: "switch-mode", mode: PracticeWorkspaceMode): void;
+  (e: "update:editorFontSize", size: number): void;
   (e: "notify", msg: string, isError?: boolean): void;
 }>();
 

@@ -3,6 +3,7 @@
  * - 管理题库筛选/检索、会话状态持久化（uiSessionState）、单调序号防竞态加载与 600ms 防抖草稿落盘
  * - 管理倒计时器、KeepAlive 失活自动暂停/冲刷、沙箱判题调度、盲打重挑战状态机与快捷键绑定
  */
+import { clampEditorFontSize } from "../../utils/editorFontSize.js";
 import type {
   PracticeCategory, PracticeDifficulty, PracticeJudgeResult, PracticeProblemDetail,
   PracticeProblemListItem, PracticeProgressStatus, PracticeSettings, PracticeSourceType
@@ -504,6 +505,20 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
     }
   }
 
+  let fontSizeSaveSeq = 0;
+  async function setEditorFontSize(nextSize: number): Promise<void> {
+    const safeSize = clampEditorFontSize(nextSize, settings.value?.editorFontSize);
+    if (settings.value?.editorFontSize === safeSize) return;
+    const prev = settings.value;
+    if (prev) settings.value = { ...prev, editorFontSize: safeSize };
+    const seq = ++fontSizeSaveSeq;
+    try {
+      const saved = await window.myvibe.savePracticeSettings({ editorFontSize: safeSize });
+      if (seq === fontSizeSaveSeq) settings.value = saved;
+    } catch {
+      if (seq === fontSizeSaveSeq && prev) settings.value = prev;
+    }
+  }
   function updatePracticeSettings(saved: PracticeSettings): void { settings.value = saved; }
 
   async function deleteCustomProblem(id: string): Promise<void> {
@@ -578,6 +593,6 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
     startBlindRetry, deleteCustomProblem, resetFilters, toggleTimer, resetTimer, setTimerDuration,
     toggleProblemDrawerMode, setWorkspaceMode, setActiveGuideLessonId, openGuideLesson,
     trySnippetInScratchpad, clearPendingSnippet, openProblemFromGuide,
-    exportPitfallNote, handleProblemsGenerated, updatePracticeSettings
+    exportPitfallNote, handleProblemsGenerated, setEditorFontSize, updatePracticeSettings
   };
 }

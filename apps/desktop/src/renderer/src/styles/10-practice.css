@@ -280,7 +280,7 @@
   --practice-editor-font: 14px; --practice-editor-lh: 22px;
 }
 .practice-code-gutter {
-  width: 34px; flex: none; overflow: hidden; user-select: none; background: var(--bg-sidebar);
+  width: clamp(36px, calc(var(--practice-editor-font) * 2.5), 50px); flex: none; overflow: hidden; user-select: none; background: var(--bg-sidebar);
   border-right: 1px solid var(--border); padding: 12px 0 28px; text-align: center;
   font-family: Consolas, "Cascadia Code", "JetBrains Mono", ui-monospace, monospace;
   font-size: clamp(10.5px, calc(var(--practice-editor-font) - 2.5px), 13px); line-height: var(--practice-editor-lh);

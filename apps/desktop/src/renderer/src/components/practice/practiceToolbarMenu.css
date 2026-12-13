@@ -182,3 +182,52 @@
   color: var(--ok-text, #1a7f37);
   font-weight: 700;
 }
+
+.practice-font-ctrl {
+  display: inline-flex;
+  align-items: center;
+  height: 29px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-canvas);
+}
+
+.practice-font-btn,
+.practice-font-readout {
+  height: 100%;
+  border: none;
+  background: transparent;
+  padding: 0 7px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.practice-font-btn:first-child { border-radius: 6px 0 0 6px; }
+.practice-font-btn:last-child { border-radius: 0 6px 6px 0; }
+
+.practice-font-readout {
+  min-width: 40px;
+  padding: 0 6px;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+
+.practice-font-btn:hover:not(:disabled),
+.practice-font-readout:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.practice-font-btn:disabled,
+.practice-font-readout:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

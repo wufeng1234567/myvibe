@@ -19,6 +19,7 @@
     <PracticeScratchpadPane
       v-else-if="workspaceMode === 'scratchpad'"
       :editor-font-size="settings?.editorFontSize"
+      @update:editor-font-size="setEditorFontSize"
       :strict-type-check="settings?.strictTypeCheck"
       :pending-snippet="pendingScratchpadSnippet"
       @switch-mode="setWorkspaceMode"
@@ -114,6 +115,7 @@
           :formatted-timer="formattedTimer"
           :is-overtime="isOvertime"
           :editor-font-size="settings?.editorFontSize"
+      @update:editor-font-size="setEditorFontSize"
           :strict-type-check="settings?.strictTypeCheck"
           :exporting-pitfall="exportingPitfall"
           :last-exported-note-id="lastExportedNoteId"
@@ -192,7 +194,7 @@ const {
   deleteCustomProblem, resetFilters, toggleTimer, resetTimer, setTimerDuration,
   toggleProblemDrawerMode, setWorkspaceMode, setActiveGuideLessonId, openGuideLesson,
   trySnippetInScratchpad, clearPendingSnippet, openProblemFromGuide,
-  exportPitfallNote, handleProblemsGenerated, updatePracticeSettings
+  exportPitfallNote, handleProblemsGenerated, setEditorFontSize, updatePracticeSettings
 } = usePracticeController({ notify, onRefreshStatus: () => emit("refresh-status") });
 
 function onOpenGenerate(): void {
