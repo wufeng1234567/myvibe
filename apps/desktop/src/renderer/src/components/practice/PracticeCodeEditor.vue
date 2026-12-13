@@ -65,6 +65,7 @@
  */
 import { computed, nextTick, ref, watch } from "vue";
 import { findMatchingBracket } from "../../utils/bracketMatcher.js";
+import { toggleLineComment as toggleCodeLineComment } from "../../utils/codeCommentToggle.js";
 import { applyCompletionItem, getCodeCompletions, type CompletionItem } from "../../utils/codeCompletionEngine.js";
 import { formatCodeIndentation } from "../../utils/codeIndentFormatter.js";
 import { highlightTypeScriptCode } from "../../utils/tsSyntaxHighlight.js";
@@ -333,9 +334,34 @@ function formatIndentation(): boolean {
   return res.changed;
 }
 
+function toggleLineComment(): boolean {
+  closeCompletion();
+  const el = textareaRef.value;
+  if (!el) return false;
+  el.focus();
+  if (props.disabled || props.readonly) return false;
+  const res = toggleCodeLineComment(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
+  if (res.changed) {
+    applyTextReplacement(el, res.code, res.selectionStart, res.selectionEnd, true);
+  }
+  return res.changed;
+}
+
 function onTextareaKeydown(e: KeyboardEvent): void {
   const el = textareaRef.value;
-  if (!el || e.isComposing) return;
+  if (!el) return;
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    (e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide")
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!props.disabled && !props.readonly) toggleLineComment();
+    return;
+  }
+  if (e.isComposing) return;
   if ((e.ctrlKey || e.metaKey) && e.code === "Space" && !e.altKey && !e.shiftKey) {
     e.preventDefault();
     e.stopPropagation();
@@ -494,5 +520,5 @@ function focusLine(line: number, column = 1): void {
   syncOverlayScroll();
 }
 
-defineExpose({ focusLine, formatIndentation });
+defineExpose({ focusLine, formatIndentation, toggleLineComment });
 </script>

@@ -17,6 +17,7 @@
     "src/renderer/src/utils/highlight.ts",
     "src/renderer/src/utils/floatingResizeMath.ts",
     "src/renderer/src/utils/tsSyntaxHighlight.ts",
+    "src/renderer/src/utils/codeCommentToggle.ts",
     "src/renderer/src/utils/codeIndentFormatter.ts",
     "src/renderer/src/utils/codeCompletionEngine.ts",
     "src/renderer/src/utils/bracketMatcher.ts",
