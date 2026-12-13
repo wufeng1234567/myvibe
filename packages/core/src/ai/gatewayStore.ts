@@ -57,6 +57,7 @@ export function getAiGatewayConfig(root: string): AiGatewayConfig {
     apiKey: envKey,
     defaultTextModel: DEFAULT_MAGPIE_MODEL,
     defaultVisionModel: DEFAULT_MAGPIE_MODEL,
+    quickNoteModel: "",
     defaultReasoningEffort: DEFAULT_REASONING_EFFORT,
     modelReasoningEfforts: {},
     timeoutMs: 90_000,
@@ -80,6 +81,8 @@ export function getAiGatewayConfig(root: string): AiGatewayConfig {
         typeof parsed.defaultVisionModel === "string" && parsed.defaultVisionModel.trim()
           ? parsed.defaultVisionModel.trim()
           : defaults.defaultVisionModel,
+      quickNoteModel:
+        typeof parsed.quickNoteModel === "string" ? parsed.quickNoteModel.trim() : defaults.quickNoteModel,
       defaultReasoningEffort:
         typeof parsed.defaultReasoningEffort === "string" && parsed.defaultReasoningEffort.trim()
           ? parsed.defaultReasoningEffort.trim()
@@ -126,6 +129,8 @@ export function saveAiGatewayConfig(root: string, patch: Partial<AiGatewayConfig
       patch.defaultVisionModel !== undefined
         ? patch.defaultVisionModel.trim() || prev.defaultVisionModel
         : prev.defaultVisionModel,
+    quickNoteModel:
+      patch.quickNoteModel !== undefined ? patch.quickNoteModel.trim() : prev.quickNoteModel || "",
     defaultReasoningEffort:
       patch.defaultReasoningEffort !== undefined
         ? patch.defaultReasoningEffort.trim() || DEFAULT_REASONING_EFFORT

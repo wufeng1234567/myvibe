@@ -12,6 +12,8 @@ export interface AiGatewayConfig {
   apiKey: string;
   defaultTextModel: string;
   defaultVisionModel: string;
+  /** 随手记智能整理专用模型；空串或未设置时自动选用轻量 Flash 档低成本模型 */
+  quickNoteModel?: string;
   /** 全局默认思考强度（如 none / low / medium / high / xhigh / max）；当单模型未单独覆盖时自动就近匹配 */
   defaultReasoningEffort: string;
   /** 按模型 ID 持久化保留的思考强度（reasoning_effort），空字符串或缺失表示跟随全局默认 */

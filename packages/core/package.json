@@ -18,7 +18,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test --test-concurrency=4 dist-test/test/core.test.js dist-test/test/fixtures.test.js dist-test/test/polishIteration.test.js dist-test/test/vaultFileOps.test.js dist-test/test/quickNotesAndVaultCrud.test.js dist-test/test/dshDelegation.test.js dist-test/test/searchAndFormats.test.js dist-test/test/practiceStore.test.js dist-test/test/practiceJudge.test.js dist-test/test/practiceJudgeStress.test.js dist-test/test/practiceScratchpad.test.js dist-test/test/builtinBank.test.js dist-test/test/practiceGenerator.test.js"
+    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test --test-concurrency=4 dist-test/test/core.test.js dist-test/test/fixtures.test.js dist-test/test/polishIteration.test.js dist-test/test/vaultFileOps.test.js dist-test/test/quickNotesAndVaultCrud.test.js dist-test/test/quickNoteOrganize.test.js dist-test/test/dshDelegation.test.js dist-test/test/searchAndFormats.test.js dist-test/test/practiceStore.test.js dist-test/test/practiceJudge.test.js dist-test/test/practiceJudgeStress.test.js dist-test/test/practiceScratchpad.test.js dist-test/test/builtinBank.test.js dist-test/test/practiceGenerator.test.js"
   },
   "dependencies": {
     "domutils": "^4.0.2",

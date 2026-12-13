@@ -191,6 +191,22 @@ export {
   type UpdateVaultTextFilePayload
 } from "./vault/vaultStore.js";
 export {
+  applyQuickNoteOrganizePlan,
+  organizeQuickNotesPreview,
+  parseQuickNoteOrganizePlan,
+  resolveQuickNoteOrganizeModel,
+  sanitizeOrganizeVaultFolder,
+  type AppliedOrganizeOutput,
+  type ApplyQuickNoteOrganizePayload,
+  type ApplyQuickNoteOrganizeResult,
+  type OrganizeQuickNotesPreviewPayload,
+  type QuickNoteOrganizeDraftItem,
+  type QuickNoteOrganizePhase,
+  type QuickNoteOrganizePreviewResult,
+  type QuickNoteOrganizeProgress,
+  type QuickNoteOrganizeTarget
+} from "./vault/quickNoteOrganize.js";
+export {
   startVaultFolderWatcher,
   type VaultFolderWatcherHandle
 } from "./vault/folderWatcher.js";
