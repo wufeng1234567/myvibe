@@ -1090,4 +1090,88 @@ describe("practiceJudge isolated TypeScript + Node sandbox", () => {
     assert.equal(builtinBlockedScript.status, "passed");
     assert.equal(builtinBlockedScript.passed, true);
   });
+
+  it("unlinks _fn_runner.mjs before user code runs, preserves visible fatal diagnostics, and records timed-out cases", async () => {
+    const root = makeTempDir("myvibe-judge-hardened-");
+
+    // 1. User node_engineering code reading cwd cannot see or read _fn_runner.mjs hidden evalCode
+    const runnerHiddenRes = await judgePracticeCode(root, {
+      problem: makeInlineProblem({
+        id: "runner-self-unlink",
+        category: "node_engineering",
+        entryExport: "listSandboxFiles",
+        testCases: [
+          { id: "v1", name: "visible check", evalCode: "assert.deepStrictEqual(sol.listSandboxFiles(), ['solution.mjs']);" },
+          { id: "h1", name: "hidden token check", evalCode: "const SECRET_EVAL_TOKEN = 1; assert.ok(SECRET_EVAL_TOKEN === 1);", hidden: true }
+        ]
+      }),
+      code: [
+        'import fs from "node:fs";',
+        "export function listSandboxFiles(): string[] {",
+        "  return fs.readdirSync(process.cwd());",
+        "}"
+      ].join("\n")
+    });
+    assert.equal(runnerHiddenRes.status, "passed");
+    assert.equal(runnerHiddenRes.passedCount, 2);
+
+    // 2. Visible-case uncaughtException (fatal) still reports real visible diagnostic even when hidden cases exist
+    const visibleFatalRes = await judgePracticeCode(root, {
+      problem: makeInlineProblem({
+        id: "visible-fatal-with-hidden",
+        entryExport: "triggerFatal",
+        timeoutMs: 3000,
+        testCases: [
+          { id: "vis", name: "visible crash", args: [1], expected: 1 },
+          { id: "hid", name: "hidden ok", args: [2], expected: 2, hidden: true }
+        ]
+      }),
+      code: [
+        "export async function triggerFatal(n: number): Promise<number> {",
+        "  if (n === 1) {",
+        '    setTimeout(() => { throw new Error("visible async uncaught boom"); }, 10);',
+        "    await new Promise((r) => setTimeout(r, 80));",
+        "  }",
+        "  return n;",
+        "}"
+      ].join("\n")
+    });
+    assert.equal(visibleFatalRes.status, "runtime_error");
+    assert.equal(visibleFatalRes.passed, false);
+    assert.ok(visibleFatalRes.errorMessage?.includes("visible async uncaught boom"));
+    assert.equal(visibleFatalRes.caseResults[0]?.caseId, "vis");
+    assert.equal(visibleFatalRes.caseResults[0]?.passed, false);
+    assert.ok(visibleFatalRes.caseResults[0]?.errorMessage?.includes("visible async uncaught boom"));
+
+    // 3. Timeout after passing earlier visible case still records failed caseResults for hidden/unpassed cases
+    const timeoutCasesRes = await judgePracticeCode(root, {
+      problem: makeInlineProblem({
+        id: "timeout-preserves-cases",
+        entryExport: "hangOnSecond",
+        timeoutMs: 350,
+        testCases: [
+          { id: "vis1", name: "fast visible", args: [1], expected: 1 },
+          { id: "hid2", name: "hang hidden", args: [2], expected: 2, hidden: true }
+        ]
+      }),
+      timeoutMs: 350,
+      code: [
+        "export async function hangOnSecond(n: number): Promise<number> {",
+        "  if (n === 1) {",
+        "    await new Promise((r) => setTimeout(r, 40));",
+        "    return 1;",
+        "  }",
+        "  await new Promise(() => {});",
+        "  return n;",
+        "}"
+      ].join("\n")
+    });
+    assert.equal(timeoutCasesRes.status, "timeout");
+    assert.equal(timeoutCasesRes.passed, false);
+    assert.equal(timeoutCasesRes.caseResults.length, 2);
+    assert.equal(timeoutCasesRes.caseResults[0]?.passed, true);
+    assert.equal(timeoutCasesRes.caseResults[1]?.caseId, "hid2");
+    assert.equal(timeoutCasesRes.caseResults[1]?.passed, false);
+    assert.equal(timeoutCasesRes.caseResults[1]?.errorMessage, "隐藏用例执行超时");
+  });
 });

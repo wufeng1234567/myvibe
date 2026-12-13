@@ -17,6 +17,10 @@ export const BUILTIN_ALGORITHM_PART1_PROBLEMS: PracticeProblem[] = [
       "### 题目描述",
       "给定整数数组 `nums` 与目标值 `target`，找出数组中**两个不同下标** `i < j` 使得 `nums[i] + nums[j] === target`，返回 `[i, j]`；若不存在合法解则返回 `[]`。",
       "",
+      "```ts",
+      "export function twoSum(nums: number[], target: number): [number, number] | []",
+      "```",
+      "",
       "### 要求",
       "- 时间复杂度需优于 $O(n^2)$（一次遍历哈希表 $O(n)$）。",
       "- 不得重复使用同一元素下标（如 `nums = [3, 2, 4], target = 6` 应返回 `[1, 2]` 而非 `[0, 0]`）。",
@@ -106,6 +110,10 @@ export const BUILTIN_ALGORITHM_PART1_PROBLEMS: PracticeProblem[] = [
     promptMarkdown: [
       "### 题目描述",
       "给定字符串 `s`，请你找出其中**不含有重复字符**的**最长连续子串**的长度。",
+      "",
+      "```ts",
+      "export function lengthOfLongestSubstring(s: string): number",
+      "```",
       "",
       "### 要求",
       "- 空字符串返回 `0`。",
@@ -200,6 +208,10 @@ export const BUILTIN_ALGORITHM_PART1_PROBLEMS: PracticeProblem[] = [
     promptMarkdown: [
       "### 题目描述",
       "给定只包含 `'('`、`')'`、`'{'`、`'}'`、`'['`、`']'` 的字符串 `s`，判断括号是否有效匹配：",
+      "",
+      "```ts",
+      "export function isValidParentheses(s: string): boolean",
+      "```",
       "- 左括号必须用相同类型的右括号闭合；",
       "- 左括号必须以正确的顺序闭合；",
       "- 空字符串 `\"\"` 视为合法，返回 `true`。"

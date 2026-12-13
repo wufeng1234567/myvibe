@@ -21,6 +21,7 @@ import {
 } from "../schemas/index.js";
 import { getVaultFileDetail, readFileChunk } from "../vault/vaultStore.js";
 import { judgePracticeCode } from "./practiceJudge.js";
+import { checkStarterExportParity } from "./practiceSignatureCheck.js";
 
 export const MAX_PER_DOC_CHARS = 4_500;
 export const MAX_TOTAL_DIGEST_CHARS = 14_000;
@@ -52,31 +53,37 @@ export const PRACTICE_GEN_SYSTEM_PROMPT = [
   '  "difficulty": "easy" | "medium" | "hard",',
   '  "judgeMode": "function_cases" | "node_script",',
   '  "summary": "one concise Chinese summary sentence (<= 120 chars)",',
-  '  "promptMarkdown": "complete Chinese problem statement with TypeScript signature, constraints, input-output rules, and 2 examples",',
+  '  "promptMarkdown": "Chinese problem statement starting with a plain-language business scenario, then TypeScript named types & exact signature, constraints, and 2 examples",',
   '  "hints": ["2 to 3 progressive Chinese hints without giving full solution code"],',
   '  "tags": ["2 to 5 short lowercase tags"],',
-  '  "starterCode": "compilable TypeScript skeleton with clean exported signature, strict types, NO any, and NO solution logic (e.g. throw new Error(\\"Not implemented\\"))",',
+  '  "starterCode": "compilable TypeScript skeleton with clean top-level exported types/interfaces, matching exported function signature, helpful 1-line scaffolding where needed, NO any, and NO solution logic (e.g. throw new Error(\\"Not implemented\\"))",',
   '  "entryExport": "valid TypeScript identifier exported by starterCode & referenceSolution (required for function_cases)",',
   '  "forbidAny": true,',
   '  "testCases": [',
   '    { "id": "case-1", "name": "short name", "args": [...], "expected": ..., "hidden": false, "explanation": "clear Chinese explanation" }',
   "  ],",
   '  "referenceSolution": "complete strict TypeScript implementation passing all testCases",',
-  '  "solutionNotes": "concise Chinese explanation of key algorithm and TypeScript pitfalls",',
+  '  "solutionNotes": "concise Chinese explanation of key logic and TypeScript pitfalls",',
   '  "slugHint": "lowercase-ascii-slug"',
   "}",
   "",
   "CRITICAL CONSTRAINTS:",
-  "1. Strict TypeScript: both starterCode and referenceSolution compile under strict: true and noUncheckedIndexedAccess: true.",
+  "1. Pedagogy & Readable Types (Beginner-Friendly):",
+  "   - Lead `promptMarkdown` with a clear, everyday Chinese business scenario (what problem to solve in plain words) BEFORE introducing TS type concepts or terminology.",
+  "   - Extract complex union/intersection/object parameter types into clean top-level `export type` / `export interface` declarations in BOTH `starterCode` and `referenceSolution` (NEVER stuff complex unions/intersections inline inside function parameter parentheses).",
+  "   - Use `readonly T[]` / `ReadonlyArray<T>` / `Readonly<...>` whenever mutating inputs is forbidden or tests pass `Object.freeze(...)`.",
+  "   - When requiring a specific helper pattern (e.g. `assertNever(value: never): never`), include its exported scaffold in `starterCode` and explain how to use it.",
+  "2. Strict TypeScript: both starterCode and referenceSolution compile under strict: true and noUncheckedIndexedAccess: true.",
+  "   - `starterCode` and `referenceSolution` MUST export the exact same `entryExport` name and matching parameter signature.",
   "   - Handle indexed lookups (arr[i], record[key]) safely for undefined.",
   "   - ZERO `any`, ZERO `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck`.",
   "   - ZERO `eval`, `Function`, `Reflect`, `globalThis`, `global`, `window`, `self`, `module`, or dynamic imports.",
   "   - For `ts_basics` and `algorithm`: ZERO imports allowed (pure TypeScript only).",
   "   - For `node_engineering`: only safe Node built-ins (`node:path`, `node:crypto`, `node:events`, `node:stream`, `node:stream/promises`, `node:buffer`, `node:util`, `node:url`, `node:assert`, `node:assert/strict`, `node:fs`, `node:fs/promises`, `node:readline`, `node:os`, `node:http`).",
-  "2. starterCode MUST NOT already pass all testCases.",
-  "3. testCases MUST contain 4 to 6 cases: >= 1 visible (`hidden: false` with `explanation`) and >= 1 hidden (`hidden: true` covering edge/boundary cases).",
+  "3. starterCode MUST NOT already pass all testCases.",
+  "4. testCases MUST contain 4 to 6 cases: >= 1 visible (`hidden: false` with `explanation`) and >= 1 hidden (`hidden: true` covering edge/boundary cases).",
   "   - Whenever standard deep equality of arguments and return value suffices in `function_cases`, prefer `{ id, name, args, expected, hidden?, explanation? }` over `evalCode` to avoid syntax errors.",
-  "   - If `evalCode` IS used: it MUST ONLY be valid plain JavaScript (NO TypeScript types or import/export), invoked as `async (sol, assert) => { ... }`. Always `await` async assertions (`await assert.rejects(...)`). Forbidden APIs apply only to user code; `evalCode` executes inside the Worker.",
+  "   - If `evalCode` IS used: it MUST ONLY be valid plain JavaScript (NO TypeScript types or import/export), invoked as `async (sol, assert) => { ... }`. Always `await` async assertions (`await assert.rejects(...)`). Prefer `assert.throws(..., Error)` or `await assert.rejects(..., Error)` over brittle message regexes unless exact wording is explicitly required in `promptMarkdown`.",
   "   - Use `node_script` only when the task specifically tests CLI stdin/stdout or filesystem script behavior (`stdin` + `expectedStdout` or JSON `expected`)."
 ].join("\n");
 
@@ -428,6 +435,17 @@ export async function verifyPracticeCandidate(
     updatedAt: ""
   };
 
+  if (normalized.judgeMode === "function_cases" && normalized.entryExport) {
+    const parityErr = checkStarterExportParity(
+      normalized.starterCode,
+      normalized.referenceSolution,
+      normalized.entryExport
+    );
+    if (parityErr) {
+      return { ok: false, feedback: parityErr };
+    }
+  }
+
   const refJudge = await judgePracticeCode(root, { problem: tempProblem, code: normalized.referenceSolution, strictTypeCheck: true });
   if (!refJudge.passed) {
     return { ok: false, feedback: formatJudgeFailure("referenceSolution", refJudge) };
@@ -436,6 +454,13 @@ export async function verifyPracticeCandidate(
   const starterJudge = await judgePracticeCode(root, { problem: tempProblem, code: normalized.starterCode, strictTypeCheck: true });
   if (starterJudge.status === "compile_error" || starterJudge.status === "timeout") {
     return { ok: false, feedback: formatJudgeFailure("starterCode", starterJudge) };
+  }
+  const missingStarterExport = starterJudge.caseResults.some((c) => c.errorMessage?.includes("未找到导出函数"));
+  if (missingStarterExport) {
+    return {
+      ok: false,
+      feedback: `starterCode failed runtime export check for "${normalized.entryExport ?? ""}": make sure starterCode exports that function cleanly and throws Error("Not implemented").`
+    };
   }
   if (starterJudge.passed) {
     return {

@@ -167,10 +167,10 @@ export function runScratchpadGate1(
           moduleResolution: ts.ModuleResolutionKind.Bundler,
           moduleDetection: ts.ModuleDetectionKind.Force,
           strict: useStrictTs,
-          noImplicitAny: false,
-          // 融合模式关闭 strictNullChecks，确保无注解的 `const res = []` 不推成 `never[]` 绊倒 JS 习惯
+          // 显式 `"ts"` + `strictTypeCheck` 与刷题判题区对齐；`auto` 混合模式关闭严格检查防 `const res = []` 误报
+          noImplicitAny: useStrictTs,
           strictNullChecks: useStrictTs,
-          noUncheckedIndexedAccess: false,
+          noUncheckedIndexedAccess: useStrictTs,
           noEmitOnError: true,
           types: []
         };

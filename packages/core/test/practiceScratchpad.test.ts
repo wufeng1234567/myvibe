@@ -172,4 +172,45 @@ describe("runPracticeScratchpad unified auto JS/TS runner", () => {
     assert.equal(emptyRes.ok, true);
     assert.equal(emptyRes.stdout, "");
   });
+
+  it("enforces strictNullChecks, noImplicitAny, and noUncheckedIndexedAccess when language is ts with strictTypeCheck", async () => {
+    const root = makeTempDir("myvibe-sp-strict-");
+    const strictCode = [
+      "function headLen(items: string[], nullable: string | null, extra) {",
+      "  const first = items[0];",
+      "  return first.toUpperCase().length + nullable.length + String(extra).length;",
+      "}",
+      'console.log(headLen(["ok"], "hi", 1));'
+    ].join("\n");
+
+    const strictRes = await runPracticeScratchpad(root, {
+      language: "ts",
+      strictTypeCheck: true,
+      code: strictCode
+    });
+    assert.equal(strictRes.status, "compile_error");
+    assert.equal(strictRes.ok, false);
+    assert.equal(strictRes.language, "ts");
+    const diagCodes = new Set(strictRes.diagnostics.map((d) => d.code));
+    assert.equal(diagCodes.has(7006), true, "expected noImplicitAny TS7006");
+    assert.equal(
+      strictRes.diagnostics.some((d) => /possibly 'undefined'/i.test(d.message)),
+      true,
+      "expected noUncheckedIndexedAccess diagnostic"
+    );
+    assert.equal(
+      strictRes.diagnostics.some((d) => /possibly 'null'/i.test(d.message)),
+      true,
+      "expected strictNullChecks diagnostic"
+    );
+
+    const relaxedRes = await runPracticeScratchpad(root, {
+      language: "ts",
+      strictTypeCheck: false,
+      code: strictCode
+    });
+    assert.equal(relaxedRes.status, "ok");
+    assert.equal(relaxedRes.ok, true);
+    assert.match(relaxedRes.stdout, /5/);
+  });
 });

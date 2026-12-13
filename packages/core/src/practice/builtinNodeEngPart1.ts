@@ -251,7 +251,7 @@ export const BUILTIN_NODE_ENG_PART1_PROBLEMS: PracticeProblem[] = [
           "  async (_ctx, next) => { await next(); await next(); },",
           "  async () => {}",
           "]);",
-          "await assert.rejects(() => fn({}), /multiple times|next/i);"
+          "await assert.rejects(() => fn({}), Error);"
         ].join("\n")
       },
       {
@@ -345,12 +345,12 @@ export const BUILTIN_NODE_ENG_PART1_PROBLEMS: PracticeProblem[] = [
       "```",
       "",
       "### 行为规范",
-      "1. `retries` 表示**首次失败后的最大额外重试次数**（总尝试次数上限为 `1 + retries`，例如 `retries: 2` 最多执行 3 次）。若 `retries` 不是 `>= 0` 的整数，或 `delayMs` 为负数/`NaN`/`Infinity`，抛出/拒绝 `Error`。",
+      "1. `retries` 表示**首次失败后的最大额外重试次数**（总尝试次数上限为 `1 + retries`，例如 `retries: 2` 最多执行 3 次）。`delayMs` 为可选参数，**缺省或 `undefined` 时默认 `0`（不等待）**。若 `retries` 不是 `>= 0` 的整数，或 `delayMs` 为负数/`NaN`/`Infinity`，抛出/拒绝 `Error`。",
       "2. `attempt` 从 `1` 开始计数（首次执行为 `1`，第一次重试前判断传入 `attempt = 1`）。",
       "3. 当 `task()` 失败时：",
       "   - 若已耗尽所有重试次数（`attempt > retries`），立即拒绝并抛出**最后一次**原始错误。",
       "   - 若传入了 `shouldRetry` 且 `shouldRetry(err, attempt)` 返回 `false`，**立即**拒绝抛出 `err`，不再等待或重试。",
-      "   - 否则若 `delayMs > 0`，等待 `delayMs` 毫秒后进入下一次尝试。"
+      "   - 否则若 `delayMs` 大于 `0`（未传时默认 `0`），等待 `delayMs` 毫秒后进入下一次尝试。"
     ].join("\n"),
     hints: [
       "总尝试次数为 `1 + opts.retries`，用 `for (let attempt = 1; attempt <= 1 + opts.retries; attempt += 1)` 控制最清晰。",

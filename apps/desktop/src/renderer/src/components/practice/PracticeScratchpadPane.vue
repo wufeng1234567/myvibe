@@ -26,6 +26,18 @@
             刷题
           </button>
         </div>
+
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="{ active: strictTsMode }"
+          :aria-pressed="strictTsMode"
+          data-testid="scratchpad-strict-ts-toggle"
+          :data-tip="strictTsMode ? '严格 TS 校验（与刷题区一致，点击切回混合模式）' : '混合模式（兼容 JS/TS 混写，点击开启严格 TS）'"
+          @click="toggleStrictTsMode"
+        >
+          严格 TS
+        </button>
       </div>
 
       <div class="practice-editor-tools-right">
@@ -215,7 +227,7 @@ import type {
   PracticeScratchpadResult,
   PracticeScratchpadStatus
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onDeactivated, ref } from "vue";
+import { computed, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../../utils/errorToast.js";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
@@ -260,6 +272,39 @@ const result = ref<PracticeScratchpadResult | null>(null);
 const outputCollapsed = ref(false);
 
 const SCRATCHPAD_OUT_WIDTH_KEY = "myvibe:pane-width:practice-scratchpad-out";
+const SCRATCHPAD_STRICT_TS_KEY = "myvibe:practice:scratchpad-strict-ts";
+
+function loadSavedStrictTs(fallbackStrict: boolean): { hasOverride: boolean; value: boolean } {
+  try {
+    const raw = window.localStorage.getItem(SCRATCHPAD_STRICT_TS_KEY);
+    if (raw === "1") return { hasOverride: true, value: true };
+    if (raw === "0") return { hasOverride: true, value: false };
+    return { hasOverride: false, value: fallbackStrict };
+  } catch {
+    return { hasOverride: false, value: fallbackStrict };
+  }
+}
+
+const initialStrictTs = loadSavedStrictTs(props.strictTypeCheck !== false);
+let hasStrictTsOverride = initialStrictTs.hasOverride;
+const strictTsMode = ref<boolean>(initialStrictTs.value);
+
+watch(
+  () => props.strictTypeCheck,
+  (nextVal) => {
+    if (!hasStrictTsOverride) strictTsMode.value = nextVal !== false;
+  }
+);
+
+function toggleStrictTsMode(): void {
+  strictTsMode.value = !strictTsMode.value;
+  hasStrictTsOverride = true;
+  try {
+    window.localStorage.setItem(SCRATCHPAD_STRICT_TS_KEY, strictTsMode.value ? "1" : "0");
+  } catch {
+    // 忽略受限存储异常
+  }
+}
 function loadSavedOutputWidth(): number | null {
   try {
     const raw = window.localStorage.getItem(SCRATCHPAD_OUT_WIDTH_KEY);
@@ -449,9 +494,9 @@ async function runCode(): Promise<void> {
       () =>
         window.myvibe.runPracticeScratchpad(
           toIpcPlain({
-            language: "auto",
+            language: strictTsMode.value ? "ts" : "auto",
             code: code.value,
-            strictTypeCheck: props.strictTypeCheck
+            strictTypeCheck: strictTsMode.value
           })
         )
     );

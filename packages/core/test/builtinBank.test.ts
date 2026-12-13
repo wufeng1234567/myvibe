@@ -150,4 +150,24 @@ describe("BUILTIN_PRACTICE_PROBLEMS curated 16-problem bank", () => {
     const leaked = fs.readdirSync(isolatedTmpDir).filter((d) => d.startsWith("myvibe-practice-"));
     assert.deepEqual(leaked, []);
   });
+
+  it("keeps readable named types and readonly signatures on curated problems", () => {
+    const disc = BUILTIN_PRACTICE_PROBLEMS.find((p) => p.id === "ts-discriminated-result");
+    assert.ok(disc);
+    for (const snippet of [
+      "export type FailureReason",
+      "export type TaskOutcome",
+      "export function assertNever",
+      "items: readonly TaskOutcome[]"
+    ]) {
+      assert.ok(disc.starterCode.includes(snippet), `starterCode missing ${snippet}`);
+      assert.ok(disc.referenceSolution.includes(snippet), `referenceSolution missing ${snippet}`);
+    }
+    assert.ok(disc.promptMarkdown.includes("### 业务场景"));
+
+    const tree = BUILTIN_PRACTICE_PROBLEMS.find((p) => p.id === "algo-level-order-traversal");
+    assert.ok(tree);
+    assert.ok(tree.starterCode.includes("root: TreeNode | null"));
+    assert.ok(tree.referenceSolution.includes("root: TreeNode | null"));
+  });
 });

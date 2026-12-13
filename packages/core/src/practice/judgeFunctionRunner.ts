@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { pathToFileURL } from "node:url";
 import type { PracticeCaseResult, PracticeTestCase } from "../schemas/practice.js";
 import {
   MAX_CASE_STREAM_BYTES,
@@ -60,7 +61,7 @@ type RunnerIpcMsg =
   | { type: "fatal"; origIdx: number | null; hidden: boolean; errorMessage: string };
 
 function buildFunctionRunnerSource(mjsPath: string, cases: readonly PracticeTestCase[]): string {
-  const importTarget = JSON.stringify(`./${path.basename(mjsPath)}`);
+  const importTarget = JSON.stringify(pathToFileURL(mjsPath).href);
   const propsJson = JSON.stringify([...PROCESS_BUILTIN_PROPS]);
   const evalBlocks: string[] = [];
   for (const [origIdx, tc] of cases.entries()) {
@@ -72,8 +73,14 @@ function buildFunctionRunnerSource(mjsPath: string, cases: readonly PracticeTest
   }
   return [
     `import assert from "node:assert/strict";`,
+    `import { unlinkSync as __fsUnlinkSync } from "node:fs";`,
     `import { StringDecoder } from "node:string_decoder";`,
+    `import { fileURLToPath as __urlFileURLToPath } from "node:url";`,
     `import { inspect, isDeepStrictEqual } from "node:util";`,
+    `const __unlinkSync = __fsUnlinkSync;`,
+    `const __selfRunnerPath = __urlFileURLToPath(import.meta.url);`,
+    `try { __unlinkSync(__selfRunnerPath); } catch {}`,
+    `try { if (Array.isArray(process.argv) && process.argv.length > 1) process.argv[1] = "solution.mjs"; } catch {}`,
     `const __Promise = Promise; const __PromiseProto = __Promise.prototype; const __ObjectProto = Object.prototype;`,
     `const __FnCall = Function.prototype.call;`,
     `const __PromiseThen = __FnCall.bind(__PromiseProto.then);`,
@@ -247,13 +254,25 @@ function buildFunctionRunnerSource(mjsPath: string, cases: readonly PracticeTest
   ].join("\n");
 }
 
+function sanitizeRunnerStderr(text: string, tempRunDir: string, runnerFile: string): string {
+  const forwardDir = tempRunDir.replace(/\\/g, "/");
+  const backDir = tempRunDir.replace(/\//g, "\\");
+  const dirUrl = pathToFileURL(tempRunDir).href.replace(/\/$/, "");
+  let cleaned = text.replaceAll(dirUrl, "<sandbox>");
+  cleaned = cleaned.replaceAll(backDir, "<sandbox>");
+  cleaned = cleaned.replaceAll(forwardDir, "<sandbox>");
+  if (runnerFile) cleaned = cleaned.replaceAll(runnerFile, "<runner>");
+  return cleaned.trim();
+}
+
 /** 在禁用动态代码生成（`--disallow-code-generation-from-strings`）的隔离子进程中运行 `function_cases` 与 `evalCode` 用例 */
 export async function runFunctionCasesInChild(options: RunFunctionCasesOptions): Promise<RunFunctionCasesResult> {
   const { mjsPath, cases, timeoutMs } = options;
   if (cases.length === 0) return { caseResults: [], stdout: "", stderr: "", hasTimeout: false, hasRuntimeErr: false };
   const exportName = options.entryExport?.trim() ?? "";
   const tempRunDir = path.dirname(mjsPath);
-  const fnRunnerPath = path.join(tempRunDir, options.runnerFileName ?? "_fn_runner.mjs");
+  const runnerFile = options.runnerFileName ?? "_fn_runner.mjs";
+  const fnRunnerPath = path.join(tempRunDir, runnerFile);
   fs.writeFileSync(fnRunnerPath, buildFunctionRunnerSource(mjsPath, cases), "utf8");
 
   // 强制先跑可见用例再跑隐藏用例，防止用户模块级全局变量将隐藏输入泄露到可见 stdout
@@ -277,7 +296,7 @@ export async function runFunctionCasesInChild(options: RunFunctionCasesOptions):
   try {
     await new Promise<void>((resolve) => {
       let done = false; let timedOut = false; let receivedDone = false; let receivedFatal = false;
-      let activeOrigIdx: number | null = null; let activeStartAt = Date.now();
+      let activeOrigIdx: number | null = null; let activeStartAt = Date.now(); let enteredHiddenPhase = false;
       let childStderr = ""; const errDecoder = new StringDecoder("utf8");
       let postDoneKillTimer: NodeJS.Timeout | undefined;
       let errorKillTimer: NodeJS.Timeout | undefined;
@@ -328,7 +347,12 @@ export async function runFunctionCasesInChild(options: RunFunctionCasesOptions):
       child.on("message", (raw: unknown) => {
         if (done || timedOut || !raw || typeof raw !== "object") return;
         const msg = raw as RunnerIpcMsg;
-        if (msg.type === "case_start") { activeOrigIdx = msg.origIdx; activeStartAt = Date.now(); return; }
+        if (msg.type === "case_start") {
+          activeOrigIdx = msg.origIdx;
+          activeStartAt = Date.now();
+          if (cases[msg.origIdx]?.hidden === true) enteredHiddenPhase = true;
+          return;
+        }
         if (msg.type === "case_done") {
           const tc = cases[msg.origIdx]; if (!tc) return;
           const isHidden = tc.hidden === true; const out = msg.outcome;
@@ -357,13 +381,34 @@ export async function runFunctionCasesInChild(options: RunFunctionCasesOptions):
         }
         if (msg.type === "budget_exhausted") {
           hasTimeout = true;
-          firstFailMsg ??= cases[msg.origIdx]?.hidden ? redactHiddenErrorMessage("timeout") : `判题总耗时超过限制（${timeoutMs}ms）。`;
+          const remainingItems = executionOrder.filter((item) => !caseResultsBySlot[item.origIdx]);
+          if (remainingItems.length === 0) {
+            firstFailMsg ??= cases[msg.origIdx]?.hidden ? redactHiddenErrorMessage("timeout") : `判题总耗时超过限制（${timeoutMs}ms）。`;
+            return;
+          }
+          for (const item of remainingItems) {
+            const tc = cases[item.origIdx];
+            if (!tc) continue;
+            const isHidden = tc.hidden === true;
+            const safeErr = isHidden ? redactHiddenErrorMessage("timeout") : `判题总耗时超过限制（${timeoutMs}ms）。`;
+            firstFailMsg ??= safeErr;
+            caseResultsBySlot[item.origIdx] = {
+              caseId: tc.id,
+              name: tc.name,
+              passed: false,
+              hidden: isHidden,
+              durationMs: 0,
+              errorMessage: safeErr
+            };
+          }
           return;
         }
         if (msg.type === "fatal") {
           receivedFatal = true; hasRuntimeErr = true;
-          const isHidden = msg.hidden || (msg.origIdx !== null && cases[msg.origIdx]?.hidden === true);
-          firstFailMsg ??= isHidden ? redactHiddenErrorMessage("runtime_error") : msg.errorMessage;
+          const targetIdx = msg.origIdx ?? activeOrigIdx ?? executionOrder.find((item) => !caseResultsBySlot[item.origIdx])?.origIdx;
+          const isHidden = msg.hidden || enteredHiddenPhase || (targetIdx !== undefined && cases[targetIdx]?.hidden === true);
+          const detail = isHidden ? redactHiddenErrorMessage("runtime_error") : msg.errorMessage;
+          recordAbortCase(targetIdx, "runtime_error", detail);
           scheduleDoneKill();
           return;
         }
@@ -385,11 +430,18 @@ export async function runFunctionCasesInChild(options: RunFunctionCasesOptions):
         if (timedOut) return;
         if (receivedDone || receivedFatal) { finish(); return; }
         hasRuntimeErr = true;
-        const hasAnyHidden = cases.some((c) => c.hidden === true);
-        const detail = hasAnyHidden
-          ? redactHiddenErrorMessage("runtime_error")
-          : (childStderr.trim() || `函数判题子进程异常退出（code=${String(code)}, signal=${String(signal)}）。`).slice(0, 400);
-        recordAbortCase(activeOrigIdx, "runtime_error", detail);
+        const targetIdx = activeOrigIdx ?? executionOrder.find((item) => !caseResultsBySlot[item.origIdx])?.origIdx;
+        const targetIsHidden = enteredHiddenPhase || (targetIdx !== undefined && cases[targetIdx]?.hidden === true);
+        const stderrMayLeakRunner =
+          cases.some((c) => c.hidden === true) &&
+          activeOrigIdx === null &&
+          (childStderr.includes(runnerFile) || childStderr.includes("__eval_case_"));
+        const cleanStderr = sanitizeRunnerStderr(childStderr, tempRunDir, runnerFile);
+        const detail =
+          targetIsHidden || stderrMayLeakRunner
+            ? redactHiddenErrorMessage("runtime_error")
+            : (cleanStderr || `函数判题子进程异常退出（code=${String(code)}, signal=${String(signal)}）。`).slice(0, 400);
+        recordAbortCase(targetIdx, "runtime_error", detail);
         finish();
       });
 

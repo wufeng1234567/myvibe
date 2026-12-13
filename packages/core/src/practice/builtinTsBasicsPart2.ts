@@ -15,7 +15,7 @@ export const BUILTIN_TS_BASICS_PART2_PROBLEMS: PracticeProblem[] = [
     summary: "在 noUncheckedIndexedAccess 严格约束下实现泛型分组，隔离原型链键名冲突。",
     promptMarkdown: [
       "### 题目描述",
-      "实现泛型分组函数 `groupByKey<T, K extends string | number>(items: readonly T[], getKey: (item: T) => K): Partial<Record<K, T[]>>`：",
+      "日常开发中常需要按某个键（例如部门或分类）把一组数据分桶整理（类似 Java 的 `Collectors.groupingBy`），同时避开 JS 普通对象自带原型链属性引起的键名冲突。请实现泛型分组函数 `groupByKey<T, K extends string | number>(items: readonly T[], getKey: (item: T) => K): Partial<Record<K, T[]>>`：",
       "1. 按 `getKey(item)` 将元素分组，每组内保留原数组相对顺序。",
       "2. 开启 `noUncheckedIndexedAccess: true` 时安全处理桶的读取与创建，禁止使用 `any` 或 `!` 盲猜非空。",
       "3. 禁止修改原数组 `items`。",
@@ -23,7 +23,7 @@ export const BUILTIN_TS_BASICS_PART2_PROBLEMS: PracticeProblem[] = [
     ].join("\n"),
     hints: [
       "不要直接写 `if (!acc[key])`——当 `key === \"constructor\"` 时，`acc[\"constructor\"]` 会命中 `Object.prototype.constructor`（函数）导致后续 `.push` 崩溃。",
-      "可使用 `Object.hasOwn(acc, String(key))` 判断自有属性并配合 `Object.defineProperty` 写入（避免 `\"__proto__\"` 触发原型 setter），或使用 `Object.create(null)` 隔离原型链。",
+      "推荐做法：用 `Object.hasOwn(acc, String(key))` 判断自有属性，并配合 `Object.defineProperty` 写入新桶（避免 `\"__proto__\"` 触发原型 setter）；若使用无原型对象 `Object.create(null)`，它在 TS 下返回 `any`，须显式标注 `const acc: Partial<Record<K, T[]>> = Object.create(null);` 避免触犯禁 `any` 规则。",
       "在 `noUncheckedIndexedAccess` 下，先取 `const bucket = Object.hasOwn(acc, prop) ? acc[key] : undefined;`，再判断 `if (bucket)`。"
     ],
     tags: ["typescript", "generics", "noUncheckedIndexedAccess", "prototype-safety"],
@@ -146,7 +146,7 @@ export const BUILTIN_TS_BASICS_PART2_PROBLEMS: PracticeProblem[] = [
     summary: "结合 Readonly / Partial / Pick 实现编译期与运行期双重防越权的部分更新。",
     promptMarkdown: [
       "### 题目描述",
-      "在服务端更新接口中，TS 编译期类型会在运行后被擦除。请实现 `applyUserPatch(current, patch): UserRecord`：",
+      "实现用户资料的「受控部分更新」：只允许更新姓名、邮箱和启用状态这三个字段，即使运行时被传入只读字段或多余字段也一律忽略。因为 TS 的类型检查只存在于编译期、运行后会被擦除，请实现 `applyUserPatch(current, patch): UserRecord`：",
       "",
       "```ts",
       "export interface UserRecord {",
@@ -162,7 +162,7 @@ export const BUILTIN_TS_BASICS_PART2_PROBLEMS: PracticeProblem[] = [
       "1. `patch` 编译期类型为 `Partial<Pick<UserRecord, \"name\" | \"email\" | \"active\">>`。",
       "2. **不可变**：不得修改 `current` 或 `patch`，返回全新 `UserRecord` 对象（仅含 `id`, `role`, `name`, `email`, `active` 五个字段）。",
       "3. **运行期白名单防越权**：即使运行期通过 JS 向 `patch` 传入 `id`、`role` 或其他未知字段，也必须**忽略**并始终沿用 `current.id` 与 `current.role`，且不能把多余字段拷贝到返回值上。",
-      "4. **字段校验与规范化**：`patch` 非普通对象抛 `Error`；提供 `name` 须为字符串且 `trim()` 后非空，并将 `trim()` 后的字符串写入返回对象的 `name`；提供 `email` 须为字符串且 `trim()` 后满足 `/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/`，同样将 `trim()` 后的字符串写入返回对象的 `email`；提供 `active` 须为 `boolean`，否则抛 `Error`。"
+      "4. **字段校验与规范化**：`patch` 非普通对象抛 `Error`；若 `name`、`email` 或 `active` **未传或为 `undefined`**，沿用 `current` 中对应的原值；若提供 `name` 须为字符串且 `trim()` 后非空，并将 `trim()` 后的字符串写入返回对象的 `name`；若提供 `email` 须为字符串且 `trim()` 后满足 `/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/`，同样将 `trim()` 后的字符串写入返回对象的 `email`；若提供 `active` 须为 `boolean`，否则抛 `Error`。"
     ].join("\n"),
     hints: [
       "切勿直接 `{ ...current, ...patch }`——运行期多传的 `role` 或未知字段会直接覆盖并泄漏到返回值。",

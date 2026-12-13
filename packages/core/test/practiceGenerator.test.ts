@@ -28,8 +28,10 @@ import {
 import {
   MAX_PER_DOC_CHARS,
   MAX_TOTAL_DIGEST_CHARS,
+  PRACTICE_GEN_SYSTEM_PROMPT,
   collectSourceDigest,
-  extractPracticeJsonObject
+  extractPracticeJsonObject,
+  verifyPracticeCandidate
 } from "../src/practice/practiceGeneratorHelpers.js";
 
 const tempDirs: string[] = [];
@@ -540,5 +542,46 @@ describe("practiceGenerator AI Doc-to-Problem pipeline", () => {
     mode = "fail_second";
     await assert.rejects(() => generatePracticeFromSources(rootRollback, { count: 2, focusTopic: "半途失败" }), /自动修复仍未通过/);
     assert.deepEqual(listPracticeProblems(rootRollback, { sourceType: "ai_generated" }), []);
+  });
+
+  it("enforces beginner-friendly prompt rules and rejects missing or mismatched starterCode exports", async () => {
+    assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /everyday Chinese business scenario/i);
+    assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /readonly/i);
+    assert.match(PRACTICE_GEN_SYSTEM_PROMPT, /`?starterCode`? and `?referenceSolution`? MUST export the exact same/i);
+
+    const root = makeTempDir("myvibe-gen-parity-");
+    const missingExport = await verifyPracticeCandidate(
+      root,
+      JSON.stringify(
+        makeValidCandidate({
+          starterCode: 'export function wrongName(attempt: number, baseMs: number, maxMs: number): number {\n  throw new Error("Not implemented");\n}\n'
+        })
+      ),
+      [],
+      { difficulty: "medium", category: "ts_basics" }
+    );
+    assert.equal(missingExport.ok, false);
+    if (!missingExport.ok) assert.match(missingExport.feedback, /must export "calcBackoffDelay"/);
+
+    const paramMismatch = await verifyPracticeCandidate(
+      root,
+      JSON.stringify(
+        makeValidCandidate({
+          starterCode: 'export function calcBackoffDelay(attempt: number): number {\n  throw new Error("Not implemented");\n}\n'
+        })
+      ),
+      [],
+      { difficulty: "medium", category: "ts_basics" }
+    );
+    assert.equal(paramMismatch.ok, false);
+    if (!paramMismatch.ok) assert.match(paramMismatch.feedback, /signature parameter mismatch/);
+
+    const validCheck = await verifyPracticeCandidate(
+      root,
+      JSON.stringify(makeValidCandidate()),
+      [],
+      { difficulty: "medium", category: "ts_basics" }
+    );
+    assert.equal(validCheck.ok, true);
   });
 });

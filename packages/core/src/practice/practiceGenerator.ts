@@ -103,12 +103,22 @@ export async function generatePracticeFromSources(
       Boolean(focusTopic || topicPrompt)
     );
 
-    const existingIds = new Set(listPracticeProblems(root).map((p) => p.id));
+    const existingProblems = listPracticeProblems(root);
+    const existingIds = new Set(existingProblems.map((p) => p.id));
     const verifiedProblems: PracticeProblem[] = [];
-    const usedTitles: string[] = [];
+    // 将同分类与现有题目标题纳入防重种子（上限 20 条），同时保留批内新生成标题不被裁掉
+    const prioritizedExisting = input.category
+      ? [
+          ...existingProblems.filter((p) => p.category === input.category),
+          ...existingProblems.filter((p) => p.category !== input.category)
+        ]
+      : existingProblems;
+    const seededExistingTitles = Array.from(new Set(prioritizedExisting.map((p) => p.title))).slice(0, 20);
+    const batchTitles: string[] = [];
     let repairedCount = 0;
 
     for (let idx = 0; idx < count; idx += 1) {
+      const usedTitles = Array.from(new Set([...batchTitles, ...seededExistingTitles]));
       const baseMessages: GatewayChatMessage[] = [
         { role: "system", content: PRACTICE_GEN_SYSTEM_PROMPT },
         {
@@ -138,7 +148,7 @@ export async function generatePracticeFromSources(
         ...(reasoningEffort ? { reasoningEffort } : {}),
         messages: baseMessages,
         temperature: 0.3,
-        maxTokens: 4096,
+        maxTokens: 6144,
         onStream: (stream) => {
           streamState.sawStream = true;
           const now = performance.now();
@@ -184,7 +194,7 @@ export async function generatePracticeFromSources(
           ...(reasoningEffort ? { reasoningEffort } : {}),
           messages: buildRepairMessages(baseMessages, chatRes.content, verify.feedback),
           temperature: 0.2,
-          maxTokens: 4096,
+          maxTokens: 6144,
           onStream: (stream) => {
             const now = performance.now();
             if (now - lastRepairAt < STREAM_EMIT_INTERVAL_MS) return;
@@ -232,7 +242,7 @@ export async function generatePracticeFromSources(
       });
 
       verifiedProblems.push(finalProblem);
-      usedTitles.push(finalProblem.title);
+      batchTitles.push(finalProblem.title);
     }
 
     for (let i = 0; i < verifiedProblems.length; i += 1) {
