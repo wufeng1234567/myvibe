@@ -67,6 +67,7 @@
         <PracticeProblemPane
           v-if="problemDrawerOpen"
           :detail="detail"
+          :problems="problems"
           :loading="detailLoading"
           :detail-tab="detailTab"
           :drawer-mode="problemDrawerMode"
@@ -80,6 +81,8 @@
           @load-submission-code="loadSubmissionCode"
           @jump-vault="(payload) => emit('jump-vault', payload)"
           @jump-note="(id) => emit('jump-note', id)"
+          @open-lesson="openGuideLesson"
+          @open-problem="(id) => selectProblem(id)"
           @notify="notify"
         />
 

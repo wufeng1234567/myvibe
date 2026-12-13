@@ -29,28 +29,32 @@
         </button>
 
         <span v-if="detail?.progress.blindRetryActive" class="practice-tag-mini practice-blind-pill" data-tip="盲打重挑战中，提交全过即可达成盲打通关">盲打中</span>
-        <span class="practice-tag-mini" data-tip="隔离沙箱启用 TypeScript 类型校验与静态安全拦截">{{ strictBadgeText }}</span>
       </div>
 
       <div class="practice-editor-tools-right">
-        <div class="practice-timer-group">
-          <select class="practice-timer-select" aria-label="倒计时预设" data-tip="练习倒计时预设" :value="timerDurationMin" @change="emit('set-timer-duration', Number(($event.target as HTMLSelectElement).value))">
-            <option :value="30">30m</option>
-            <option :value="45">45m</option>
-            <option :value="0">不限时</option>
-            <option v-if="timerDurationMin !== 30 && timerDurationMin !== 45 && timerDurationMin !== 0" :value="timerDurationMin">{{ timerDurationMin }}m</option>
-          </select>
-          <span class="practice-timer-readout" :class="{ 'is-overtime': isOvertime }" :data-tip="`累计用时 ${formattedElapsed}`">{{ formattedTimer }}</span>
-          <button type="button" class="practice-timer-btn" data-tip="开始或暂停计时" @click="emit('toggle-timer')">{{ timerRunning ? "暂停" : "开始" }}</button>
-          <button type="button" class="practice-timer-btn" data-tip="计时清零" aria-label="计时清零" @click="emit('reset-timer')"><LineIcon name="refresh" :size="11" /></button>
-        </div>
-
-        <button type="button" class="btn btn-sm" :class="{ active: editorFullscreen }" data-testid="practice-toggle-fullscreen" :data-tip="editorFullscreen ? '退出全屏 (Esc)' : '隐藏侧栏全屏写代码'" @click="emit('toggle-fullscreen')">
-          <LineIcon :name="editorFullscreen ? 'minimize' : 'maximize'" :size="13" />
-          <span>{{ editorFullscreen ? "退出全屏" : "全屏写代码" }}</span>
+        <button
+          type="button"
+          class="btn btn-sm practice-timer-compact"
+          :class="{ 'is-running': timerRunning, 'is-overtime': isOvertime }"
+          data-testid="practice-timer-btn"
+          :data-tip="`${timerRunning ? '暂停计时' : '开始计时'}（累计 ${formattedElapsed}，时长在更多中调）`"
+          @click="emit('toggle-timer')"
+        >
+          <LineIcon name="history" :size="13" />
+          <span>{{ formattedTimer }}</span>
         </button>
-        <button type="button" class="btn btn-sm" :disabled="!detail || judging || detailLoading" data-tip="自动整理代码缩进 (Ctrl+L)" @click="formatCode">整理缩进</button>
-        <button type="button" class="btn btn-sm" :disabled="!detail || judging || detailLoading" data-tip="恢复到题目初始代码模板" @click="emit('reset-draft')">重置模板</button>
+
+        <PracticeEditorMoreMenu
+          :actions-disabled="!detail || judging || detailLoading"
+          :editor-fullscreen="editorFullscreen"
+          :timer-duration-min="timerDurationMin"
+          @format-code="formatCode"
+          @reset-draft="emit('reset-draft')"
+          @toggle-fullscreen="emit('toggle-fullscreen')"
+          @set-timer-duration="emit('set-timer-duration', $event)"
+          @reset-timer="emit('reset-timer')"
+        />
+
         <button type="button" class="btn btn-sm" data-testid="practice-run-btn" :disabled="!detail || judging || detailLoading" data-tip="仅运行可见用例（不记入提交历史） · Ctrl+Enter" @click="emit('run-dry')">运行</button>
         <button type="button" class="btn btn-primary btn-sm" data-testid="practice-submit-btn" :disabled="!detail || judging || detailLoading" data-tip="运行全量用例并落盘记录 · Ctrl+Shift+Enter" @click="emit('submit')">{{ judging ? "判题中..." : "提交判题" }}</button>
       </div>
@@ -232,6 +236,7 @@ import type { PracticeCaseResult, PracticeDiagnostic, PracticeJudgeResult, Pract
 import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import LineIcon from "../icons/LineIcon.vue";
 import PracticeCodeEditor from "./PracticeCodeEditor.vue";
+import PracticeEditorMoreMenu from "./PracticeEditorMoreMenu.vue";
 import PracticeModeSwitch, { type PracticeWorkspaceMode } from "./PracticeModeSwitch.vue";
 import { formatMmSs } from "./practiceAsyncGuard.js";
 import {
@@ -242,6 +247,7 @@ import {
 } from "./practiceErrorHelpers.js";
 import { PRACTICE_JUDGE_STATUS_LABELS } from "./usePracticeController.js";
 import "./practiceErrorPanel.css";
+import "./practiceToolbarMenu.css";
 
 const props = defineProps<{
   detail: PracticeProblemDetail | null;
@@ -416,11 +422,6 @@ watch(() => props.lastExportedNoteId, (id) => {
 });
 
 const diagLineSet = computed(() => new Set((props.judgeResult?.diagnostics ?? []).filter((d) => d.line > 0).map((d) => d.line)));
-
-const strictBadgeText = computed(() => {
-  const tsPart = props.strictTypeCheck !== false ? "严格 TS" : "TS 校验";
-  return props.detail?.problem.forbidAny !== false ? `${tsPart} · 禁 any` : tsPart;
-});
 
 const formattedElapsed = computed(() => formatMmSs(props.elapsedSeconds));
 

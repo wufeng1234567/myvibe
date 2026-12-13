@@ -18,24 +18,48 @@
       </div>
 
       <div class="practice-editor-tools-right">
-        <button
-          type="button"
-          class="btn btn-sm"
-          :disabled="running"
-          data-tip="自动整理代码缩进 (Ctrl+L)"
-          @click="formatCode"
-        >
-          整理缩进
-        </button>
-        <button
-          type="button"
-          class="btn btn-sm"
-          :disabled="running"
-          data-tip="清空当前代码与输出"
-          @click="clearAll"
-        >
-          清空
-        </button>
+        <div ref="moreWrapRef" class="practice-more-wrap">
+          <button
+            type="button"
+            class="btn btn-sm"
+            :class="{ active: moreMenuOpen }"
+            data-testid="scratchpad-more-btn"
+            data-tip="整理缩进与清空代码"
+            aria-label="更多操作"
+            @click="toggleMoreMenu"
+          >
+            <LineIcon name="more" :size="14" />
+          </button>
+          <div v-if="moreMenuOpen" class="practice-more-menu" role="menu">
+            <button
+              type="button"
+              class="practice-more-item"
+              :disabled="running"
+              @click="runMoreFormat"
+            >
+              <span>整理缩进</span>
+              <span class="practice-more-kbd">Ctrl+L</span>
+            </button>
+            <button
+              v-if="!confirmClear"
+              type="button"
+              class="practice-more-item"
+              :disabled="running"
+              @click="confirmClear = true"
+            >
+              <span>清空代码</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="practice-more-item is-danger"
+              :disabled="running"
+              @click="runMoreClearAll"
+            >
+              <span>确认清空全部代码</span>
+            </button>
+          </div>
+        </div>
         <button
           type="button"
           class="btn btn-sm"
@@ -83,112 +107,17 @@
         @dblclick="resetOutputWidth"
       />
 
-      <aside
+      <PracticeScratchpadOutput
         v-if="!outputCollapsed"
-        ref="outputPaneRef"
-        class="practice-scratchpad-output"
-        :class="{ 'has-custom-width': outputWidth !== null }"
-        :style="outputPaneStyle"
-      >
-        <div class="practice-scratchpad-out-head">
-          <div class="practice-judge-head-left">
-            <span class="practice-scratchpad-out-title">运行输出</span>
-            <span
-              v-if="result"
-              class="practice-verdict-pill"
-              :class="`is-${verdictCssClass}`"
-            >
-              {{ STATUS_LABELS[result.status] }}
-            </span>
-            <span v-if="result" class="practice-judge-meta">{{ result.durationMs }}ms</span>
-          </div>
-          <div v-if="result" class="practice-scratchpad-out-actions">
-            <button
-              v-if="allScratchpadErrors"
-              type="button"
-              class="btn btn-sm"
-              :class="{ 'is-copied': copiedKey === 'all' }"
-              data-tip="一键复制全部报错"
-              @click="copyErrorText('all', allScratchpadErrors, '已复制全部报错')"
-            >
-              <LineIcon :name="copiedKey === 'all' ? 'check' : 'clipboard'" :size="12" />
-              <span>{{ copiedKey === "all" ? "已复制" : "复制全部报错" }}</span>
-            </button>
-            <button
-              type="button"
-              class="btn btn-sm"
-              @click="result = null"
-            >
-              清空输出
-            </button>
-          </div>
-        </div>
-
-        <div
-          class="practice-scratchpad-out-body"
-          :data-testid="result ? 'scratchpad-output-ready' : undefined"
-        >
-          <div v-if="running && !result" class="practice-scratchpad-empty">沙箱运行中...</div>
-          <div v-else-if="!result" class="practice-scratchpad-empty">
-            按 Ctrl+Enter 或点右上角「运行」查看输出结果
-          </div>
-          <template v-else>
-            <div v-if="result.diagnostics.length > 0" class="practice-diag-list">
-              <div
-                v-for="(diag, idx) in result.diagnostics"
-                :key="`${diag.line}:${diag.column}:${diag.code}:${idx}`"
-                class="practice-diag-row"
-              >
-                <button
-                  type="button"
-                  class="practice-diag-jump"
-                  data-tip="点击定位到对应代码行"
-                  @click="focusLine(diag.line, diag.column)"
-                >
-                  <span class="practice-diag-loc">[L{{ diag.line }}:{{ diag.column }}]</span>
-                  <span class="practice-diag-src">[{{ diagSourceLabel(diag) }}]</span>
-                  <span class="practice-diag-msg">{{ diag.message }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="practice-diag-copy-btn"
-                  :class="{ 'is-copied': copiedKey === `diag:${idx}` }"
-                  data-tip="复制此条报错"
-                  @click.stop="copyErrorText(`diag:${idx}`, formatDiagnosticLine(diag, diagSourceLabel(diag)), '已复制该条报错')"
-                >
-                  <LineIcon :name="copiedKey === `diag:${idx}` ? 'check' : 'clipboard'" :size="11" />
-                  <span>{{ copiedKey === `diag:${idx}` ? "已复制" : "复制" }}</span>
-                </button>
-              </div>
-            </div>
-
-            <pre v-if="result.stdout" class="practice-scratchpad-pre">{{ result.stdout }}</pre>
-
-            <div
-              v-if="result.stderr || (result.errorMessage && result.diagnostics.length === 0)"
-              class="practice-err-block-wrap"
-            >
-              <pre class="practice-scratchpad-err">{{ result.stderr || result.errorMessage }}</pre>
-              <button
-                type="button"
-                class="practice-diag-copy-btn practice-err-block-copy"
-                :class="{ 'is-copied': copiedKey === 'errBlock' }"
-                @click="copyErrorText('errBlock', result.stderr || result.errorMessage || '', '已复制报错输出')"
-              >
-                <LineIcon :name="copiedKey === 'errBlock' ? 'check' : 'clipboard'" :size="11" />
-                <span>{{ copiedKey === "errBlock" ? "已复制" : "复制" }}</span>
-              </button>
-            </div>
-
-            <div
-              v-if="result.ok && !result.stdout && !result.stderr"
-              class="practice-scratchpad-empty"
-            >
-              已运行完成（本次无 console.log 输出）
-            </div>
-          </template>
-        </div>
-      </aside>
+        ref="outputCompRef"
+        :running="running"
+        :result="result"
+        :has-custom-width="outputWidth !== null"
+        :pane-style="outputPaneStyle"
+        @clear-result="result = null"
+        @focus-line="focusLine"
+        @notify="(msg, err) => emit('notify', msg, err)"
+      />
     </div>
   </section>
 </template>
@@ -196,14 +125,10 @@
 <script setup lang="ts">
 /**
  * 「古法编程」JS/TS 融合自由练手台 (`scratchpad`)：
- * - 零模式心智负担：纯 JS 与 TypeScript 语法可混写直跑，零 AI 补全并直接展示 `console.log` 与行号级报错
- * - 持久化草稿至 localStorage，支持 Ctrl+Enter 运行与 Ctrl+L 一键整理缩进
+ * - 支持自由混写或开启严格 TS 校验，零 AI 补全并直接展示 `console.log` 与行号级报错
+ * - 持久化草稿至 localStorage，支持 Ctrl+Enter 运行与一键载入「入门」范例试跑
  */
-import type {
-  PracticeDiagnostic,
-  PracticeScratchpadResult,
-  PracticeScratchpadStatus
-} from "@myvibe/core";
+import type { PracticeScratchpadResult } from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../../utils/errorToast.js";
@@ -211,25 +136,15 @@ import { toIpcPlain } from "../../utils/ipcPlain.js";
 import LineIcon from "../icons/LineIcon.vue";
 import PracticeCodeEditor from "./PracticeCodeEditor.vue";
 import PracticeModeSwitch, { type PracticeWorkspaceMode } from "./PracticeModeSwitch.vue";
-import {
-  clampScratchpadOutputWidth,
-  copyTextToClipboard,
-  formatAllScratchpadErrors,
-  formatDiagnosticLine
-} from "./practiceErrorHelpers.js";
+import PracticeScratchpadOutput from "./PracticeScratchpadOutput.vue";
+import { clampScratchpadOutputWidth } from "./practiceErrorHelpers.js";
 import "./practiceErrorPanel.css";
+import "./practiceToolbarMenu.css";
 
 const SCRATCHPAD_CODE_KEY = "myvibe:practice:scratchpad:v1:code";
 const LEGACY_STORAGE_KEYS = ["myvibe:practice:scratchpad:v1:js", "myvibe:practice:scratchpad:v1:ts"];
 const DEFAULT_STARTER =
   'const nums = [1, 2, 3];\nconsole.log("总和:", nums.reduce((a, b) => a + b, 0));\n';
-
-const STATUS_LABELS: Record<PracticeScratchpadStatus, string> = {
-  ok: "运行成功",
-  compile_error: "语法或类型错误",
-  runtime_error: "运行报错",
-  timeout: "运行超时"
-};
 
 const props = defineProps<{
   editorFontSize?: number;
@@ -245,7 +160,10 @@ const emit = defineEmits<{
 
 const codeEditorRef = ref<InstanceType<typeof PracticeCodeEditor> | null>(null);
 const scratchpadBodyRef = ref<HTMLElement | null>(null);
-const outputPaneRef = ref<HTMLElement | null>(null);
+const outputCompRef = ref<InstanceType<typeof PracticeScratchpadOutput> | null>(null);
+const moreWrapRef = ref<HTMLElement | null>(null);
+const moreMenuOpen = ref(false);
+const confirmClear = ref(false);
 const code = ref("");
 const running = ref(false);
 const result = ref<PracticeScratchpadResult | null>(null);
@@ -298,8 +216,6 @@ function loadSavedOutputWidth(): number | null {
 
 const outputWidth = ref<number | null>(loadSavedOutputWidth());
 const resizingOutput = ref(false);
-const copiedKey = ref("");
-let copyResetTimer: number | undefined;
 let outputCleanupDrag: (() => void) | undefined;
 
 const outputPaneStyle = computed(() =>
@@ -307,25 +223,6 @@ const outputPaneStyle = computed(() =>
     ? { flex: `0 0 ${outputWidth.value}px`, width: `${outputWidth.value}px` }
     : undefined
 );
-
-const allScratchpadErrors = computed(() =>
-  result.value ? formatAllScratchpadErrors(result.value, diagSourceLabel) : ""
-);
-
-async function copyErrorText(key: string, text: string, okMsg: string): Promise<void> {
-  if (!text) return;
-  const ok = await copyTextToClipboard(text);
-  if (!ok) {
-    emit("notify", "剪贴板写入失败", true);
-    return;
-  }
-  copiedKey.value = key;
-  if (copyResetTimer !== undefined) window.clearTimeout(copyResetTimer);
-  copyResetTimer = window.setTimeout(() => {
-    copiedKey.value = "";
-  }, 1500);
-  emit("notify", okMsg);
-}
 
 function resetOutputWidth(): void {
   outputWidth.value = null;
@@ -338,7 +235,7 @@ function resetOutputWidth(): void {
 
 function onOutputResizeStart(e: PointerEvent): void {
   if (e.button !== 0 || outputCollapsed.value) return;
-  const outEl = outputPaneRef.value;
+  const outEl = outputCompRef.value?.asideEl ?? null;
   const bodyEl = scratchpadBodyRef.value;
   if (!outEl || !bodyEl) return;
 
@@ -461,11 +358,6 @@ const diagLineSet = computed(
   () => new Set((result.value?.diagnostics ?? []).filter((d) => d.line > 0).map((d) => d.line))
 );
 
-const verdictCssClass = computed(() => {
-  if (!result.value) return "passed";
-  return result.value.status === "ok" ? "passed" : result.value.status;
-});
-
 function onCodeChange(nextCode: string): void {
   code.value = nextCode;
   scheduleDraftSave(nextCode);
@@ -485,11 +377,6 @@ function clearAll(): void {
   code.value = "";
   result.value = null;
   writeDraftNow("");
-}
-
-function diagSourceLabel(diag: PracticeDiagnostic): string {
-  if (diag.code === -9003 || diag.source === "sandbox") return "沙箱";
-  return diag.code > 0 ? `TS${diag.code}` : "语法";
 }
 
 async function runCode(): Promise<void> {
@@ -517,8 +404,30 @@ async function runCode(): Promise<void> {
   }
 }
 
+function toggleMoreMenu(): void {
+  moreMenuOpen.value = !moreMenuOpen.value;
+  if (!moreMenuOpen.value) confirmClear.value = false;
+}
+
+function runMoreFormat(): void {
+  moreMenuOpen.value = false;
+  confirmClear.value = false;
+  formatCode();
+}
+
+function runMoreClearAll(): void {
+  moreMenuOpen.value = false;
+  confirmClear.value = false;
+  clearAll();
+}
+
 function onScratchpadKeyDown(e: KeyboardEvent): void {
   if (e.isComposing || Boolean(document.querySelector(".modal-mask, .mv-lightbox-backdrop"))) return;
+  if (e.key === "Escape" && moreMenuOpen.value) {
+    moreMenuOpen.value = false;
+    confirmClear.value = false;
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "Enter") {
     e.preventDefault();
     void runCode();
@@ -526,17 +435,30 @@ function onScratchpadKeyDown(e: KeyboardEvent): void {
 }
 
 useActiveDomListeners(() => {
+  const onDocPointerDown = (e: PointerEvent) => {
+    if (!moreMenuOpen.value) return;
+    const target = e.target as Node | null;
+    if (moreWrapRef.value && target && !moreWrapRef.value.contains(target)) {
+      moreMenuOpen.value = false;
+      confirmClear.value = false;
+    }
+  };
+  document.addEventListener("pointerdown", onDocPointerDown);
   window.addEventListener("keydown", onScratchpadKeyDown);
-  return () => window.removeEventListener("keydown", onScratchpadKeyDown);
+  return () => {
+    document.removeEventListener("pointerdown", onDocPointerDown);
+    window.removeEventListener("keydown", onScratchpadKeyDown);
+  };
 });
 
 onDeactivated(() => {
+  moreMenuOpen.value = false;
+  confirmClear.value = false;
   outputCleanupDrag?.();
   if (dirtyDraft) writeDraftNow(code.value);
 });
 onBeforeUnmount(() => {
   outputCleanupDrag?.();
-  if (copyResetTimer !== undefined) window.clearTimeout(copyResetTimer);
   if (dirtyDraft) writeDraftNow(code.value);
 });
 </script>

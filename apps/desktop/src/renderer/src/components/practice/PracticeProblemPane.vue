@@ -130,6 +130,14 @@
 
         <div class="md-body" v-html="promptHtml" />
 
+        <PracticeLearningPathStrip
+          :problem="detail.problem"
+          :problems="problems"
+          section="prereqs"
+          @open-lesson="emit('open-lesson', $event)"
+          @open-problem="emit('open-problem', $event)"
+        />
+
         <div v-if="detail.problem.hints.length > 0" class="practice-hints-section">
           <div class="practice-section-label">渐进提示</div>
           <div v-for="(hint, idx) in detail.problem.hints" :key="idx" class="practice-hint-item">
@@ -164,6 +172,14 @@
             </div>
           </div>
         </div>
+
+        <PracticeLearningPathStrip
+          :problem="detail.problem"
+          :problems="problems"
+          section="next"
+          @open-lesson="emit('open-lesson', $event)"
+          @open-problem="emit('open-problem', $event)"
+        />
       </div>
 
       <!-- 题解 -->
@@ -227,6 +243,14 @@
           </div>
 
           <div v-if="solutionNotesHtml" class="md-body" v-html="solutionNotesHtml" />
+
+          <PracticeLearningPathStrip
+            :problem="detail.problem"
+            :problems="problems"
+            section="next"
+            @open-lesson="emit('open-lesson', $event)"
+            @open-problem="emit('open-problem', $event)"
+          />
         </template>
       </div>
 
@@ -296,12 +320,13 @@
  * 「古法编程」可收起/停靠的题目详情面板（支持悬浮抽屉与左侧固定栏双态，并支持拖拽调尺寸）：
  * 展示题面（安全 Markdown + 渐进式防剧透 Hints + 可见示例）、防剧透两段解锁语法高亮题解、盲打入口及提交历史。
  */
-import type { PracticeProblemDetail, PracticeSourceRef } from "@myvibe/core";
+import type { PracticeProblemDetail, PracticeProblemListItem, PracticeSourceRef } from "@myvibe/core";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { renderMarkdown } from "../../utils/markdown.js";
 import { highlightTypeScriptCode } from "../../utils/tsSyntaxHighlight.js";
 import { useFloatingResizable } from "../common/useFloatingResizable.js";
 import LineIcon from "../icons/LineIcon.vue";
+import PracticeLearningPathStrip from "./PracticeLearningPathStrip.vue";
 import PracticeSubmissionsTab from "./PracticeSubmissionsTab.vue";
 import {
   PRACTICE_CATEGORY_LABELS,
@@ -318,6 +343,7 @@ const TAB_OPTIONS: Array<{ id: PracticeDetailTab; label: string }> = [
 
 const props = defineProps<{
   detail: PracticeProblemDetail | null;
+  problems: PracticeProblemListItem[];
   loading: boolean;
   detailTab: PracticeDetailTab;
   drawerMode: "floating" | "docked";
@@ -334,6 +360,8 @@ const emit = defineEmits<{
   (e: "load-submission-code", code: string): void;
   (e: "jump-vault", payload: { id: string; query?: string; locator?: string }): void;
   (e: "jump-note", id: string): void;
+  (e: "open-lesson", lessonId: string): void;
+  (e: "open-problem", problemId: string): void;
   (e: "notify", msg: string, isError?: boolean): void;
 }>();
 

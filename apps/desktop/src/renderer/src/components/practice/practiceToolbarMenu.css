@@ -1,0 +1,184 @@
+/* ── 练习台轻量「更多」菜单、紧凑计时与题目学习路径标签 ── */
+.practice-timer-compact {
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.practice-timer-compact.is-running {
+  border-color: var(--btn-ink);
+  color: var(--text-1);
+}
+
+.practice-timer-compact.is-overtime {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.practice-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.practice-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 212px;
+  z-index: 42;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-canvas);
+  box-shadow: 0 10px 28px rgba(18, 23, 33, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.practice-more-item {
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.practice-more-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.practice-more-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.practice-more-item.is-danger {
+  color: var(--danger-text, #c93b3b);
+  font-weight: 600;
+}
+
+.practice-more-kbd {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.practice-more-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}
+
+.practice-more-timer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.practice-more-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.practice-more-pill {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-list);
+  color: var(--text-2);
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.practice-more-pill.active {
+  background: var(--btn-ink);
+  border-color: var(--btn-ink);
+  color: #ffffff;
+}
+
+/* 题目抽屉内的前置语法 / 前置题 / 进阶下一题关联条 */
+.practice-path-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--bg-list);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.practice-path-box.is-prereqs {
+  margin-bottom: 10px;
+}
+
+.practice-path-box.is-next {
+  margin-top: 12px;
+}
+
+.practice-path-hint {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.practice-path-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.practice-path-label {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-3);
+  margin-right: 2px;
+}
+
+.practice-path-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.practice-path-chip:hover {
+  border-color: var(--btn-ink);
+  background: var(--bg-hover);
+}
+
+.practice-path-chip.is-solved {
+  border-color: rgba(36, 138, 61, 0.35);
+}
+
+.practice-path-check {
+  color: var(--ok-text, #1a7f37);
+  font-weight: 700;
+}
