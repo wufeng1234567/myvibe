@@ -2,30 +2,7 @@
   <section class="practice-scratchpad-pane">
     <div class="practice-editor-toolbar">
       <div class="practice-editor-tools-left">
-        <div class="practice-seg-group practice-mode-switch" role="tablist" aria-label="练习模式">
-          <button
-            type="button"
-            role="tab"
-            class="practice-seg-btn active"
-            aria-selected="true"
-            data-testid="practice-mode-scratchpad"
-            data-tip="自由编写 JS/TS 并即时查看控制台输出"
-            @click="emit('switch-mode', 'scratchpad')"
-          >
-            练手台
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="practice-seg-btn"
-            aria-selected="false"
-            data-testid="practice-mode-problems"
-            data-tip="进入古法题库做结构化编程题"
-            @click="emit('switch-mode', 'problems')"
-          >
-            刷题
-          </button>
-        </div>
+        <PracticeModeSwitch model-value="scratchpad" @select="emit('switch-mode', $event)" />
 
         <button
           type="button"
@@ -227,12 +204,13 @@ import type {
   PracticeScratchpadResult,
   PracticeScratchpadStatus
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../../utils/errorToast.js";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import LineIcon from "../icons/LineIcon.vue";
 import PracticeCodeEditor from "./PracticeCodeEditor.vue";
+import PracticeModeSwitch, { type PracticeWorkspaceMode } from "./PracticeModeSwitch.vue";
 import {
   clampScratchpadOutputWidth,
   copyTextToClipboard,
@@ -256,10 +234,12 @@ const STATUS_LABELS: Record<PracticeScratchpadStatus, string> = {
 const props = defineProps<{
   editorFontSize?: number;
   strictTypeCheck?: boolean;
+  pendingSnippet?: { seq: number; code: string; strictTs: boolean; autoRun: boolean } | null;
 }>();
 
 const emit = defineEmits<{
-  (e: "switch-mode", mode: "problems" | "scratchpad"): void;
+  (e: "switch-mode", mode: PracticeWorkspaceMode): void;
+  (e: "snippet-consumed", seq: number): void;
   (e: "notify", msg: string, isError?: boolean): void;
 }>();
 
@@ -446,6 +426,36 @@ function scheduleDraftSave(value: string): void {
 }
 
 code.value = readInitialDraft();
+
+let lastAppliedSnippetSeq = 0;
+watch(
+  () => props.pendingSnippet?.seq,
+  async (seq) => {
+    const snippet = props.pendingSnippet;
+    if (!seq || !snippet || seq === lastAppliedSnippetSeq) return;
+    lastAppliedSnippetSeq = seq;
+    await nextTick();
+    hasStrictTsOverride = true;
+    strictTsMode.value = snippet.strictTs;
+    try {
+      window.localStorage.setItem(SCRATCHPAD_STRICT_TS_KEY, snippet.strictTs ? "1" : "0");
+    } catch {
+      // 忽略受限存储异常
+    }
+    if (snippet.code !== code.value) {
+      code.value = snippet.code;
+      writeDraftNow(snippet.code);
+    }
+    result.value = null;
+    emit("snippet-consumed", seq);
+    emit("notify", "已载入范例并试跑（Ctrl+Z 可回退原代码）");
+    if (snippet.autoRun) {
+      await nextTick();
+      await runCode();
+    }
+  },
+  { immediate: true }
+);
 
 const diagLineSet = computed(
   () => new Set((result.value?.diagnostics ?? []).filter((d) => d.line > 0).map((d) => d.line))

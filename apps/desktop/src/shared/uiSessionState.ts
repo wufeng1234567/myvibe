@@ -99,7 +99,7 @@ export interface PracticeUiSessionState {
   lastGenDifficulty?: "easy" | "medium" | "hard";
   lastGenCount?: number;
   lastGenModel?: string;
-  workspaceMode?: "problems" | "scratchpad";
+  workspaceMode?: "guide" | "problems" | "scratchpad";
 }
 
 export interface DesktopUiSessionState {
@@ -306,7 +306,7 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (lastGenCount !== undefined) practiceOut.lastGenCount = lastGenCount;
     const lastGenModel = cleanStr(pr.lastGenModel, 160);
     if (lastGenModel !== undefined) practiceOut.lastGenModel = lastGenModel;
-    const workspaceMode = pickEnum(pr.workspaceMode, ["problems", "scratchpad"] as const);
+    const workspaceMode = pickEnum(pr.workspaceMode, ["guide", "problems", "scratchpad"] as const);
     if (workspaceMode) practiceOut.workspaceMode = workspaceMode;
     if (Object.keys(practiceOut).length > 0) base.practice = practiceOut;
   }

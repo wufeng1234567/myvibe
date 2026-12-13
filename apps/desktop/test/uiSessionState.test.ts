@@ -296,5 +296,8 @@ describe("desktop cross-restart UI session state", () => {
       lastGenCount: 2,
       workspaceMode: "scratchpad"
     });
+
+    const guideState = mergeUiSessionState(merged, { practice: { workspaceMode: "guide" } });
+    assert.equal(guideState.practice?.workspaceMode, "guide");
   });
 });

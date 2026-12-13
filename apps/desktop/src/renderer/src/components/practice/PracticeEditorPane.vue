@@ -13,30 +13,7 @@
           <LineIcon name="chevron-right" :size="14" />
         </button>
 
-        <div class="practice-seg-group practice-mode-switch" role="tablist" aria-label="练习模式">
-          <button
-            type="button"
-            role="tab"
-            class="practice-seg-btn"
-            aria-selected="false"
-            data-testid="practice-mode-scratchpad"
-            data-tip="自由编写 JS/TS 并即时查看控制台输出"
-            @click="emit('switch-mode', 'scratchpad')"
-          >
-            练手台
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="practice-seg-btn active"
-            aria-selected="true"
-            data-testid="practice-mode-problems"
-            data-tip="进入古法题库做结构化编程题"
-            @click="emit('switch-mode', 'problems')"
-          >
-            刷题
-          </button>
-        </div>
+        <PracticeModeSwitch model-value="problems" @select="emit('switch-mode', $event)" />
 
         <button
           type="button"
@@ -255,6 +232,7 @@ import type { PracticeCaseResult, PracticeDiagnostic, PracticeJudgeResult, Pract
 import { computed, nextTick, onBeforeUnmount, onDeactivated, ref, watch } from "vue";
 import LineIcon from "../icons/LineIcon.vue";
 import PracticeCodeEditor from "./PracticeCodeEditor.vue";
+import PracticeModeSwitch, { type PracticeWorkspaceMode } from "./PracticeModeSwitch.vue";
 import { formatMmSs } from "./practiceAsyncGuard.js";
 import {
   clampJudgeDrawerHeight,
@@ -301,7 +279,7 @@ const emit = defineEmits<{
   (e: "submit"): void;
   (e: "export-pitfall", reflection?: string): void;
   (e: "jump-note", id: string): void;
-  (e: "switch-mode", mode: "problems" | "scratchpad"): void;
+  (e: "switch-mode", mode: PracticeWorkspaceMode): void;
   (e: "notify", msg: string, isError?: boolean): void;
 }>();
 

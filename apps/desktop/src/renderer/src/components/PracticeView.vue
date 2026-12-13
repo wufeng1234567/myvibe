@@ -6,11 +6,23 @@
       'is-editor-fullscreen': workspaceMode === 'problems' && editorFullscreen
     }"
   >
+    <PracticeGuidePane
+      v-if="workspaceMode === 'guide'"
+      :problems="problems"
+      :active-lesson-id="activeGuideLessonId"
+      @update:active-lesson-id="setActiveGuideLessonId"
+      @switch-mode="setWorkspaceMode"
+      @try-snippet="trySnippetInScratchpad"
+      @open-problem="openProblemFromGuide"
+    />
+
     <PracticeScratchpadPane
-      v-if="workspaceMode === 'scratchpad'"
+      v-else-if="workspaceMode === 'scratchpad'"
       :editor-font-size="settings?.editorFontSize"
       :strict-type-check="settings?.strictTypeCheck"
+      :pending-snippet="pendingScratchpadSnippet"
       @switch-mode="setWorkspaceMode"
+      @snippet-consumed="clearPendingSnippet"
       @notify="notify"
     />
 
@@ -144,6 +156,7 @@ import { ref, watch } from "vue";
 import PaneResizer from "./common/PaneResizer.vue";
 import PracticeEditorPane from "./practice/PracticeEditorPane.vue";
 import PracticeGenerateModal from "./practice/PracticeGenerateModal.vue";
+import PracticeGuidePane from "./practice/PracticeGuidePane.vue";
 import PracticeListPane from "./practice/PracticeListPane.vue";
 import PracticeProblemPane from "./practice/PracticeProblemPane.vue";
 import PracticeScratchpadPane from "./practice/PracticeScratchpadPane.vue";
@@ -168,13 +181,15 @@ const generateInitialSource = ref<PracticeSourceRef | null>(null);
 const {
   selectedProblemId, category, difficulty, sourceType, statusFilter, searchQuery,
   detailTab, timerDurationMin, listCollapsed, problemDrawerOpen, problemDrawerMode, editorFullscreen,
-  workspaceMode,
+  workspaceMode, activeGuideLessonId, pendingScratchpadSnippet,
   problems, filteredProblems, settings, detail, listLoading, detailLoading, code, judging,
   judgeResult, judgeModeTag, judgeDrawerOpen, timerRunning, elapsedSeconds, formattedTimer, isOvertime,
   exportingPitfall, lastExportedNoteId,
   selectProblem, updateCode, loadSubmissionCode, runJudge, resetDraft, unlockSolution, startBlindRetry,
   deleteCustomProblem, resetFilters, toggleTimer, resetTimer, setTimerDuration,
-  toggleProblemDrawerMode, setWorkspaceMode, exportPitfallNote, handleProblemsGenerated, updatePracticeSettings
+  toggleProblemDrawerMode, setWorkspaceMode, setActiveGuideLessonId, openGuideLesson,
+  trySnippetInScratchpad, clearPendingSnippet, openProblemFromGuide,
+  exportPitfallNote, handleProblemsGenerated, updatePracticeSettings
 } = usePracticeController({ notify, onRefreshStatus: () => emit("refresh-status") });
 
 function onOpenGenerate(): void {

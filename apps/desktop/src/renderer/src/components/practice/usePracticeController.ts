@@ -52,7 +52,14 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
   const problemDrawerOpen = ref<boolean>(saved?.problemDrawerOpen ?? true);
   const problemDrawerMode = ref<"floating" | "docked">(saved?.problemDrawerMode ?? "floating");
   const editorFullscreen = ref<boolean>(saved?.editorFullscreen ?? false);
-  const workspaceMode = ref<"problems" | "scratchpad">(saved?.workspaceMode ?? "problems");
+  const workspaceMode = ref<"guide" | "problems" | "scratchpad">(saved?.workspaceMode ?? "problems");
+  const GUIDE_LESSON_STORAGE_KEY = "myvibe:practice:guide:lesson-id";
+  const loadGuideLessonId = (): string => {
+    try { return window.localStorage.getItem(GUIDE_LESSON_STORAGE_KEY) || "ts-01-basics"; } catch { return "ts-01-basics"; }
+  };
+  const activeGuideLessonId = ref<string>(loadGuideLessonId());
+  const pendingScratchpadSnippet = ref<{ seq: number; code: string; strictTs: boolean; autoRun: boolean } | null>(null);
+  let snippetSeq = 0;
 
   const problems = ref<PracticeProblemListItem[]>([]);
   const settings = ref<PracticeSettings | null>(null);
@@ -162,13 +169,34 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
   function toggleProblemDrawerMode(): void {
     problemDrawerMode.value = problemDrawerMode.value === "floating" ? "docked" : "floating";
   }
-  function setWorkspaceMode(mode: "problems" | "scratchpad"): void {
+  function setWorkspaceMode(mode: "guide" | "problems" | "scratchpad"): void {
     if (workspaceMode.value === mode) return;
-    if (mode === "scratchpad") {
+    if (workspaceMode.value === "problems" && mode !== "problems") {
       pauseTimer();
       void flushDraftSave();
     }
     workspaceMode.value = mode;
+  }
+  function setActiveGuideLessonId(id: string): void {
+    activeGuideLessonId.value = id;
+    try { window.localStorage.setItem(GUIDE_LESSON_STORAGE_KEY, id); } catch { /* ignore */ }
+  }
+  function openGuideLesson(lessonId: string): void {
+    setActiveGuideLessonId(lessonId);
+    setWorkspaceMode("guide");
+  }
+  function trySnippetInScratchpad(snippet: { code: string; strictTs: boolean }): void {
+    snippetSeq += 1;
+    pendingScratchpadSnippet.value = { seq: snippetSeq, code: snippet.code, strictTs: snippet.strictTs, autoRun: true };
+    setWorkspaceMode("scratchpad");
+  }
+  function clearPendingSnippet(seq: number): void {
+    if (pendingScratchpadSnippet.value?.seq === seq) pendingScratchpadSnippet.value = null;
+  }
+  function openProblemFromGuide(problemId: string): void {
+    setWorkspaceMode("problems");
+    problemDrawerOpen.value = true;
+    void selectProblem(problemId);
   }
   function setTimerDuration(min: number): void {
     const clean = Number.isFinite(min) ? Math.max(0, Math.min(180, Math.round(min))) : 30;
@@ -542,12 +570,14 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
   return {
     selectedProblemId, category, difficulty, sourceType, statusFilter, searchQuery,
     detailTab, timerDurationMin, listCollapsed, problemDrawerOpen, problemDrawerMode, editorFullscreen,
-    workspaceMode,
+    workspaceMode, activeGuideLessonId, pendingScratchpadSnippet,
     problems, filteredProblems, settings, detail, listLoading, detailLoading, code, judging,
     judgeResult, judgeModeTag, judgeDrawerOpen, timerRunning, elapsedSeconds,
     isOvertime, formattedTimer, exportingPitfall, lastExportedNoteId,
     selectProblem, updateCode, loadSubmissionCode, refreshProblemsList, runJudge, resetDraft, unlockSolution,
     startBlindRetry, deleteCustomProblem, resetFilters, toggleTimer, resetTimer, setTimerDuration,
-    toggleProblemDrawerMode, setWorkspaceMode, exportPitfallNote, handleProblemsGenerated, updatePracticeSettings
+    toggleProblemDrawerMode, setWorkspaceMode, setActiveGuideLessonId, openGuideLesson,
+    trySnippetInScratchpad, clearPendingSnippet, openProblemFromGuide,
+    exportPitfallNote, handleProblemsGenerated, updatePracticeSettings
   };
 }
