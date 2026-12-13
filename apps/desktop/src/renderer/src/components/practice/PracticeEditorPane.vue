@@ -79,7 +79,7 @@
       </div>
     </div>
 
-    <PracticeCodeEditor ref="codeEditorRef" :code="code" :disabled="!detail" :readonly="judging || detailLoading" :diag-lines="diagLineSet" :editor-font-size="editorFontSize" @update:code="emit('update:code', $event)" />
+    <PracticeCodeEditor ref="codeEditorRef" :code="code" :history-key="detail?.problem.id || ''" :disabled="!detail" :readonly="judging || detailLoading" :diag-lines="diagLineSet" :editor-font-size="editorFontSize" @update:code="emit('update:code', $event)" />
 
     <div
       v-if="judgeResult"

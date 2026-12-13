@@ -34,6 +34,8 @@
         wrap="off"
         :placeholder="placeholder"
         @input="onTextareaInput"
+        @beforeinput="onTextareaBeforeInput"
+        @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
         @keydown="onTextareaKeydown"
         @click="onTextareaClick"
@@ -66,6 +68,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { findMatchingBracket } from "../../utils/bracketMatcher.js";
 import { toggleLineComment as toggleCodeLineComment } from "../../utils/codeCommentToggle.js";
+import { CodeEditHistory } from "../../utils/codeEditHistory.js";
 import { applyCompletionItem, getCodeCompletions, type CompletionItem } from "../../utils/codeCompletionEngine.js";
 import { formatCodeIndentation } from "../../utils/codeIndentFormatter.js";
 import { highlightTypeScriptCode } from "../../utils/tsSyntaxHighlight.js";
@@ -74,6 +77,7 @@ import PracticeCompletionPopup from "./PracticeCompletionPopup.vue";
 const props = withDefaults(
   defineProps<{
     code: string;
+    historyKey?: string;
     disabled?: boolean;
     readonly?: boolean;
     diagLines?: ReadonlySet<number>;
@@ -82,6 +86,7 @@ const props = withDefaults(
     enableCompletion?: boolean;
   }>(),
   {
+    historyKey: "",
     disabled: false,
     readonly: false,
     editorFontSize: 14,
@@ -99,6 +104,9 @@ const gutterRef = ref<HTMLDivElement | null>(null);
 const preRef = ref<HTMLPreElement | null>(null);
 const cursorLine = ref(1);
 const cursorOffset = ref<number | null>(null);
+const history = new CodeEditHistory({ code: props.code, selectionStart: 0, selectionEnd: 0 });
+let lastSelection = { start: 0, end: 0 };
+let preComposeSelection: { start: number; end: number } | null = null;
 const completionItems = ref<CompletionItem[]>([]);
 const completionActiveIdx = ref(0);
 const completionPos = ref({ top: 0, left: 0 });
@@ -181,11 +189,11 @@ function syncOverlayScroll(): void {
 function updateCursorLine(): void {
   const el = textareaRef.value;
   if (!el) return;
-  const pos = Math.max(0, Math.min(el.value.length, el.selectionStart ?? 0));
-  cursorLine.value = offsetToLine(el.value, pos);
+  const selStart = Math.max(0, Math.min(el.value.length, el.selectionStart ?? 0));
+  const selEnd = Math.max(selStart, Math.min(el.value.length, el.selectionEnd ?? selStart));
+  lastSelection = { start: selStart, end: selEnd };
+  cursorLine.value = offsetToLine(el.value, selStart);
   const focused = typeof document === "undefined" || document.activeElement === el;
-  const selStart = el.selectionStart ?? 0;
-  const selEnd = el.selectionEnd ?? 0;
   cursorOffset.value = focused && selStart === selEnd ? selStart : null;
 }
 
@@ -214,8 +222,14 @@ function ensureCaretVisible(el: HTMLTextAreaElement, line: number, linePrefix: s
 }
 
 watch(
-  () => props.code,
-  () => {
+  [() => props.historyKey, () => props.code],
+  ([nextKey, nextCode], [prevKey]) => {
+    if (nextKey !== prevKey) {
+      history.reset({ code: nextCode, selectionStart: 0, selectionEnd: 0 });
+      lastSelection = { start: 0, end: 0 };
+    } else if (nextCode !== history.current().code) {
+      history.record({ code: nextCode, selectionStart: 0, selectionEnd: 0 }, { coalesce: false });
+    }
     void nextTick(() => {
       updateCursorLine();
       syncOverlayScroll();
@@ -290,16 +304,71 @@ function onTextareaClick(): void {
   closeCompletion();
 }
 
+function onCompositionStart(): void {
+  const el = textareaRef.value;
+  if (!el) return;
+  preComposeSelection = {
+    start: el.selectionStart ?? lastSelection.start,
+    end: el.selectionEnd ?? lastSelection.end
+  };
+}
+
 function onCompositionEnd(): void {
+  const el = textareaRef.value;
+  if (el && el.value !== history.current().code) {
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    history.record(
+      { code: el.value, selectionStart: start, selectionEnd: end },
+      {
+        coalesce: false,
+        beforeSelectionStart: preComposeSelection?.start,
+        beforeSelectionEnd: preComposeSelection?.end
+      }
+    );
+  }
+  preComposeSelection = null;
   updateCursorLine();
   updateCompletion(false);
 }
 
+function onTextareaBeforeInput(e: Event): void {
+  const inputType = (e as InputEvent).inputType;
+  if (inputType === "historyUndo") {
+    e.preventDefault();
+    if (!props.disabled && !props.readonly) undo();
+    return;
+  }
+  if (inputType === "historyRedo") {
+    e.preventDefault();
+    if (!props.disabled && !props.readonly) redo();
+  }
+}
+
 function onTextareaInput(e: Event): void {
-  emit("update:code", (e.target as HTMLTextAreaElement).value);
+  const el = e.target as HTMLTextAreaElement;
+  const ie = e as InputEvent;
+  if (!ie.isComposing) {
+    const inputType = ie.inputType || "";
+    const canCoalesce =
+      inputType === "insertText" ||
+      inputType === "deleteContentBackward" ||
+      inputType === "deleteContentForward";
+    const selStart = el.selectionStart ?? el.value.length;
+    const selEnd = el.selectionEnd ?? selStart;
+    history.record(
+      { code: el.value, selectionStart: selStart, selectionEnd: selEnd },
+      {
+        coalesce: canCoalesce,
+        beforeSelectionStart: lastSelection.start,
+        beforeSelectionEnd: lastSelection.end
+      }
+    );
+  }
+  emit("update:code", el.value);
   updateCursorLine();
   syncOverlayScroll();
-  if (!(e as InputEvent).isComposing) updateCompletion(false);
+  if (!ie.isComposing) updateCompletion(false);
 }
 
 function applyTextReplacement(
@@ -307,8 +376,18 @@ function applyTextReplacement(
   nextValue: string,
   selStart: number,
   selEnd: number,
-  scrollIntoView = false
+  scrollIntoView = false,
+  recordHistory = true
 ): void {
+  if (recordHistory) {
+    const beforeStart = el.selectionStart ?? lastSelection.start;
+    const beforeEnd = el.selectionEnd ?? lastSelection.end;
+    history.record(
+      { code: nextValue, selectionStart: selStart, selectionEnd: selEnd },
+      { coalesce: false, beforeSelectionStart: beforeStart, beforeSelectionEnd: beforeEnd }
+    );
+  }
+  lastSelection = { start: selStart, end: selEnd };
   emit("update:code", nextValue);
   void nextTick(() => {
     el.setSelectionRange(selStart, selEnd);
@@ -319,6 +398,28 @@ function applyTextReplacement(
     }
     syncOverlayScroll();
   });
+}
+
+function undo(): boolean {
+  closeCompletion();
+  const el = textareaRef.value;
+  if (!el || props.disabled || props.readonly) return false;
+  const snap = history.undo();
+  if (!snap) return false;
+  el.focus();
+  applyTextReplacement(el, snap.code, snap.selectionStart, snap.selectionEnd, true, false);
+  return true;
+}
+
+function redo(): boolean {
+  closeCompletion();
+  const el = textareaRef.value;
+  if (!el || props.disabled || props.readonly) return false;
+  const snap = history.redo();
+  if (!snap) return false;
+  el.focus();
+  applyTextReplacement(el, snap.code, snap.selectionStart, snap.selectionEnd, true, false);
+  return true;
 }
 
 function formatIndentation(): boolean {
@@ -350,6 +451,21 @@ function toggleLineComment(): boolean {
 function onTextareaKeydown(e: KeyboardEvent): void {
   const el = textareaRef.value;
   if (!el) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (!e.shiftKey && (k === "z" || e.code === "KeyZ")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.isComposing && !props.disabled && !props.readonly) undo();
+      return;
+    }
+    if ((e.shiftKey && (k === "z" || e.code === "KeyZ")) || (!e.shiftKey && (k === "y" || e.code === "KeyY"))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.isComposing && !props.disabled && !props.readonly) redo();
+      return;
+    }
+  }
   if (
     (e.ctrlKey || e.metaKey) &&
     !e.altKey &&
@@ -520,5 +636,5 @@ function focusLine(line: number, column = 1): void {
   syncOverlayScroll();
 }
 
-defineExpose({ focusLine, formatIndentation, toggleLineComment });
+defineExpose({ focusLine, formatIndentation, toggleLineComment, undo, redo });
 </script>

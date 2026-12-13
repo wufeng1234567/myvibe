@@ -73,6 +73,7 @@
         <PracticeCodeEditor
           ref="codeEditorRef"
           :code="code"
+          history-key="scratchpad"
           :readonly="running"
           :diag-lines="diagLineSet"
           :editor-font-size="editorFontSize"
