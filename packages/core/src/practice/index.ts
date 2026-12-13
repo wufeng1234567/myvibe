@@ -39,3 +39,20 @@ export {
   generatePracticeFromSources,
   type GeneratePracticeResult
 } from "./practiceGenerator.js";
+export {
+  PRACTICE_GUIDE_LESSONS,
+  PRACTICE_GUIDE_TRACKS,
+  getPracticeGuideLessonById,
+  listPracticeGuideLessons,
+  type PracticeGuideAnalogy,
+  type PracticeGuideLesson,
+  type PracticeGuideSnippet,
+  type PracticeGuideTrack
+} from "./practiceGuideLessons.js";
+export {
+  BUILTIN_PROBLEM_LEARNING_LINKS,
+  resolveProblemLearningPath,
+  type ProblemLearningLinkSpec,
+  type ProblemLearningPath,
+  type ResolvedRelatedProblem
+} from "./practiceLearningGraph.js";
