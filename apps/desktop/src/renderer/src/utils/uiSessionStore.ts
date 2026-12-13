@@ -55,6 +55,9 @@ function mergeClientUiState(
   if (patch.activeTab && VALID_TABS.has(patch.activeTab)) {
     next.activeTab = patch.activeTab;
   }
+  if (patch.theme === "light" || patch.theme === "dark") {
+    next.theme = patch.theme;
+  }
   if (typeof patch.sidebarCollapsed === "boolean") {
     next.sidebarCollapsed = patch.sidebarCollapsed;
   }
@@ -100,6 +103,7 @@ function mergePatchQueue(
 ): DesktopUiSessionPatch {
   const next: DesktopUiSessionPatch = { ...prev };
   if (incoming.activeTab !== undefined) next.activeTab = incoming.activeTab;
+  if (incoming.theme !== undefined) next.theme = incoming.theme;
   if (incoming.sidebarCollapsed !== undefined) next.sidebarCollapsed = incoming.sidebarCollapsed;
   if (incoming.sidebarWidth !== undefined) next.sidebarWidth = incoming.sidebarWidth;
 

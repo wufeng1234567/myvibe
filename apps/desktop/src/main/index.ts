@@ -23,6 +23,7 @@ import {
   mergeUiSessionState,
   readDesktopUiStateFromDisk,
   writeDesktopUiStateToDisk,
+  type DesktopThemeMode,
   type DesktopUiSessionPatch,
   type DesktopUiSessionState
 } from "../shared/uiSessionState.js";
@@ -101,6 +102,7 @@ process.on("uncaughtException", (err) => appendMainCrashLog("uncaughtException",
 process.on("unhandledRejection", (reason) => appendMainCrashLog("unhandledRejection", reason));
 
 let cachedUiState: DesktopUiSessionState | null = null;
+let themeOverlaySync: ((theme: DesktopThemeMode) => void) | null = null;
 let trayManager: DesktopTrayHandle | null = null;
 let trayWindowManager: TrayWindowManager | null = null;
 let quickNoteWindowManager: QuickNoteWindowManager | null = null;
@@ -119,6 +121,9 @@ function applyAndPersistUiState(patch: DesktopUiSessionPatch): DesktopUiSessionS
   const next = mergeUiSessionState(getUiState(), patch);
   cachedUiState = next;
   writeDesktopUiStateToDisk(MYVIBE_HOME, next);
+  if (patch.theme !== undefined) {
+    themeOverlaySync?.(next.theme ?? "light");
+  }
   return next;
 }
 
@@ -161,6 +166,7 @@ const mainWinCtrl = createMainWindowController({
   getUiState,
   applyAndPersistUiState
 });
+themeOverlaySync = mainWinCtrl.applyThemeOverlay;
 
 const menuDeps: AppMenuDeps = {
   root: MYVIBE_HOME,

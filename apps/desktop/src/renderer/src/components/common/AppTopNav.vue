@@ -94,6 +94,17 @@
         <kbd class="topbar-kbd">Ctrl K</kbd>
       </button>
 
+      <button
+        type="button"
+        data-testid="topbar-theme-btn"
+        class="topbar-theme-btn"
+        :data-tip="theme === 'dark' ? '切换浅色主题' : '切换深色主题'"
+        :aria-label="theme === 'dark' ? '切换浅色主题' : '切换深色主题'"
+        @click="toggleTheme"
+      >
+        <LineIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="14" />
+      </button>
+
       <div ref="settingsAnchorRef" class="topbar-dropdown-anchor">
         <button
           type="button"
@@ -220,7 +231,10 @@ import type { WindowActionKey } from "../../../shared/ipcContract.js";
 import type { DesktopTabId } from "../../../shared/uiSessionState.js";
 import { runWithErrorToast } from "../../utils/errorToast.js";
 import type { LineIconName } from "../../utils/i18nLabels.js";
+import { useTheme } from "../../utils/themeStore.js";
 import LineIcon from "../icons/LineIcon.vue";
+
+const { theme, toggleTheme } = useTheme();
 
 const props = defineProps<{
   activeTab: DesktopTabId;

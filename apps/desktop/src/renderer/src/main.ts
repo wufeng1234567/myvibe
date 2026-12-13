@@ -5,8 +5,10 @@ import QuickNoteApp from "./components/quick-note/QuickNoteApp.vue";
 import TrayPopoverApp from "./components/tray/TrayPopoverApp.vue";
 import "./styles.css";
 import { ensureBrowserBridge } from "./utils/browserBridge.js";
+import { initDesktopTheme } from "./utils/themeStore.js";
 
 ensureBrowserBridge();
+initDesktopTheme();
 
 const windowMode =
   typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("window") : null;

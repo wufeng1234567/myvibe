@@ -14,6 +14,7 @@ import {
 import {
   clampWindowBoundsToWorkAreas,
   type DesktopTabId,
+  type DesktopThemeMode,
   type DesktopUiSessionPatch,
   type DesktopUiSessionState
 } from "../shared/uiSessionState.js";
@@ -37,8 +38,13 @@ export interface MainWindowController {
   showMainWindow: (tab?: DesktopTabId) => void;
   hideMainWindow: () => void;
   sendTrayJump: (payload: TrayOpenMainPayload) => void;
+  applyThemeOverlay: (theme: DesktopThemeMode) => void;
   getMainWindow: () => BrowserWindow | null;
   isVisible: () => boolean;
+}
+
+function resolveThemeOverlayColors(theme?: DesktopThemeMode): { bg: string; symbol: string } {
+  return theme === "dark" ? { bg: "#0f131a", symbol: "#e6ecf5" } : { bg: "#ffffff", symbol: "#141518" };
 }
 
 /** 解析桌面端 preload 脚本路径（兼容 `.mjs` 与 `.js` 打包产物） */
@@ -86,6 +92,7 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
           { width: 1280, height: 760, minWidth: 960, minHeight: 620 }
         );
 
+    const initialThemeColors = resolveThemeOverlayColors(opts.getUiState().theme);
     const win = new BrowserWindow({
       width: restoredBounds.width,
       height: restoredBounds.height,
@@ -95,11 +102,11 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
       minHeight: 620,
       show: !options?.startHidden,
       title: "拾叶 · MyVibe",
-      backgroundColor: "#ffffff",
+      backgroundColor: initialThemeColors.bg,
       ...(process.platform === "win32"
         ? {
             titleBarStyle: "hidden" as const,
-            titleBarOverlay: { color: "#ffffff", symbolColor: "#141518", height: 42 }
+            titleBarOverlay: { color: initialThemeColors.bg, symbolColor: initialThemeColors.symbol, height: 42 }
           }
         : {}),
       ...(iconPath ? { icon: iconPath } : {}),
@@ -203,11 +210,25 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
     }
   };
 
+  const applyThemeOverlay = (theme: DesktopThemeMode): void => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const colors = resolveThemeOverlayColors(theme);
+    try {
+      mainWindow.setBackgroundColor(colors.bg);
+      if (process.platform === "win32" && typeof mainWindow.setTitleBarOverlay === "function") {
+        mainWindow.setTitleBarOverlay({ color: colors.bg, symbolColor: colors.symbol, height: 42 });
+      }
+    } catch {
+      // 忽略窗口销毁或平台标题栏不支持时的瞬态异常
+    }
+  };
+
   return {
     createWindow,
     showMainWindow,
     hideMainWindow,
     sendTrayJump: (payload) => sendWhenReady(WINDOW_TRAY_JUMP_EVENT, payload),
+    applyThemeOverlay,
     getMainWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
     isVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible())
   };

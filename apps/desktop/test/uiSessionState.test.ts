@@ -299,5 +299,10 @@ describe("desktop cross-restart UI session state", () => {
 
     const guideState = mergeUiSessionState(merged, { practice: { workspaceMode: "guide" } });
     assert.equal(guideState.practice?.workspaceMode, "guide");
+
+    const darkState = mergeUiSessionState(guideState, { theme: "dark" });
+    assert.equal(darkState.theme, "dark");
+    const invalidTheme = sanitizeUiSessionState({ theme: "sepia" });
+    assert.equal(invalidTheme.theme, undefined);
   });
 });

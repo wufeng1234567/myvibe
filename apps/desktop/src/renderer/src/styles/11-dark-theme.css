@@ -1,0 +1,283 @@
+/* ==========================================================================
+   拾叶 · MyVibe 黑白主题一键切换系统与深色模式覆盖层
+   ========================================================================== */
+
+.topbar-theme-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  -webkit-app-region: no-drag;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.topbar-theme-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0f131a;
+  --bg-sidebar: #141922;
+  --bg-list: #171d27;
+  --bg-subtle: #1d2430;
+  --bg-hover: #232b39;
+  --bg-active: #2a3446;
+  --border: #283140;
+  --border-strong: #374357;
+  --text-1: #e6ecf5;
+  --text-2: #a5b0c2;
+  --text-3: #737f94;
+  --btn-ink: #2f6feb;
+  --btn-ink-hover: #3f7ef5;
+  --ok-bg: #12261e;
+  --ok-border: #234d3a;
+  --ok-text: #56d388;
+  --warn-bg: #291e12;
+  --warn-border: #593b1a;
+  --warn-text: #f0a854;
+  --danger-bg: #2b1518;
+  --danger-border: #5c262d;
+  --danger-text: #f87171;
+}
+
+html[data-theme="dark"] .topbar-popover,
+html[data-theme="dark"] .ctx-menu,
+html[data-theme="dark"] .modal-card,
+html[data-theme="dark"] .practice-more-menu {
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.48);
+}
+
+html[data-theme="dark"] .practice-gutter-line.is-active-line {
+  background: #1d2432;
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .practice-gutter-line.is-bracket-line {
+  box-shadow: inset 2px 0 0 #60a5fa;
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .practice-code-textarea::selection {
+  background: rgba(96, 165, 250, 0.24);
+}
+
+html[data-theme="dark"] .ts-tok-cmt { color: #7e8b9e; }
+html[data-theme="dark"] .ts-tok-str { color: #6ee7b7; }
+html[data-theme="dark"] .ts-tok-num { color: #fbbf24; }
+html[data-theme="dark"] .ts-tok-kw { color: #7dd3fc; }
+html[data-theme="dark"] .ts-tok-type { color: #5eead4; }
+html[data-theme="dark"] .ts-tok-lit { color: #c4b5fd; }
+html[data-theme="dark"] .ts-tok-fn { color: #a5b4fc; }
+html[data-theme="dark"] .ts-tok-any { color: #fca5a5; text-decoration-color: #f87171; }
+html[data-theme="dark"] .ts-bracket-match {
+  background: rgba(96, 165, 250, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.55);
+  color: #93c5fd;
+}
+html[data-theme="dark"] .ts-bracket-unmatched {
+  background: rgba(248, 113, 113, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.55);
+  color: #fca5a5;
+}
+
+html[data-theme="dark"] .practice-float-resize-handle.is-edge-e:hover::after,
+html[data-theme="dark"] .practice-float-resize-handle.is-edge-e:focus-visible::after,
+html[data-theme="dark"] .practice-float-resize-handle.is-edge-s:hover::after,
+html[data-theme="dark"] .practice-float-resize-handle.is-edge-s:focus-visible::after,
+html[data-theme="dark"] .practice-judge-resizer:hover::after,
+html[data-theme="dark"] .practice-scratchpad-resizer:hover::after {
+  background: rgba(230, 236, 245, 0.28);
+}
+
+html[data-theme="dark"] .practice-float-resize-handle.is-corner-se::after {
+  border-right-color: rgba(230, 236, 245, 0.3);
+  border-bottom-color: rgba(230, 236, 245, 0.3);
+}
+
+html[data-theme="dark"] .practice-diag-row:hover {
+  border-color: var(--danger-border);
+}
+
+html[data-theme="dark"] .practice-diag-copy-btn {
+  border-color: var(--danger-border);
+  background: var(--bg-subtle);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .practice-diag-copy-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--danger-text);
+}
+
+html[data-theme="dark"] .practice-diag-copy-btn.is-copied {
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+html[data-theme="dark"] .practice-path-chip.is-solved {
+  border-color: var(--ok-border);
+}
+
+html[data-theme="dark"] .practice-guide-problem-solved,
+html[data-theme="dark"] .practice-path-check {
+  color: var(--ok-text);
+}
+
+/* ── 独立随手记小窗与托盘小窗深色适配 ── */
+html[data-theme="dark"] .qn-shell {
+  background: var(--bg-sidebar);
+  color: var(--text-1);
+  border-color: var(--border);
+}
+
+html[data-theme="dark"] .qn-head {
+  background: var(--bg-canvas);
+  border-bottom-color: var(--border);
+}
+
+html[data-theme="dark"] .qn-brand,
+html[data-theme="dark"] .qn-title-input,
+html[data-theme="dark"] .qn-textarea {
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .qn-icon-btn,
+html[data-theme="dark"] .qn-close-btn,
+html[data-theme="dark"] .qn-tags-input {
+  color: var(--text-2);
+}
+
+html[data-theme="dark"] .qn-icon-btn:hover,
+html[data-theme="dark"] .qn-close-btn:hover,
+html[data-theme="dark"] .qn-recent-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .qn-icon-btn.is-active,
+html[data-theme="dark"] .qn-ai-btn {
+  background: rgba(47, 111, 235, 0.16);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .qn-card,
+html[data-theme="dark"] .qn-mini-btn {
+  background: var(--bg-canvas);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .qn-card.is-focus {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.12);
+}
+
+html[data-theme="dark"] .qn-title-input {
+  border-bottom-color: var(--border);
+}
+
+html[data-theme="dark"] .qn-foot {
+  border-top-color: var(--border);
+}
+
+html[data-theme="dark"] .qn-count,
+html[data-theme="dark"] .qn-recent-head,
+html[data-theme="dark"] .qn-recent-time {
+  color: var(--text-3);
+}
+
+html[data-theme="dark"] .qn-recent-name {
+  color: var(--text-2);
+}
+
+html[data-theme="dark"] .qn-save-btn {
+  background: var(--btn-ink);
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .qn-save-btn:hover:not(:disabled) {
+  background: var(--btn-ink-hover);
+}
+
+html[data-theme="dark"] .qn-save-btn:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-3);
+}
+
+html[data-theme="dark"] .qn-banner.is-ok {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+html[data-theme="dark"] .qn-banner.is-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .qn-scroll:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .tray-scroll:hover::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+
+html[data-theme="dark"].is-tray-popover,
+html[data-theme="dark"].is-tray-popover body,
+html[data-theme="dark"].is-tray-popover #app {
+  background: var(--bg-canvas);
+}
+
+/* ── AI 速记整理弹窗深色变量桥接 ── */
+html[data-theme="dark"] .qn-org-modal {
+  --surface: var(--bg-canvas);
+  --surface-subtle: var(--bg-sidebar);
+  --chip-bg: var(--bg-subtle);
+  --text-muted: var(--text-2);
+  --accent: var(--btn-ink);
+  --accent-soft: rgba(47, 111, 235, 0.16);
+  --accent-border: rgba(96, 165, 250, 0.4);
+}
+
+html[data-theme="dark"] .qn-org-check,
+html[data-theme="dark"] .qn-org-step,
+html[data-theme="dark"] .qn-org-pre,
+html[data-theme="dark"] .qn-org-tab-pill {
+  background: var(--bg-canvas);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .qn-org-step.is-done {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-text);
+}
+
+html[data-theme="dark"] .qn-org-step.is-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .qn-org-warn-pill,
+html[data-theme="dark"] .qn-org-offline {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+html[data-theme="dark"] .qn-org-done-headline {
+  color: var(--ok-text);
+}

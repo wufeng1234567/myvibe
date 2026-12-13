@@ -53,6 +53,8 @@ export type LineIconName =
   | "git-branch"
   | "columns"
   | "pin"
+  | "sun"
+  | "moon"
   | "settings";
 
 const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {

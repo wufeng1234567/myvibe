@@ -16,6 +16,8 @@ export type DesktopTabId =
   | "ai"
   | "export";
 
+export type DesktopThemeMode = "light" | "dark";
+
 const VALID_TABS: readonly DesktopTabId[] = [
   "vault", "bricks", "notes", "practice", "persona", "agents", "ai", "export"
 ];
@@ -106,6 +108,7 @@ export interface DesktopUiSessionState {
   version: 1;
   window?: WindowBoundsState;
   activeTab?: DesktopTabId;
+  theme?: DesktopThemeMode;
   sidebarCollapsed?: boolean;
   sidebarWidth?: number;
   paneWidths?: Record<string, number>;
@@ -121,6 +124,7 @@ export interface DesktopUiSessionState {
 export interface DesktopUiSessionPatch {
   window?: WindowBoundsState;
   activeTab?: DesktopTabId;
+  theme?: DesktopThemeMode;
   sidebarCollapsed?: boolean;
   sidebarWidth?: number | null;
   paneWidths?: Record<string, number | null>;
@@ -216,6 +220,8 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
 
   const activeTab = pickEnum(r.activeTab, VALID_TABS);
   if (activeTab) base.activeTab = activeTab;
+  const theme = pickEnum(r.theme, ["light", "dark"] as const);
+  if (theme) base.theme = theme;
   if (typeof r.sidebarCollapsed === "boolean") base.sidebarCollapsed = r.sidebarCollapsed;
   const sidebarWidth = finiteInt(r.sidebarWidth, 120, 600);
   if (sidebarWidth !== undefined) base.sidebarWidth = sidebarWidth;
@@ -378,6 +384,10 @@ export function mergeUiSessionState(
   }
   if (patch.activeTab !== undefined) {
     next.activeTab = patch.activeTab;
+  }
+  const nextTheme = pickEnum(patch.theme, ["light", "dark"] as const);
+  if (nextTheme) {
+    next.theme = nextTheme;
   }
   if (patch.sidebarCollapsed !== undefined) {
     next.sidebarCollapsed = patch.sidebarCollapsed;
