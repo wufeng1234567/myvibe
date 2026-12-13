@@ -54,3 +54,34 @@ export {
   createVaultTextFile,
   moveVaultFileToFolder
 } from "./vaultTransferOps.js";
+export {
+  exportVaultFile,
+  exportVaultFolder,
+  renameVaultCustomFolder,
+  renameVaultFile,
+  type ExportVaultFilePayload,
+  type ExportVaultFileResult,
+  type ExportVaultFolderPayload,
+  type ExportVaultFolderResult,
+  type RenameVaultFilePayload,
+  type RenameVaultFileResult,
+  type RenameVaultFolderPayload,
+  type RenameVaultFolderResult
+} from "./vaultRenameExport.js";
+export {
+  QUICK_NOTE_ARCHIVED_TAG,
+  QUICK_NOTE_ARCHIVE_DIR,
+  QUICK_NOTE_DIR,
+  archiveQuickNote,
+  buildQuickNoteFileName,
+  countPendingQuickNotes,
+  createQuickNote,
+  listQuickNotes,
+  updateVaultTextFile,
+  type ArchiveQuickNoteResult,
+  type CreateQuickNotePayload,
+  type ListQuickNotesOptions,
+  type QuickNoteItem,
+  type QuickNotesListResult,
+  type UpdateVaultTextFilePayload
+} from "./quickNotes.js";
