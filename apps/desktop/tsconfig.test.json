@@ -8,6 +8,8 @@
   },
   "include": [
     "src/shared/ipcContract.ts",
+    "src/shared/quickNoteIpcContract.ts",
+    "src/main/winContextMenu.ts",
     "src/shared/agentIcons.ts",
     "src/shared/trayBounds.ts",
     "src/shared/uiSessionState.ts",

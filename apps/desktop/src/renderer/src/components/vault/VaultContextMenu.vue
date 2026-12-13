@@ -12,6 +12,10 @@
             <LineIcon name="pin" :size="14" />
             <span>{{ menu.file.pinned ? "取消置顶" : "置顶文件" }}</span>
           </button>
+          <button type="button" class="action-menu-item" @click="fire('rename-item', menu.file.id)">
+            <LineIcon name="edit" :size="14" />
+            <span>重命名</span>
+          </button>
           <div class="action-menu-sep" />
           <template v-if="menu.file.indexStatus !== 'missing_source'">
             <button type="button" class="action-menu-item" @click="fire('open-item', menu.file.id)">
@@ -30,6 +34,15 @@
           <button type="button" class="action-menu-item" @click="copyPath(menu.file.resolvedPath, '已复制文件路径')">
             <LineIcon name="clipboard" :size="14" />
             <span>复制文件路径</span>
+          </button>
+          <button
+            v-if="menu.file.indexStatus !== 'missing_source'"
+            type="button"
+            class="action-menu-item"
+            @click="fire('export-item', menu.file.id)"
+          >
+            <LineIcon name="external" :size="14" />
+            <span>导出到本机</span>
           </button>
           <div class="action-menu-sep" />
           <button type="button" class="action-menu-item" @click="fire('create-text', menu.target)">
@@ -53,6 +66,10 @@
             <LineIcon name="clipboard" :size="14" />
             <span>粘贴到此目录</span>
           </button>
+          <button type="button" class="action-menu-item" @click="triggerQuickNote">
+            <LineIcon name="edit" :size="14" />
+            <span>记一条随手记</span>
+          </button>
           <div class="action-menu-sep" />
           <button type="button" class="action-menu-item" @click="fire('create-text', menu.target)">
             <LineIcon name="file-text" :size="14" />
@@ -62,8 +79,21 @@
             <LineIcon name="folder-plus" :size="14" />
             <span>新建文件夹</span>
           </button>
+          <button
+            v-if="menu.kind === 'folder' && Boolean(menu.target.dirPath)"
+            type="button"
+            class="action-menu-item"
+            @click="fire('rename-folder', menu.target)"
+          >
+            <LineIcon name="edit" :size="14" />
+            <span>重命名文件夹</span>
+          </button>
           <template v-if="menu.target.isManaged || Boolean(menu.target.dirPath)">
             <div class="action-menu-sep" />
+            <button type="button" class="action-menu-item" @click="fire('export-folder', toFolderTarget(menu.target))">
+              <LineIcon name="external" :size="14" />
+              <span>导出文件夹</span>
+            </button>
             <button type="button" class="action-menu-item" @click="fire('open-dir', toFolderTarget(menu.target))">
               <LineIcon name="folder-open" :size="14" />
               <span>打开资源文件夹</span>
@@ -132,7 +162,7 @@ function clampCtxPos(clientX: number, clientY: number, menuHeight = 140): { x: n
 
 /** 构建「文件」右键菜单状态 */
 export function buildFileCtxMenu(e: MouseEvent, entry: DecoratedEntry): CtxMenuState {
-  const pos = clampCtxPos(e.clientX, e.clientY, 326);
+  const pos = clampCtxPos(e.clientX, e.clientY, 390);
   return {
     x: pos.x,
     y: pos.y,
@@ -149,7 +179,7 @@ export function buildFileCtxMenu(e: MouseEvent, entry: DecoratedEntry): CtxMenuS
 
 /** 构建「文件夹」右键菜单状态；canDeleteEmpty 表示该目录为空且是用户新建的（可移除） */
 export function buildFolderCtxMenu(e: MouseEvent, grp: FolderTreeNode, canDeleteEmpty: boolean): CtxMenuState {
-  const estHeight = 132 + (grp.isManaged || grp.dirPath ? 76 : 0) + (canDeleteEmpty ? 42 : 0);
+  const estHeight = 200 + (grp.isManaged || grp.dirPath ? 110 : 0) + (canDeleteEmpty ? 42 : 0);
   const pos = clampCtxPos(e.clientX, e.clientY, estHeight);
   return {
     x: pos.x,
@@ -164,7 +194,7 @@ export function buildFolderCtxMenu(e: MouseEvent, grp: FolderTreeNode, canDelete
 
 /** 构建「列表空白区」右键菜单状态（目标为本地托管库根目录） */
 export function buildRootCtxMenu(e: MouseEvent): CtxMenuState {
-  const pos = clampCtxPos(e.clientX, e.clientY, 208);
+  const pos = clampCtxPos(e.clientX, e.clientY, 270);
   return {
     x: pos.x,
     y: pos.y,
@@ -192,13 +222,18 @@ const emit = defineEmits<{
   (e: "close"): void;
   (e: "copy-file", id: string): void;
   (e: "toggle-pin", id: string): void;
+  (e: "rename-item", id: string): void;
   (e: "open-item", id: string): void;
   (e: "reveal-item", id: string): void;
   (e: "relocate-item", id: string): void;
+  (e: "export-item", id: string): void;
   (e: "delete-item", id: string): void;
   (e: "paste-to-folder", target: VaultFolderTarget): void;
+  (e: "open-quick-note"): void;
   (e: "create-text", target: CtxCreateTarget): void;
   (e: "new-folder", target: CtxCreateTarget): void;
+  (e: "rename-folder", target: CtxCreateTarget): void;
+  (e: "export-folder", target: VaultTargetFolder): void;
   (e: "open-dir", target: VaultTargetFolder): void;
   (e: "copy-dir-path", target: VaultTargetFolder): void;
   (e: "delete-folder", key: string): void;
@@ -208,16 +243,25 @@ const emit = defineEmits<{
 type ActionEvents =
   | "copy-file"
   | "toggle-pin"
+  | "rename-item"
   | "open-item"
   | "reveal-item"
   | "relocate-item"
+  | "export-item"
   | "delete-item"
   | "paste-to-folder"
   | "create-text"
   | "new-folder"
+  | "rename-folder"
+  | "export-folder"
   | "open-dir"
   | "copy-dir-path"
   | "delete-folder";
+
+function triggerQuickNote(): void {
+  emit("close");
+  emit("open-quick-note");
+}
 
 function toFolderTarget(target: CtxCreateTarget): VaultTargetFolder {
   return {

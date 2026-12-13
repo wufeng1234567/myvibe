@@ -217,13 +217,18 @@
       @close="ctxMenu = null"
       @copy-file="$emit('copy-file', $event)"
       @toggle-pin="$emit('toggle-pin', $event)"
+      @rename-item="$emit('rename-item', $event)"
       @open-item="$emit('open-item', $event)"
       @reveal-item="$emit('reveal-item', $event)"
       @relocate-item="$emit('relocate-item', $event)"
+      @export-item="$emit('export-item', $event)"
       @delete-item="$emit('delete-item', $event)"
       @paste-to-folder="$emit('paste-to-folder', $event)"
+      @open-quick-note="$emit('open-quick-note')"
       @create-text="$emit('create-text', $event)"
       @new-folder="$emit('new-folder', $event)"
+      @rename-folder="$emit('rename-folder', $event)"
+      @export-folder="$emit('export-folder', $event)"
       @open-dir="$emit('open-dir', $event)"
       @copy-dir-path="$emit('copy-dir-path', $event)"
       @delete-folder="$emit('delete-folder', $event)"
@@ -303,7 +308,12 @@ const emit = defineEmits<{
   (e: "copy-file-to-folder", payload: { id: string; target: VaultFolderTarget }): void;
   (e: "drop-external-to-folder", payload: { paths: string[]; files: File[]; target: VaultFolderTarget }): void;
   (e: "toggle-pin", id: string): void;
+  (e: "rename-item", id: string): void;
+  (e: "export-item", id: string): void;
+  (e: "open-quick-note"): void;
   (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
+  (e: "rename-folder", folder: { isManaged: boolean; dirPath: string; label: string }): void;
+  (e: "export-folder", target: VaultTargetFolder): void;
   (e: "open-item", id: string): void;
   (e: "reveal-item", id: string): void;
   (e: "relocate-item", id: string): void;

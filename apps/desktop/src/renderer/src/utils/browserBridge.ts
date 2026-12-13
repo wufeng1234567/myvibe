@@ -75,6 +75,14 @@ export function ensureBrowserBridge(): void {
     resolveFolderPath: (target) => postBridge(IPC_CHANNELS.FOLDERS_RESOLVE_PATH, target),
     listWatchedFolders: () => postBridge(IPC_CHANNELS.WATCHED_FOLDERS_LIST),
     removeWatchedFolder: (dirPath) => postBridge(IPC_CHANNELS.WATCHED_FOLDERS_REMOVE, dirPath),
+    renameVaultFile: (...args) => postBridge(IPC_CHANNELS.VAULT_RENAME_FILE, ...args),
+    renameVaultCustomFolder: (...args) => postBridge(IPC_CHANNELS.VAULT_RENAME_FOLDER, ...args),
+    exportVaultFile: (...args) => postBridge(IPC_CHANNELS.VAULT_EXPORT_FILE, ...args),
+    exportVaultFolder: (...args) => postBridge(IPC_CHANNELS.VAULT_EXPORT_FOLDER, ...args),
+    createQuickNote: (...args) => postBridge(IPC_CHANNELS.QUICK_NOTE_CREATE, ...args),
+    listQuickNotes: (...args) => postBridge(IPC_CHANNELS.QUICK_NOTE_LIST, ...args),
+    archiveQuickNote: (...args) => postBridge(IPC_CHANNELS.QUICK_NOTE_ARCHIVE, ...args),
+    updateVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_UPDATE_TEXT, ...args),
 
     getAiConfig: () => postBridge(IPC_CHANNELS.AI_GET_CONFIG),
     saveAiConfig: (patch) => postBridge(IPC_CHANNELS.AI_SAVE_CONFIG, patch),
@@ -219,7 +227,16 @@ export function ensureBrowserBridge(): void {
     hideTrayWindow: async () => true,
     onTrayJump: () => () => {},
     pickFiles: () => postBridge(IPC_CHANNELS.DIALOG_PICK_FILES),
-    pickDirectory: (title) => postBridge(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)
+    pickDirectory: (title) => postBridge(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title),
+    pickSaveFile: (opts) => postBridge(IPC_CHANNELS.DIALOG_PICK_SAVE_FILE, opts),
+    openQuickNoteWindow: () => postBridge(IPC_CHANNELS.QUICK_NOTE_OPEN_WINDOW),
+    closeQuickNoteWindow: () => postBridge(IPC_CHANNELS.QUICK_NOTE_CLOSE_WINDOW),
+    setQuickNoteAlwaysOnTop: (alwaysOnTop) =>
+      postBridge(IPC_CHANNELS.QUICK_NOTE_SET_ALWAYS_ON_TOP, alwaysOnTop),
+    getQuickNoteWindowState: () => postBridge(IPC_CHANNELS.QUICK_NOTE_GET_WINDOW_STATE),
+    onQuickNoteSaved: () => () => {},
+    getWinContextMenuStatus: () => postBridge(IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS),
+    setWinContextMenuEnabled: (enabled) => postBridge(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, enabled)
   };
 
   window.myvibe = browserApi;

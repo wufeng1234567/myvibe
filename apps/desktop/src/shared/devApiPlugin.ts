@@ -316,6 +316,18 @@ export function myvibeDevApiPlugin(): Plugin {
         [IPC_CHANNELS.DIALOG_PICK_DIRECTORY]: () => {
           throw new Error("浏览器模式请直接在路径框粘贴文件夹路径导入");
         },
+        [IPC_CHANNELS.DIALOG_PICK_SAVE_FILE]: () => {
+          throw new Error("浏览器模式暂不支持系统导出保存弹窗，请在桌面客户端中导出");
+        },
+        [IPC_CHANNELS.QUICK_NOTE_OPEN_WINDOW]: () => ({ visible: true, alwaysOnTop: true }),
+        [IPC_CHANNELS.QUICK_NOTE_CLOSE_WINDOW]: () => true,
+        [IPC_CHANNELS.QUICK_NOTE_SET_ALWAYS_ON_TOP]: (alwaysOnTop: boolean) => ({
+          visible: true,
+          alwaysOnTop: Boolean(alwaysOnTop)
+        }),
+        [IPC_CHANNELS.QUICK_NOTE_GET_WINDOW_STATE]: () => ({ visible: false, alwaysOnTop: true }),
+        [IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS]: () => ({ supported: false, enabled: false }),
+        [IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE]: () => ({ supported: false, enabled: false }),
         [IPC_CHANNELS.UI_STATE_GET]: () => readDesktopUiStateFromDisk(root),
         [IPC_CHANNELS.UI_STATE_SAVE]: (patch: DesktopUiSessionPatch) => {
           const next = mergeUiSessionState(readDesktopUiStateFromDisk(root), patch || {});

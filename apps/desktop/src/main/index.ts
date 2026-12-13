@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, shell } from "electron";
 import * as core from "@myvibe/core";
 import type { PersonaReflectionTrace, VaultFolderWatcherHandle } from "@myvibe/core";
 import { createCoreIpcHandlers, type HandleIpcFn } from "../shared/coreIpcHandlers.js";
@@ -14,8 +14,10 @@ import {
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
   PRACTICE_GEN_PROGRESS_EVENT,
+  QUICK_NOTE_SAVED_EVENT,
   VAULT_AUTO_SYNCED_EVENT
 } from "../shared/ipcContract.js";
+import { hasQuickNoteArg } from "../shared/quickNoteIpcContract.js";
 import {
   mergeUiSessionState,
   readDesktopUiStateFromDisk,
@@ -28,6 +30,7 @@ import { registerAssetProtocol, registerAssetSchemePrivileges } from "./assetPro
 import { registerOpenersIpc } from "./ipc/openersIpc.js";
 import { registerPersonaIpc } from "./ipc/personaIpc.js";
 import { registerPracticeIpc } from "./ipc/practiceIpc.js";
+import { attachChineseContextMenu, registerQuickNoteIpc } from "./ipc/quickNoteIpc.js";
 import { registerWindowIpc } from "./ipc/windowIpc.js";
 import {
   createMainWindowController,
@@ -36,6 +39,7 @@ import {
 } from "./mainWindow.js";
 import { startPersonaRecoveryMonitor, type PersonaRecoveryMonitorHandle } from "./personaRecovery.js";
 import { startPersonaWatchers, type PersonaWatchersHandle } from "./personaWatchers.js";
+import { createQuickNoteWindowManager, type QuickNoteWindowManager } from "./quickNoteWindow.js";
 import { createDesktopTray, type DesktopTrayHandle } from "./trayManager.js";
 import { createTrayWindowManager, type TrayWindowManager } from "./trayWindow.js";
 
@@ -45,6 +49,20 @@ registerAssetSchemePrivileges();
 // 命名避开 electron-vite 打包注入的 ESM shim 常量 __dirname，防止重复声明语法错误
 const MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const IS_SMOKE_MODE = process.env.MYVIBE_SMOKE_TEST === "1";
+const IS_QUICK_NOTE_LAUNCH = hasQuickNoteArg(process.argv);
+
+function resolveRepoRoot(): string {
+  let cursor = MAIN_DIR;
+  for (let i = 0; i < 6; i += 1) {
+    if (fs.existsSync(path.join(cursor, "pnpm-workspace.yaml"))) {
+      return cursor;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return path.resolve(MAIN_DIR, "../../..");
+}
 
 function resolveDataRoot(): string {
   if (process.env.MYVIBE_HOME) return path.resolve(process.env.MYVIBE_HOME);
@@ -84,6 +102,7 @@ process.on("unhandledRejection", (reason) => appendMainCrashLog("unhandledReject
 let cachedUiState: DesktopUiSessionState | null = null;
 let trayManager: DesktopTrayHandle | null = null;
 let trayWindowManager: TrayWindowManager | null = null;
+let quickNoteWindowManager: QuickNoteWindowManager | null = null;
 let vaultWatcher: VaultFolderWatcherHandle | null = null;
 let personaWatchers: PersonaWatchersHandle | null = null;
 let personaRecovery: PersonaRecoveryMonitorHandle | null = null;
@@ -133,6 +152,7 @@ const mainWinCtrl = createMainWindowController({
   isTrayActive: () => Boolean(trayManager?.isActive()),
   onHideTrayPopover: () => trayWindowManager?.hide(),
   onRefreshTray: () => trayManager?.refresh(),
+  onOpenQuickNote: () => quickNoteWindowManager?.open(),
   getUiState,
   applyAndPersistUiState
 });
@@ -163,6 +183,10 @@ function registerAllIpcHandlers(): void {
       if (ok && core.isGatewayRecoverablePersonaError(core.getPersonaRuntimeState(MYVIBE_HOME).lastErrorCode)) {
         personaRecovery?.triggerSoon(200);
       }
+    },
+    onQuickNoteMutated: () => {
+      broadcastToAllWindows(QUICK_NOTE_SAVED_EVENT);
+      trayManager?.refresh();
     }
   });
   for (const [channel, fn] of Object.entries(coreHandlers)) {
@@ -198,6 +222,17 @@ function registerAllIpcHandlers(): void {
     getUiState,
     applyAndPersistUiState
   });
+
+  registerQuickNoteIpc(handleIpc, {
+    getMainWindow: mainWinCtrl.getMainWindow,
+    getQuickNoteWindowManager: () => quickNoteWindowManager,
+    winMenuOpts: {
+      isPackaged: app.isPackaged,
+      execPath: process.execPath,
+      repoRoot: resolveRepoRoot(),
+      iconPath: resolveAppIconPath(MAIN_DIR)
+    }
+  });
 }
 
 // 先抢占单实例锁，避免次实例浪费磁盘读取 UI 状态或干扰主实例
@@ -206,7 +241,13 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
   app.quit();
 } else {
   if (!IS_SMOKE_MODE) {
-    app.on("second-instance", () => mainWinCtrl.showMainWindow());
+    app.on("second-instance", (_event, argv) => {
+      if (hasQuickNoteArg(argv)) {
+        quickNoteWindowManager?.open();
+      } else {
+        mainWinCtrl.showMainWindow();
+      }
+    });
   }
 
   void app.whenReady().then(() => {
@@ -235,11 +276,24 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
       if (typeof warmupTimer.unref === "function") warmupTimer.unref();
 
       if (!IS_SMOKE_MODE) {
+        const preloadPath = resolvePreloadPath(MAIN_DIR);
+        const iconPath = resolveAppIconPath(MAIN_DIR);
         trayWindowManager = createTrayWindowManager({
           mainDir: MAIN_DIR,
-          preloadPath: resolvePreloadPath(MAIN_DIR),
-          iconPath: resolveAppIconPath(MAIN_DIR)
+          preloadPath,
+          iconPath
         });
+        quickNoteWindowManager = createQuickNoteWindowManager({
+          mainDir: MAIN_DIR,
+          preloadPath,
+          iconPath,
+          attachContextMenu: (w) => attachChineseContextMenu(w)
+        });
+        try {
+          globalShortcut.register("Alt+Shift+N", () => quickNoteWindowManager?.toggle());
+        } catch (err) {
+          appendMainCrashLog("globalShortcut", err);
+        }
         trayManager = createDesktopTray({
           root: MYVIBE_HOME,
           mainDir: MAIN_DIR,
@@ -247,6 +301,7 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
           isReflecting: () => isPersonaReflectingMain || core.isPersonaReflecting(MYVIBE_HOME),
           showMainWindow: mainWinCtrl.showMainWindow,
           hideMainWindow: mainWinCtrl.hideMainWindow,
+          onOpenQuickNote: () => quickNoteWindowManager?.open(),
           onToggleTrayPopover: (bounds) => trayWindowManager?.toggle(bounds),
           onSyncSessions: () => {
             try {
@@ -272,7 +327,12 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
         });
       }
 
-      mainWinCtrl.createWindow();
+      mainWinCtrl.createWindow(undefined, {
+        startHidden: IS_QUICK_NOTE_LAUNCH && Boolean(trayManager?.isActive())
+      });
+      if (IS_QUICK_NOTE_LAUNCH) {
+        quickNoteWindowManager?.open();
+      }
       app.on("activate", () => mainWinCtrl.showMainWindow());
     } catch (err) {
       appendMainCrashLog("whenReady", err);
@@ -281,10 +341,20 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
   });
 }
 
+app.on("will-quit", () => {
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+    // 忽略退出期快捷键注销异常
+  }
+});
+
 app.on("before-quit", () => {
   isQuitting = true;
   personaRecovery?.stop();
   personaRecovery = null;
+  quickNoteWindowManager?.destroy();
+  quickNoteWindowManager = null;
   trayWindowManager?.destroy();
   trayWindowManager = null;
   trayManager?.destroy();

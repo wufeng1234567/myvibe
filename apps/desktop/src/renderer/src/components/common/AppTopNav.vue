@@ -110,6 +110,28 @@
         </button>
 
         <div v-if="openMenu === 'settings'" class="topbar-popover is-settings" role="menu" aria-label="应用与视图设置">
+          <button
+            v-if="isElectron"
+            type="button"
+            role="menuitem"
+            class="topbar-menu-item"
+            @click="triggerOpenQuickNote"
+          >
+            <span class="topbar-menu-label">随手记小窗</span>
+            <kbd class="topbar-menu-kbd">Alt+Shift+N</kbd>
+          </button>
+          <button
+            v-if="isElectron && winCtxSupported"
+            type="button"
+            role="menuitem"
+            class="topbar-menu-item"
+            data-tip="右键桌面或文件夹空白区快速打开随手记"
+            @click="toggleWinContextMenu"
+          >
+            <span class="topbar-menu-label">桌面右键「随手记」</span>
+            <kbd class="topbar-menu-kbd">{{ winCtxEnabled ? "已开启" : "未开启" }}</kbd>
+          </button>
+          <div v-if="isElectron" class="topbar-popover-sep" />
           <button type="button" role="menuitem" class="topbar-menu-item" @click="triggerResetLayout">
             <span class="topbar-menu-label">恢复默认比例</span>
             <kbd class="topbar-menu-kbd">Ctrl+Shift+0</kbd>
@@ -222,6 +244,8 @@ const moreAnchorRef = ref<HTMLElement | null>(null);
 const settingsAnchorRef = ref<HTMLElement | null>(null);
 const openMenu = ref<"more" | "settings" | null>(null);
 const zoomPercent = ref(100);
+const winCtxSupported = ref(false);
+const winCtxEnabled = ref(false);
 let unmounted = false;
 
 const primaryTabs: ReadonlyArray<{ id: DesktopTabId; label: string }> = [
@@ -256,6 +280,41 @@ async function syncZoomPercent(): Promise<void> {
   }
 }
 
+async function syncWinContextMenuStatus(): Promise<void> {
+  if (!props.isElectron) return;
+  try {
+    const st = await window.myvibe.getWinContextMenuStatus();
+    if (!unmounted && st) {
+      winCtxSupported.value = Boolean(st.supported);
+      winCtxEnabled.value = Boolean(st.enabled);
+    }
+  } catch {
+    // 忽略右键菜单状态查询异常
+  }
+}
+
+function triggerOpenQuickNote(): void {
+  openMenu.value = null;
+  void runWithErrorToast((msg, isErr) => emit("notify", msg, isErr), () => window.myvibe.openQuickNoteWindow());
+}
+
+async function toggleWinContextMenu(): Promise<void> {
+  const next = !winCtxEnabled.value;
+  const res = await runWithErrorToast(
+    (msg, isErr) => emit("notify", msg, isErr),
+    () => window.myvibe.setWinContextMenuEnabled(next)
+  );
+  if (!unmounted && res) {
+    winCtxSupported.value = Boolean(res.supported);
+    winCtxEnabled.value = Boolean(res.enabled);
+    if (res.error) {
+      emit("notify", res.error, true);
+    } else {
+      emit("notify", res.enabled ? "已开启 Windows 桌面右键「拾叶 · 随手记」" : "已关闭 Windows 桌面右键入口");
+    }
+  }
+}
+
 function toggleMenu(target: "more" | "settings"): void {
   if (props.overlayOpen || document.querySelector(".global-search-mask, .mv-lightbox-backdrop, .modal-mask")) {
     openMenu.value = null;
@@ -265,6 +324,7 @@ function toggleMenu(target: "more" | "settings"): void {
   openMenu.value = next;
   if (next === "settings") {
     void syncZoomPercent();
+    void syncWinContextMenuStatus();
   }
 }
 

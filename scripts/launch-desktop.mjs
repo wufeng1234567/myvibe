@@ -118,6 +118,7 @@ appendLog(
 );
 
 const cleanEnv = buildCleanEnv();
+const isQuickNoteLaunch = process.argv.includes("--quick-note");
 
 function launchPrebuiltFallback(reason) {
   if (!hasPrebuiltArtifacts()) {
@@ -135,7 +136,8 @@ function launchPrebuiltFallback(reason) {
     outputTail = (outputTail + chunk).slice(-1500);
   };
 
-  const child = spawn(electronExe, ["."], {
+  const electronArgs = isQuickNoteLaunch ? [".", "--quick-note"] : ["."];
+  const child = spawn(electronExe, electronArgs, {
     cwd: desktopDir,
     env: cleanEnv,
     shell: false,
@@ -170,6 +172,10 @@ function launchPrebuiltFallback(reason) {
 }
 
 function launchHotReloadDev() {
+  if (isQuickNoteLaunch && hasPrebuiltArtifacts()) {
+    launchPrebuiltFallback("quick-note fast path");
+    return;
+  }
   if (!fs.existsSync(viteCli)) {
     launchPrebuiltFallback(`electron-vite CLI not found at ${viteCli}`);
     return;
@@ -187,7 +193,9 @@ function launchHotReloadDev() {
   };
 
   appendLog(`[dev] spawning electron-vite dev --watch (${viteCli})`);
-  const child = spawn(process.execPath, ["--no-warnings=ExperimentalWarning", viteCli, "dev", "--watch"], {
+  const devArgs = ["--no-warnings=ExperimentalWarning", viteCli, "dev", "--watch"];
+  if (isQuickNoteLaunch) devArgs.push("--", "--quick-note");
+  const child = spawn(process.execPath, devArgs, {
     cwd: desktopDir,
     env: cleanEnv,
     shell: false,

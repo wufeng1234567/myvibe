@@ -25,8 +25,13 @@
       @copy-file-to-folder="transfer.handleCopyVaultFileToFolder"
       @drop-external-to-folder="transfer.handleDropExternalToFolder"
       @toggle-pin="togglePinItem"
+      @rename-item="renameExport.openRenameFile"
+      @export-item="renameExport.exportSingleFile"
+      @open-quick-note="renameExport.openQuickNote"
       @create-text="openers.openNewTextFile"
       @new-folder="openers.openNewFolder"
+      @rename-folder="renameExport.openRenameFolder"
+      @export-folder="renameExport.exportFolder"
       @open-item="openers.openInSystem"
       @reveal-item="openers.locateInFolder"
       @relocate-item="openers.relocateById"
@@ -124,6 +129,15 @@
       @confirm="openers.doCreateNewFolder"
     />
 
+    <RenameModal
+      :visible="renameModalOpen"
+      :kind="renameKind"
+      :initial-name="renameInitialName"
+      :busy="renameBusy"
+      @close="renameModalOpen = false"
+      @confirm="renameExport.confirmRename"
+    />
+
     <!-- Web 调试模式下粘贴新路径完成同目录批量重定位 -->
     <div v-if="relocateModalOpen" class="modal-mask" @click.self="relocateModalOpen = false">
       <div class="modal-card">
@@ -171,16 +185,19 @@ import VaultIngestModal from "./vault/VaultIngestModal.vue";
 import VaultListPane, { type VaultDisplayItem } from "./vault/VaultListPane.vue";
 import { useVaultAiAndNotes, type VaultNoteDraftSeed } from "./vault/useVaultAiAndNotes.js";
 import { useVaultOpeners } from "./vault/useVaultOpeners.js";
+import { useVaultRenameExport } from "./vault/useVaultRenameExport.js";
 import { useVaultTransfer, type VaultListPaneApi } from "./vault/useVaultTransfer.js";
 import type { VaultFolderTarget } from "./vault/vaultTransferRules.js";
 import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
 import NewTextFileModal from "./vault/NewTextFileModal.vue";
 import NewFolderModal from "./vault/NewFolderModal.vue";
+import RenameModal from "./vault/RenameModal.vue";
 
 export type NoteDraftSeed = VaultNoteDraftSeed;
 
 const props = defineProps<{
   externalJump?: { id: string; query?: string; locator?: string; seq: number } | null;
+  quickNoteRefreshSeq?: number;
 }>();
 
 const emit = defineEmits<{
@@ -312,6 +329,19 @@ const openers = useVaultOpeners({
   foldersVersion,
   listPaneRef: listPaneApi
 });
+
+const renameExport = useVaultRenameExport({
+  notify,
+  refreshStatus,
+  reloadList,
+  selectItem,
+  findAssetById,
+  flushPendingInlineSave,
+  selectedId,
+  foldersVersion
+});
+
+const { renameModalOpen, renameKind, renameInitialName, renameBusy } = renameExport;
 
 // 模板中事件处理函数通过 transfer / ai / openers 命名空间访问；仅解构需要双向绑定或直接读取的 ref
 const { pendingFileCount, pendingFolderCount } = transfer;
@@ -632,6 +662,15 @@ watch(
     void selectItem(jump.id, jump.locator);
   },
   { immediate: true }
+);
+
+watch(
+  () => props.quickNoteRefreshSeq,
+  (seq) => {
+    if (!seq) return;
+    foldersVersion.value += 1;
+    void reloadList();
+  }
 );
 
 useActiveDomListeners(() => {

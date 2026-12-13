@@ -20,6 +20,7 @@ export interface DesktopTrayOptions {
   isReflecting: () => boolean;
   showMainWindow: (tab?: DesktopTabId) => void;
   hideMainWindow: () => void;
+  onOpenQuickNote?: () => void;
   onToggleTrayPopover: (trayBounds?: Electron.Rectangle) => void;
   onSyncSessions: () => void;
   onTriggerReflect: (forceProbe?: boolean) => void;
@@ -122,6 +123,7 @@ export function createDesktopTray(opts: DesktopTrayOptions): DesktopTrayHandle {
             };
 
     const menu = Menu.buildFromTemplate([
+      { label: "随手记 (Alt+Shift+N)", click: () => opts.onOpenQuickNote?.() },
       { label: "打开快捷小窗", click: () => opts.onToggleTrayPopover() },
       visible
         ? { label: "隐藏到托盘", click: () => opts.hideMainWindow() }

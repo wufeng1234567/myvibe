@@ -40,12 +40,14 @@
 
   var nodeExe = resolveNodeExe();
   shell.CurrentDirectory = desktopDir;
-  var cmd = "\"" + nodeExe + "\" \"" + launcherMjs + "\"";
-
   var dryRun = false;
+  var extraArgs = [];
   for (var a = 0; a < WScript.Arguments.Length; a++) {
-    if (WScript.Arguments(a) === "--dry-run") dryRun = true;
+    var arg = WScript.Arguments(a);
+    if (arg === "--dry-run") dryRun = true;
+    else if (arg === "--quick-note") extraArgs.push("--quick-note");
   }
+  var cmd = "\"" + nodeExe + "\" \"" + launcherMjs + "\"" + (extraArgs.length ? " " + extraArgs.join(" ") : "");
   if (dryRun) {
     WScript.Echo("DRY_CMD=" + cmd);
     WScript.Quit(0);

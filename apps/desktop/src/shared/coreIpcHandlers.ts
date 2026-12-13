@@ -25,6 +25,8 @@ export interface CoreIpcHooks {
   onAiConfigSaved?: () => void;
   /** 拉取模型列表完成后回调，主进程用于检测网关恢复并解除熔断 */
   onAiModelsListed?: (ok: boolean) => void;
+  /** 随手记新建或归档后回调，主进程用于广播刷新所有窗口文件台 */
+  onQuickNoteMutated?: () => void;
 }
 
 /** 构造所有与宿主窗口无关的 `@myvibe/core` 强类型 IPC 处理器映射表 */
@@ -112,6 +114,26 @@ export function createCoreIpcHandlers(
     },
     [IPC_CHANNELS.VAULT_COPY_BUFFERS_TO_FOLDER]: (payload) =>
       core.copyBuffersToVaultFolder(root, payload),
+    [IPC_CHANNELS.VAULT_RENAME_FILE]: (payload) => core.renameVaultFile(root, payload),
+    [IPC_CHANNELS.VAULT_RENAME_FOLDER]: (payload) => core.renameVaultCustomFolder(root, payload),
+    [IPC_CHANNELS.VAULT_EXPORT_FILE]: (payload) => core.exportVaultFile(root, payload),
+    [IPC_CHANNELS.VAULT_EXPORT_FOLDER]: (payload) => core.exportVaultFolder(root, payload),
+    [IPC_CHANNELS.QUICK_NOTE_CREATE]: async (payload) => {
+      const created = await core.createQuickNote(root, payload);
+      hooks?.onQuickNoteMutated?.();
+      return created;
+    },
+    [IPC_CHANNELS.QUICK_NOTE_LIST]: (opts) => core.listQuickNotes(root, opts || {}),
+    [IPC_CHANNELS.QUICK_NOTE_ARCHIVE]: async (id, opts) => {
+      const archived = await core.archiveQuickNote(root, id, opts || {});
+      hooks?.onQuickNoteMutated?.();
+      return archived;
+    },
+    [IPC_CHANNELS.VAULT_UPDATE_TEXT]: async (payload) => {
+      const updated = await core.updateVaultTextFile(root, payload);
+      hooks?.onQuickNoteMutated?.();
+      return updated;
+    },
     [IPC_CHANNELS.FOLDERS_LIST]: () => core.listVaultCustomFolders(root),
     [IPC_CHANNELS.FOLDERS_CREATE]: (payload) => core.createVaultCustomFolder(root, payload),
     [IPC_CHANNELS.FOLDERS_DELETE]: (key) => core.deleteVaultCustomFolder(root, key),

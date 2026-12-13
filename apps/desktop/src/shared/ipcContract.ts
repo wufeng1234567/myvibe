@@ -68,6 +68,13 @@ import {
   PRACTICE_IPC_CHANNELS,
   type PracticeIpcContract
 } from "./practiceIpcContract.js";
+import {
+  QUICK_NOTE_IPC_CHANNELS,
+  QUICK_NOTE_SAVED_EVENT,
+  type QuickNoteIpcContract,
+  type QuickNoteWindowState,
+  type WinContextMenuStatus
+} from "./quickNoteIpcContract.js";
 import type { DesktopTabId, DesktopUiSessionPatch, DesktopUiSessionState } from "./uiSessionState.js";
 
 export interface TrayOpenMainPayload {
@@ -187,11 +194,17 @@ export const IPC_CHANNELS = {
   UI_STATE_GET: "uiState:get",
   UI_STATE_SAVE: "uiState:save",
   ...PRACTICE_IPC_CHANNELS,
+  ...QUICK_NOTE_IPC_CHANNELS,
   DIALOG_PICK_FILES: "dialog:pickFiles",
   DIALOG_PICK_DIRECTORY: "dialog:pickDirectory"
 } as const;
 
-export { PRACTICE_GEN_PROGRESS_EVENT };
+export {
+  PRACTICE_GEN_PROGRESS_EVENT,
+  QUICK_NOTE_SAVED_EVENT,
+  type QuickNoteWindowState,
+  type WinContextMenuStatus
+};
 
 export const VAULT_AUTO_SYNCED_EVENT = "vault:autoSynced";
 export const PERSONA_UPDATED_EVENT = "persona:updated";
@@ -272,7 +285,7 @@ export interface CreatedFolder {
   dirPath: string;
 }
 
-export interface IpcContract extends PracticeIpcContract {
+export interface IpcContract extends PracticeIpcContract, QuickNoteIpcContract {
   [IPC_CHANNELS.STATUS_GET]: {
     args: [];
     result: WorkbenchStatus;

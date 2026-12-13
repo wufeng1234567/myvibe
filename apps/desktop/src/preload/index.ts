@@ -16,6 +16,7 @@ import {
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
   PRACTICE_GEN_PROGRESS_EVENT,
+  QUICK_NOTE_SAVED_EVENT,
   type TrayOpenMainPayload,
   UI_STATE_GET_SYNC_EVENT,
   UI_STATE_SAVE_SYNC_EVENT,
@@ -112,6 +113,23 @@ const api = {
     invokeIpc(IPC_CHANNELS.FOLDERS_RESOLVE_PATH, target),
   listWatchedFolders: () => invokeIpc(IPC_CHANNELS.WATCHED_FOLDERS_LIST),
   removeWatchedFolder: (dirPath: string) => invokeIpc(IPC_CHANNELS.WATCHED_FOLDERS_REMOVE, dirPath),
+  renameVaultFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_RENAME_FILE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_RENAME_FILE, ...args),
+  renameVaultCustomFolder: (
+    ...args: IpcContract[typeof IPC_CHANNELS.VAULT_RENAME_FOLDER]["args"]
+  ) => invokeIpc(IPC_CHANNELS.VAULT_RENAME_FOLDER, ...args),
+  exportVaultFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_EXPORT_FILE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_EXPORT_FILE, ...args),
+  exportVaultFolder: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_EXPORT_FOLDER]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_EXPORT_FOLDER, ...args),
+  createQuickNote: (...args: IpcContract[typeof IPC_CHANNELS.QUICK_NOTE_CREATE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.QUICK_NOTE_CREATE, ...args),
+  listQuickNotes: (...args: IpcContract[typeof IPC_CHANNELS.QUICK_NOTE_LIST]["args"]) =>
+    invokeIpc(IPC_CHANNELS.QUICK_NOTE_LIST, ...args),
+  archiveQuickNote: (...args: IpcContract[typeof IPC_CHANNELS.QUICK_NOTE_ARCHIVE]["args"]) =>
+    invokeIpc(IPC_CHANNELS.QUICK_NOTE_ARCHIVE, ...args),
+  updateVaultTextFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_UPDATE_TEXT]["args"]) =>
+    invokeIpc(IPC_CHANNELS.VAULT_UPDATE_TEXT, ...args),
 
   // AI Multimodal Gateway
   getAiConfig: () => invokeIpc(IPC_CHANNELS.AI_GET_CONFIG),
@@ -358,7 +376,26 @@ const api = {
     };
   },
   pickFiles: () => invokeIpc(IPC_CHANNELS.DIALOG_PICK_FILES),
-  pickDirectory: (title?: string) => invokeIpc(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title)
+  pickDirectory: (title?: string) => invokeIpc(IPC_CHANNELS.DIALOG_PICK_DIRECTORY, title),
+  pickSaveFile: (opts?: IpcContract[typeof IPC_CHANNELS.DIALOG_PICK_SAVE_FILE]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.DIALOG_PICK_SAVE_FILE, opts),
+  openQuickNoteWindow: () => invokeIpc(IPC_CHANNELS.QUICK_NOTE_OPEN_WINDOW),
+  closeQuickNoteWindow: () => invokeIpc(IPC_CHANNELS.QUICK_NOTE_CLOSE_WINDOW),
+  setQuickNoteAlwaysOnTop: (alwaysOnTop: boolean) =>
+    invokeIpc(IPC_CHANNELS.QUICK_NOTE_SET_ALWAYS_ON_TOP, alwaysOnTop),
+  getQuickNoteWindowState: () => invokeIpc(IPC_CHANNELS.QUICK_NOTE_GET_WINDOW_STATE),
+  onQuickNoteSaved: (callback: () => void): (() => void) => {
+    const listener = () => {
+      callback();
+    };
+    ipcRenderer.on(QUICK_NOTE_SAVED_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(QUICK_NOTE_SAVED_EVENT, listener);
+    };
+  },
+  getWinContextMenuStatus: () => invokeIpc(IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS),
+  setWinContextMenuEnabled: (enabled: boolean) =>
+    invokeIpc(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, enabled)
 };
 
 contextBridge.exposeInMainWorld("myvibe", api);

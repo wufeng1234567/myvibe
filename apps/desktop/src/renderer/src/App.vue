@@ -25,6 +25,7 @@
               v-if="activeTab === 'vault'"
               key="vault"
               :external-jump="vaultJump"
+              :quick-note-refresh-seq="quickNoteRefreshSeq"
               @refresh-status="refreshStatus"
               @notify="showToast"
               @draft-note="onDraftNoteFromVault"
@@ -199,6 +200,7 @@ const agentJumpSeq = ref(0);
 const agentProjectJump = ref<{ repoPath: string; fileKey: ProjectRuleFileKey; seq: number } | null>(null);
 const aiTargetModelId = ref<string | null>(null);
 const aiJumpSeq = ref(0);
+const quickNoteRefreshSeq = ref(0);
 const initialCachedAgents = getCachedAgentEntries();
 const gatewayModelCount = ref<number | null>(gatewayCountOf(getCachedGatewayCatalog()));
 const personaBadgeCount = ref<number | null>(personaBadgeOf(initialCachedPersona));
@@ -215,6 +217,7 @@ let stopMicroTip: (() => void) | undefined;
 let stopLayoutResetListener: (() => void) | undefined;
 let stopNavigateTabListener: (() => void) | undefined;
 let stopTrayJumpListener: (() => void) | undefined;
+let stopQuickNoteSavedListener: (() => void) | undefined;
 
 function showToast(msg: string, isError = false) {
   toast.value = msg;
@@ -375,6 +378,10 @@ onMounted(() => {
       globalSearchOpen.value = true;
     }
   });
+  stopQuickNoteSavedListener = window.myvibe.onQuickNoteSaved?.(() => {
+    quickNoteRefreshSeq.value += 1;
+    void refreshStatus();
+  });
   void refreshStatus();
 });
 
@@ -385,6 +392,7 @@ onBeforeUnmount(() => {
   stopLayoutResetListener?.();
   stopNavigateTabListener?.();
   stopTrayJumpListener?.();
+  stopQuickNoteSavedListener?.();
   if (toastTimer) window.clearTimeout(toastTimer);
 });
 </script>

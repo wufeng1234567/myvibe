@@ -17,6 +17,7 @@ import {
   type DesktopUiSessionPatch,
   type DesktopUiSessionState
 } from "../shared/uiSessionState.js";
+import { attachChineseContextMenu } from "./ipc/quickNoteIpc.js";
 import { attachSmokeHandlers } from "./smokeCapture.js";
 
 export interface MainWindowControllerOptions {
@@ -26,12 +27,13 @@ export interface MainWindowControllerOptions {
   isTrayActive: () => boolean;
   onHideTrayPopover: () => void;
   onRefreshTray: () => void;
+  onOpenQuickNote?: () => void;
   getUiState: () => DesktopUiSessionState;
   applyAndPersistUiState: (patch: DesktopUiSessionPatch) => DesktopUiSessionState;
 }
 
 export interface MainWindowController {
-  createWindow: (initialTab?: DesktopTabId) => void;
+  createWindow: (initialTab?: DesktopTabId, options?: { startHidden?: boolean }) => void;
   showMainWindow: (tab?: DesktopTabId) => void;
   hideMainWindow: () => void;
   sendTrayJump: (payload: TrayOpenMainPayload) => void;
@@ -73,7 +75,7 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
     }
   };
 
-  const createWindow = (initialTab?: DesktopTabId): void => {
+  const createWindow = (initialTab?: DesktopTabId, options?: { startHidden?: boolean }): void => {
     const preloadPath = resolvePreloadPath(opts.mainDir);
     const iconPath = resolveAppIconPath(opts.mainDir);
     const restoredBounds = opts.isSmokeMode
@@ -91,6 +93,7 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
       ...(typeof restoredBounds.y === "number" ? { y: restoredBounds.y } : {}),
       minWidth: 960,
       minHeight: 620,
+      show: !options?.startHidden,
       title: "拾叶 · MyVibe",
       backgroundColor: "#ffffff",
       ...(process.platform === "win32"
@@ -118,8 +121,11 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
     });
 
     if (!opts.isSmokeMode) {
-      if (restoredBounds.maximized) win.maximize();
-      else if (!win.isVisible()) win.show();
+      attachChineseContextMenu(win, { onOpenQuickNote: opts.onOpenQuickNote });
+      if (!options?.startHidden) {
+        if (restoredBounds.maximized) win.maximize();
+        else if (!win.isVisible()) win.show();
+      }
 
       let boundsSaveTimer: NodeJS.Timeout | undefined;
       const captureAndSaveBounds = () => {
@@ -179,7 +185,10 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
       return;
     }
     if (mainWindow.isMinimized()) mainWindow.restore();
-    if (!mainWindow.isVisible()) mainWindow.show();
+    if (!mainWindow.isVisible()) {
+      if (opts.getUiState().window?.maximized) mainWindow.maximize();
+      else mainWindow.show();
+    }
     mainWindow.focus();
     if (tab) {
       sendWhenReady(WINDOW_NAVIGATE_TAB_EVENT, tab);
