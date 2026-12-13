@@ -70,6 +70,7 @@ import {
 } from "./practiceIpcContract.js";
 import {
   QUICK_NOTE_IPC_CHANNELS,
+  QUICK_NOTE_ORGANIZE_PROGRESS_EVENT,
   QUICK_NOTE_SAVED_EVENT,
   type QuickNoteIpcContract,
   type QuickNoteWindowState,
@@ -83,6 +84,7 @@ export interface TrayOpenMainPayload {
   noteId?: string;
   brickId?: string;
   openGlobalSearch?: boolean;
+  openQuickNoteOrganize?: boolean;
 }
 
 export const IPC_CHANNELS = {
@@ -201,6 +203,7 @@ export const IPC_CHANNELS = {
 
 export {
   PRACTICE_GEN_PROGRESS_EVENT,
+  QUICK_NOTE_ORGANIZE_PROGRESS_EVENT,
   QUICK_NOTE_SAVED_EVENT,
   type QuickNoteWindowState,
   type WinContextMenuStatus

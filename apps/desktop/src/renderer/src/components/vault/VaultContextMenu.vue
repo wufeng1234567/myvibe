@@ -16,6 +16,15 @@
             <LineIcon name="edit" :size="14" />
             <span>重命名</span>
           </button>
+          <button
+            v-if="menu.file.isPendingQuickNote"
+            type="button"
+            class="action-menu-item"
+            @click="triggerOrganizeQuickNotes(menu.file.id)"
+          >
+            <LineIcon name="sparkles" :size="14" />
+            <span>AI 整理此速记</span>
+          </button>
           <div class="action-menu-sep" />
           <template v-if="menu.file.indexStatus !== 'missing_source'">
             <button type="button" class="action-menu-item" @click="fire('open-item', menu.file.id)">
@@ -69,6 +78,15 @@
           <button type="button" class="action-menu-item" @click="triggerQuickNote">
             <LineIcon name="edit" :size="14" />
             <span>记一条随手记</span>
+          </button>
+          <button
+            v-if="menu.kind === 'folder' && menu.target.isManaged && menu.target.dirPath === '速记'"
+            type="button"
+            class="action-menu-item"
+            @click="triggerOrganizeQuickNotes()"
+          >
+            <LineIcon name="sparkles" :size="14" />
+            <span>AI 整理速记</span>
           </button>
           <div class="action-menu-sep" />
           <button type="button" class="action-menu-item" @click="fire('create-text', menu.target)">
@@ -131,7 +149,13 @@ export type CtxMenuState =
       y: number;
       kind: "file";
       target: CtxCreateTarget;
-      file: { id: string; resolvedPath: string; indexStatus: VaultAsset["indexStatus"]; pinned: boolean };
+      file: {
+        id: string;
+        resolvedPath: string;
+        indexStatus: VaultAsset["indexStatus"];
+        pinned: boolean;
+        isPendingQuickNote?: boolean;
+      };
     }
   | {
       x: number;
@@ -162,7 +186,9 @@ function clampCtxPos(clientX: number, clientY: number, menuHeight = 140): { x: n
 
 /** 构建「文件」右键菜单状态 */
 export function buildFileCtxMenu(e: MouseEvent, entry: DecoratedEntry): CtxMenuState {
-  const pos = clampCtxPos(e.clientX, e.clientY, 390);
+  const pos = clampCtxPos(e.clientX, e.clientY, 420);
+  const normDir = entry.folder.dirPath.replace(/\\/g, "/");
+  const isPendingQuickNote = entry.folder.isManaged && normDir === "速记";
   return {
     x: pos.x,
     y: pos.y,
@@ -172,7 +198,8 @@ export function buildFileCtxMenu(e: MouseEvent, entry: DecoratedEntry): CtxMenuS
       id: entry.item.id,
       resolvedPath: entry.item.resolvedPath,
       indexStatus: entry.item.indexStatus,
-      pinned: Boolean(entry.item.pinned)
+      pinned: Boolean(entry.item.pinned),
+      isPendingQuickNote
     }
   };
 }
@@ -230,6 +257,7 @@ const emit = defineEmits<{
   (e: "delete-item", id: string): void;
   (e: "paste-to-folder", target: VaultFolderTarget): void;
   (e: "open-quick-note"): void;
+  (e: "organize-quick-notes", noteId?: string): void;
   (e: "create-text", target: CtxCreateTarget): void;
   (e: "new-folder", target: CtxCreateTarget): void;
   (e: "rename-folder", target: CtxCreateTarget): void;
@@ -261,6 +289,11 @@ type ActionEvents =
 function triggerQuickNote(): void {
   emit("close");
   emit("open-quick-note");
+}
+
+function triggerOrganizeQuickNotes(noteId?: string): void {
+  emit("close");
+  emit("organize-quick-notes", noteId);
 }
 
 function toFolderTarget(target: CtxCreateTarget): VaultTargetFolder {

@@ -5,6 +5,7 @@
 import type {
   GeneratePracticeProgress,
   PersonaReflectionTrace,
+  QuickNoteOrganizeProgress,
   VaultHealthReport
 } from "@myvibe/core";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
@@ -16,6 +17,7 @@ import {
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
   PRACTICE_GEN_PROGRESS_EVENT,
+  QUICK_NOTE_ORGANIZE_PROGRESS_EVENT,
   QUICK_NOTE_SAVED_EVENT,
   type TrayOpenMainPayload,
   UI_STATE_GET_SYNC_EVENT,
@@ -128,6 +130,12 @@ const api = {
     invokeIpc(IPC_CHANNELS.QUICK_NOTE_LIST, ...args),
   archiveQuickNote: (...args: IpcContract[typeof IPC_CHANNELS.QUICK_NOTE_ARCHIVE]["args"]) =>
     invokeIpc(IPC_CHANNELS.QUICK_NOTE_ARCHIVE, ...args),
+  organizeQuickNotesPreview: (
+    ...args: IpcContract[typeof IPC_CHANNELS.QUICK_NOTE_ORGANIZE_PREVIEW]["args"]
+  ) => invokeIpc(IPC_CHANNELS.QUICK_NOTE_ORGANIZE_PREVIEW, ...args),
+  applyQuickNoteOrganizePlan: (
+    ...args: IpcContract[typeof IPC_CHANNELS.QUICK_NOTE_ORGANIZE_APPLY]["args"]
+  ) => invokeIpc(IPC_CHANNELS.QUICK_NOTE_ORGANIZE_APPLY, ...args),
   updateVaultTextFile: (...args: IpcContract[typeof IPC_CHANNELS.VAULT_UPDATE_TEXT]["args"]) =>
     invokeIpc(IPC_CHANNELS.VAULT_UPDATE_TEXT, ...args),
 
@@ -391,6 +399,17 @@ const api = {
     ipcRenderer.on(QUICK_NOTE_SAVED_EVENT, listener);
     return () => {
       ipcRenderer.removeListener(QUICK_NOTE_SAVED_EVENT, listener);
+    };
+  },
+  onQuickNoteOrganizeProgress: (
+    callback: (progress: QuickNoteOrganizeProgress) => void
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: QuickNoteOrganizeProgress) => {
+      callback(progress);
+    };
+    ipcRenderer.on(QUICK_NOTE_ORGANIZE_PROGRESS_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(QUICK_NOTE_ORGANIZE_PROGRESS_EVENT, listener);
     };
   },
   getWinContextMenuStatus: () => invokeIpc(IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS),

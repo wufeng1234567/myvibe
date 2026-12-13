@@ -28,6 +28,7 @@
       @rename-item="renameExport.openRenameFile"
       @export-item="renameExport.exportSingleFile"
       @open-quick-note="renameExport.openQuickNote"
+      @organize-quick-notes="openOrganizeQuickNotes"
       @create-text="openers.openNewTextFile"
       @new-folder="openers.openNewFolder"
       @rename-folder="renameExport.openRenameFolder"
@@ -138,6 +139,17 @@
       @confirm="renameExport.confirmRename"
     />
 
+    <QuickNoteOrganizeModal
+      :visible="organizeModalOpen"
+      :preselect-note-id="organizePreselectId"
+      @close="organizeModalOpen = false"
+      @applied="onQuickNotesOrganized"
+      @open-vault="selectItem($event)"
+      @open-note="emit('jump-note', $event)"
+      @jump-ai="emit('jump-ai')"
+      @notify="notify"
+    />
+
     <!-- Web 调试模式下粘贴新路径完成同目录批量重定位 -->
     <div v-if="relocateModalOpen" class="modal-mask" @click.self="relocateModalOpen = false">
       <div class="modal-card">
@@ -191,6 +203,7 @@ import type { VaultFolderTarget } from "./vault/vaultTransferRules.js";
 import VaultOpenWithModal from "./vault/VaultOpenWithModal.vue";
 import NewTextFileModal from "./vault/NewTextFileModal.vue";
 import NewFolderModal from "./vault/NewFolderModal.vue";
+import QuickNoteOrganizeModal from "./vault/QuickNoteOrganizeModal.vue";
 import RenameModal from "./vault/RenameModal.vue";
 
 export type NoteDraftSeed = VaultNoteDraftSeed;
@@ -198,6 +211,7 @@ export type NoteDraftSeed = VaultNoteDraftSeed;
 const props = defineProps<{
   externalJump?: { id: string; query?: string; locator?: string; seq: number } | null;
   quickNoteRefreshSeq?: number;
+  quickNoteOrganizeSeq?: number;
 }>();
 
 const emit = defineEmits<{
@@ -205,6 +219,8 @@ const emit = defineEmits<{
   (e: "notify", msg: string, isError?: boolean): void;
   (e: "draft-note", seed: NoteDraftSeed): void;
   (e: "practice-from-vault", payload: { vaultId: string; vaultTitle: string }): void;
+  (e: "jump-note", id: string): void;
+  (e: "jump-ai"): void;
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
@@ -342,6 +358,19 @@ const renameExport = useVaultRenameExport({
 });
 
 const { renameModalOpen, renameKind, renameInitialName, renameBusy } = renameExport;
+const organizeModalOpen = ref(false);
+const organizePreselectId = ref<string | null>(null);
+
+function openOrganizeQuickNotes(noteId?: string) {
+  organizePreselectId.value = noteId || null;
+  organizeModalOpen.value = true;
+}
+
+async function onQuickNotesOrganized() {
+  foldersVersion.value += 1;
+  await reloadList();
+  refreshStatus();
+}
 
 // 模板中事件处理函数通过 transfer / ai / openers 命名空间访问；仅解构需要双向绑定或直接读取的 ref
 const { pendingFileCount, pendingFolderCount } = transfer;
@@ -670,6 +699,14 @@ watch(
     if (!seq) return;
     foldersVersion.value += 1;
     void reloadList();
+  }
+);
+
+watch(
+  () => props.quickNoteOrganizeSeq,
+  (seq) => {
+    if (!seq) return;
+    openOrganizeQuickNotes();
   }
 );
 

@@ -67,6 +67,19 @@
           </select>
         </div>
         <div class="gateway-global-item">
+          <span class="gateway-global-label">速记整理</span>
+          <select
+            :value="config.quickNoteModel || ''"
+            class="toolbar-select"
+            @change="bindQuickNoteModel(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">自动 (Flash)</option>
+            <option v-for="m in models" :key="m.id" :value="m.id">
+              {{ formatModelShortLabel(m, models) }}
+            </option>
+          </select>
+        </div>
+        <div class="gateway-global-item">
           <span class="gateway-global-label">全局强度</span>
           <select
             :value="config.defaultReasoningEffort || 'high'"
@@ -437,6 +450,20 @@ async function bindPersonaModel(modelId: string) {
   if (ov) {
     personaReflectionModel.value = ov.config.reflectionModel || "";
     notify(modelId ? `已设为画像分析模型：${findModelShortName(modelId, models.value)}` : "画像分析已设为跟随默认文本");
+  }
+}
+
+async function bindQuickNoteModel(modelId: string) {
+  const saved = await runWithErrorToast(notify, () =>
+    window.myvibe.saveAiConfig(toIpcPlain({ quickNoteModel: modelId }))
+  );
+  if (saved) {
+    config.value = saved;
+    notify(
+      modelId
+        ? `已设为速记整理模型：${findModelShortName(modelId, models.value)}`
+        : "速记整理已恢复自动优先 Flash"
+    );
   }
 }
 

@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test dist-test/test/vaultTree.test.js dist-test/test/uiSessionState.test.js dist-test/test/searchHighlight.test.js dist-test/test/trayBounds.test.js dist-test/test/tsSyntaxHighlight.test.js dist-test/test/codeIndentFormatter.test.js dist-test/test/codeCompletionEngine.test.js dist-test/test/bracketMatcher.test.js dist-test/test/floatingResizeMath.test.js dist-test/test/practiceAsyncGuard.test.js dist-test/test/quickNoteMain.test.js"
+    "test": "tsc -p tsconfig.test.json && node --no-warnings=ExperimentalWarning --test dist-test/test/vaultTree.test.js dist-test/test/uiSessionState.test.js dist-test/test/searchHighlight.test.js dist-test/test/trayBounds.test.js dist-test/test/tsSyntaxHighlight.test.js dist-test/test/codeIndentFormatter.test.js dist-test/test/codeCompletionEngine.test.js dist-test/test/bracketMatcher.test.js dist-test/test/floatingResizeMath.test.js dist-test/test/practiceAsyncGuard.test.js dist-test/test/quickNoteMain.test.js dist-test/test/quickNoteOrganizeHelpers.test.js"
   },
   "dependencies": {
     "@myvibe/core": "workspace:*",

@@ -42,6 +42,7 @@ export interface VaultUiSessionState {
   activeScope?: string;
   pinnedGroupExpanded?: boolean;
   expandedGroupKeys?: string[];
+  quickNoteModel?: string;
 }
 
 export interface BricksUiSessionState {
@@ -233,6 +234,8 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (typeof v.pinnedGroupExpanded === "boolean") vaultOut.pinnedGroupExpanded = v.pinnedGroupExpanded;
     const expanded = cleanStrArray(v.expandedGroupKeys, 300);
     if (expanded !== undefined) vaultOut.expandedGroupKeys = expanded;
+    const quickNoteModel = cleanStr(v.quickNoteModel, 160);
+    if (quickNoteModel !== undefined) vaultOut.quickNoteModel = quickNoteModel;
     if (Object.keys(vaultOut).length > 0) base.vault = vaultOut;
   }
 

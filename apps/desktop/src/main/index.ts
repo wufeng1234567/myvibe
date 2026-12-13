@@ -14,6 +14,7 @@ import {
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
   PRACTICE_GEN_PROGRESS_EVENT,
+  QUICK_NOTE_ORGANIZE_PROGRESS_EVENT,
   QUICK_NOTE_SAVED_EVENT,
   VAULT_AUTO_SYNCED_EVENT
 } from "../shared/ipcContract.js";
@@ -140,6 +141,10 @@ function broadcastPracticeGenProgress(progress: core.GeneratePracticeProgress): 
   broadcastToAllWindows(PRACTICE_GEN_PROGRESS_EVENT, progress);
 }
 
+function broadcastQuickNoteOrganizeProgress(progress: core.QuickNoteOrganizeProgress): void {
+  broadcastToAllWindows(QUICK_NOTE_ORGANIZE_PROGRESS_EVENT, progress);
+}
+
 function quitApplication(): void {
   isQuitting = true;
   app.quit();
@@ -224,6 +229,7 @@ function registerAllIpcHandlers(): void {
   });
 
   registerQuickNoteIpc(handleIpc, {
+    root: MYVIBE_HOME,
     getMainWindow: mainWinCtrl.getMainWindow,
     getQuickNoteWindowManager: () => quickNoteWindowManager,
     winMenuOpts: {
@@ -231,6 +237,11 @@ function registerAllIpcHandlers(): void {
       execPath: process.execPath,
       repoRoot: resolveRepoRoot(),
       iconPath: resolveAppIconPath(MAIN_DIR)
+    },
+    broadcastOrganizeProgress: broadcastQuickNoteOrganizeProgress,
+    onQuickNoteMutated: () => {
+      broadcastToAllWindows(QUICK_NOTE_SAVED_EVENT);
+      trayManager?.refresh();
     }
   });
 }

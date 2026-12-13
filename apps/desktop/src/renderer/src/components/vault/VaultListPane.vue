@@ -70,6 +70,13 @@
           </button>
         </template>
       </FacetFilterBar>
+      <div v-if="pendingQuickNoteCount > 0" class="qn-pending-bar">
+        <span>待整理速记 {{ pendingQuickNoteCount }}</span>
+        <button type="button" class="btn btn-sm" @click="$emit('organize-quick-notes')">
+          <LineIcon name="sparkles" :size="12" />
+          <span>AI 整理</span>
+        </button>
+      </div>
     </div>
 
     <div class="list-scroll" @contextmenu.prevent.self="openCtxRoot($event)">
@@ -225,6 +232,7 @@
       @delete-item="$emit('delete-item', $event)"
       @paste-to-folder="$emit('paste-to-folder', $event)"
       @open-quick-note="$emit('open-quick-note')"
+      @organize-quick-notes="$emit('organize-quick-notes', $event)"
       @create-text="$emit('create-text', $event)"
       @new-folder="$emit('new-folder', $event)"
       @rename-folder="$emit('rename-folder', $event)"
@@ -311,6 +319,7 @@ const emit = defineEmits<{
   (e: "rename-item", id: string): void;
   (e: "export-item", id: string): void;
   (e: "open-quick-note"): void;
+  (e: "organize-quick-notes", noteId?: string): void;
   (e: "create-text", folder: { isManaged: boolean; dirPath: string; label: string }): void;
   (e: "rename-folder", folder: { isManaged: boolean; dirPath: string; label: string }): void;
   (e: "export-folder", target: VaultTargetFolder): void;
@@ -351,6 +360,9 @@ const isComposing = ref(false);
 let searchDebounce: number | undefined;
 
 const allDecorated = computed<DecoratedEntry[]>(() => props.items.map(extractFolderAndShortName));
+const pendingQuickNoteCount = computed(
+  () => allDecorated.value.filter((e) => e.folder.isManaged && e.folder.dirPath.replace(/\\/g, "/") === "速记").length
+);
 
 const scopeItems = computed<FacetScopeItem[]>(() =>
   computeVaultScopeItems(allDecorated.value, activeScope.value)

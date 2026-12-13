@@ -81,8 +81,16 @@
 
       <section v-if="pendingItems.length" class="qn-recent">
         <header class="qn-recent-head">
-          <span>待整理速记</span>
-          <span class="qn-recent-num">{{ pendingTotal }}</span>
+          <span>待整理速记 ({{ pendingTotal }})</span>
+          <button
+            type="button"
+            class="qn-ai-btn"
+            data-tip="打开主窗口 AI 智能整理预览并归档"
+            @click="openOrganizeInMain"
+          >
+            <LineIcon name="sparkles" :size="12" />
+            <span>AI 整理</span>
+          </button>
         </header>
         <div class="qn-recent-list qn-scroll">
           <div
@@ -271,6 +279,10 @@ async function archiveItem(id: string): Promise<void> {
 
 function openInVault(vaultId?: string): void {
   void window.myvibe.openMainWorkbench({ tab: "vault", ...(vaultId ? { vaultId } : {}) });
+}
+
+function openOrganizeInMain(): void {
+  void window.myvibe.openMainWorkbench({ tab: "vault", openQuickNoteOrganize: true });
 }
 
 function closeWindow(): void {

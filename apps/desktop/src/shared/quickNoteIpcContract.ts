@@ -4,6 +4,8 @@
  * - 仅允许 `import type` 引入 `@myvibe/core` 类型，保持与预加载脚本隔离兼容
  */
 import type {
+  ApplyQuickNoteOrganizePayload,
+  ApplyQuickNoteOrganizeResult,
   ArchiveQuickNoteResult,
   CreateQuickNotePayload,
   ExportVaultFilePayload,
@@ -11,6 +13,8 @@ import type {
   ExportVaultFolderPayload,
   ExportVaultFolderResult,
   ListQuickNotesOptions,
+  OrganizeQuickNotesPreviewPayload,
+  QuickNoteOrganizePreviewResult,
   QuickNotesListResult,
   RenameVaultFilePayload,
   RenameVaultFileResult,
@@ -33,6 +37,7 @@ export interface QuickNoteWindowState {
 }
 
 export const QUICK_NOTE_SAVED_EVENT = "quickNote:saved";
+export const QUICK_NOTE_ORGANIZE_PROGRESS_EVENT = "quickNote:organizeProgress";
 
 /** 判断命令行参数中是否包含 Windows 桌面右键/快捷呼出的 `--quick-note` 标记 */
 export function hasQuickNoteArg(argv: ReadonlyArray<string>): boolean {
@@ -47,6 +52,8 @@ export const QUICK_NOTE_IPC_CHANNELS = {
   QUICK_NOTE_CREATE: "quickNote:create",
   QUICK_NOTE_LIST: "quickNote:list",
   QUICK_NOTE_ARCHIVE: "quickNote:archive",
+  QUICK_NOTE_ORGANIZE_PREVIEW: "quickNote:organizePreview",
+  QUICK_NOTE_ORGANIZE_APPLY: "quickNote:organizeApply",
   VAULT_UPDATE_TEXT: "vault:updateTextFile",
   QUICK_NOTE_OPEN_WINDOW: "quickNote:openWindow",
   QUICK_NOTE_CLOSE_WINDOW: "quickNote:closeWindow",
@@ -85,6 +92,14 @@ export interface QuickNoteIpcContract {
   [QUICK_NOTE_IPC_CHANNELS.QUICK_NOTE_ARCHIVE]: {
     args: [id: string, opts?: { noteSummary?: string }];
     result: ArchiveQuickNoteResult;
+  };
+  [QUICK_NOTE_IPC_CHANNELS.QUICK_NOTE_ORGANIZE_PREVIEW]: {
+    args: [payload?: OrganizeQuickNotesPreviewPayload];
+    result: QuickNoteOrganizePreviewResult;
+  };
+  [QUICK_NOTE_IPC_CHANNELS.QUICK_NOTE_ORGANIZE_APPLY]: {
+    args: [payload: ApplyQuickNoteOrganizePayload];
+    result: ApplyQuickNoteOrganizeResult;
   };
   [QUICK_NOTE_IPC_CHANNELS.VAULT_UPDATE_TEXT]: {
     args: [payload: UpdateVaultTextFilePayload];

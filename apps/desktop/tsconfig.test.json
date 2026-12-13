@@ -24,6 +24,7 @@
     "src/renderer/src/components/vault/vaultTreeTypes.ts",
     "src/renderer/src/components/vault/vaultTreeBuilder.ts",
     "src/renderer/src/components/vault/vaultTransferRules.ts",
+    "src/renderer/src/components/vault/quickNoteOrganizeHelpers.ts",
     "src/renderer/src/components/practice/practiceAsyncGuard.ts",
     "src/renderer/src/components/practice/practiceGenerateHelpers.ts",
     "test/**/*.ts"

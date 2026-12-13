@@ -82,6 +82,10 @@ export function ensureBrowserBridge(): void {
     createQuickNote: (...args) => postBridge(IPC_CHANNELS.QUICK_NOTE_CREATE, ...args),
     listQuickNotes: (...args) => postBridge(IPC_CHANNELS.QUICK_NOTE_LIST, ...args),
     archiveQuickNote: (...args) => postBridge(IPC_CHANNELS.QUICK_NOTE_ARCHIVE, ...args),
+    organizeQuickNotesPreview: (...args) =>
+      postBridge(IPC_CHANNELS.QUICK_NOTE_ORGANIZE_PREVIEW, ...args),
+    applyQuickNoteOrganizePlan: (...args) =>
+      postBridge(IPC_CHANNELS.QUICK_NOTE_ORGANIZE_APPLY, ...args),
     updateVaultTextFile: (...args) => postBridge(IPC_CHANNELS.VAULT_UPDATE_TEXT, ...args),
 
     getAiConfig: () => postBridge(IPC_CHANNELS.AI_GET_CONFIG),
@@ -235,6 +239,7 @@ export function ensureBrowserBridge(): void {
       postBridge(IPC_CHANNELS.QUICK_NOTE_SET_ALWAYS_ON_TOP, alwaysOnTop),
     getQuickNoteWindowState: () => postBridge(IPC_CHANNELS.QUICK_NOTE_GET_WINDOW_STATE),
     onQuickNoteSaved: () => () => {},
+    onQuickNoteOrganizeProgress: () => () => {},
     getWinContextMenuStatus: () => postBridge(IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS),
     setWinContextMenuEnabled: (enabled) => postBridge(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, enabled)
   };

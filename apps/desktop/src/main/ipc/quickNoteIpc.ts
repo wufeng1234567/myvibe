@@ -1,6 +1,11 @@
 /**
  * 随手记独立小窗控制、全局中文右键菜单、保存文件对话框与 Windows 桌面右键开关 IPC 注册模块。
  */
+import {
+  applyQuickNoteOrganizePlan,
+  organizeQuickNotesPreview,
+  type QuickNoteOrganizeProgress
+} from "@myvibe/core";
 import { BrowserWindow, dialog, Menu, type MenuItemConstructorOptions } from "electron";
 import type { HandleIpcFn } from "../../shared/coreIpcHandlers.js";
 import { IPC_CHANNELS } from "../../shared/ipcContract.js";
@@ -12,9 +17,12 @@ import {
 } from "../winContextMenu.js";
 
 export interface QuickNoteIpcDeps {
+  root: string;
   getMainWindow: () => BrowserWindow | null;
   getQuickNoteWindowManager: () => QuickNoteWindowManager | null;
   winMenuOpts: WinContextMenuCommandOptions;
+  broadcastOrganizeProgress: (progress: QuickNoteOrganizeProgress) => void;
+  onQuickNoteMutated: () => void;
 }
 
 /** 为主窗口与独立小窗挂载统一中文原生右键菜单（Vault 树节点由自绘菜单 `@contextmenu.prevent` 接管，不冲突） */
@@ -96,4 +104,16 @@ export function registerQuickNoteIpc(handleIpc: HandleIpcFn, deps: QuickNoteIpcD
   handleIpc(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, (enabled) =>
     setWinContextMenuEnabled(deps.winMenuOpts, Boolean(enabled))
   );
+
+  handleIpc(IPC_CHANNELS.QUICK_NOTE_ORGANIZE_PREVIEW, (payload) =>
+    organizeQuickNotesPreview(deps.root, payload || {}, (progress) =>
+      deps.broadcastOrganizeProgress(progress)
+    )
+  );
+
+  handleIpc(IPC_CHANNELS.QUICK_NOTE_ORGANIZE_APPLY, async (payload) => {
+    const res = await applyQuickNoteOrganizePlan(deps.root, payload);
+    deps.onQuickNoteMutated();
+    return res;
+  });
 }

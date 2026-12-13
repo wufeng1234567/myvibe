@@ -26,10 +26,13 @@
               key="vault"
               :external-jump="vaultJump"
               :quick-note-refresh-seq="quickNoteRefreshSeq"
+              :quick-note-organize-seq="quickNoteOrganizeSeq"
               @refresh-status="refreshStatus"
               @notify="showToast"
               @draft-note="onDraftNoteFromVault"
               @practice-from-vault="onJumpPracticeFromVault"
+              @jump-note="onJumpNote"
+              @jump-ai="activeTab = 'ai'"
             />
             <BricksView
               v-else-if="activeTab === 'bricks'"
@@ -201,6 +204,7 @@ const agentProjectJump = ref<{ repoPath: string; fileKey: ProjectRuleFileKey; se
 const aiTargetModelId = ref<string | null>(null);
 const aiJumpSeq = ref(0);
 const quickNoteRefreshSeq = ref(0);
+const quickNoteOrganizeSeq = ref(0);
 const initialCachedAgents = getCachedAgentEntries();
 const gatewayModelCount = ref<number | null>(gatewayCountOf(getCachedGatewayCatalog()));
 const personaBadgeCount = ref<number | null>(personaBadgeOf(initialCachedPersona));
@@ -333,7 +337,7 @@ function onGlobalKeyDown(e: KeyboardEvent) {
   if (e.isComposing) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
-    if (document.querySelector('[data-practice-generating="true"]')) return;
+    if (document.querySelector('[data-practice-generating="true"], [data-quick-note-organizing="true"]')) return;
     globalSearchOpen.value = !globalSearchOpen.value;
     return;
   }
@@ -373,6 +377,10 @@ onMounted(() => {
       onJumpBrick(payload.brickId);
     } else if (payload.tab && VALID_TAB_IDS.has(payload.tab)) {
       activeTab.value = payload.tab;
+    }
+    if (payload.openQuickNoteOrganize) {
+      activeTab.value = "vault";
+      quickNoteOrganizeSeq.value += 1;
     }
     if (payload.openGlobalSearch) {
       globalSearchOpen.value = true;

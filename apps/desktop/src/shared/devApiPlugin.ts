@@ -328,6 +328,10 @@ export function myvibeDevApiPlugin(): Plugin {
         [IPC_CHANNELS.QUICK_NOTE_GET_WINDOW_STATE]: () => ({ visible: false, alwaysOnTop: true }),
         [IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS]: () => ({ supported: false, enabled: false }),
         [IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE]: () => ({ supported: false, enabled: false }),
+        [IPC_CHANNELS.QUICK_NOTE_ORGANIZE_PREVIEW]: (payload) =>
+          core.organizeQuickNotesPreview(root, payload || {}),
+        [IPC_CHANNELS.QUICK_NOTE_ORGANIZE_APPLY]: (payload) =>
+          core.applyQuickNoteOrganizePlan(root, payload),
         [IPC_CHANNELS.UI_STATE_GET]: () => readDesktopUiStateFromDisk(root),
         [IPC_CHANNELS.UI_STATE_SAVE]: (patch: DesktopUiSessionPatch) => {
           const next = mergeUiSessionState(readDesktopUiStateFromDisk(root), patch || {});
