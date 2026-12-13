@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe("@myvibe/mcp v0.1.0", () => {
-  it("registers all 29 tools, enforces soft local warnings, and exposes progressive vault, dialogue search, generator, AI gateway, DSH offload & outbound security tools", async () => {
+  it("registers all 38 tools, enforces soft local warnings, and exposes progressive vault, dialogue search, generator, AI gateway, DSH offload & outbound security tools", async () => {
     const dataRoot = makeTempDir("myvibe-mcp-data-");
     const extDir = makeTempDir("myvibe-mcp-ext-");
     const mockDshPath = path.join(extDir, "mock-dsh.mjs");
@@ -264,27 +264,35 @@ else runEmit();
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 29);
+      assert.equal(names.length, 38);
       assert.deepEqual(names, [
         "analyze_vault_multimodal",
+        "archive_quick_note",
         "bricks_status",
         "check_outbound_security",
+        "create_quick_note",
+        "create_vault_file",
         "delegate_to_dsh",
         "delete_brick",
         "delete_note",
+        "delete_vault_file",
         "dsh_status",
+        "export_vault_file",
         "generate_file",
         "get_brick",
         "get_companion_note",
         "get_developer_persona",
         "get_dsh_task",
         "get_note",
+        "get_vault_file",
         "ingest_vault_path",
         "list_ai_models",
         "list_bricks",
         "list_notes",
+        "list_quick_notes",
         "list_vault_files",
         "log_habit_observation",
+        "manage_vault_folder",
         "publish_brick",
         "read_file_chunk",
         "recall_context",
@@ -294,7 +302,8 @@ else runEmit();
         "save_persona_rule",
         "search_dialogues",
         "search_vault",
-        "sync_dialogue_turn"
+        "sync_dialogue_turn",
+        "update_vault_file"
       ]);
 
       const status = parseJson(await client.callTool({ name: "bricks_status", arguments: {} }));

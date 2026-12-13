@@ -5,18 +5,21 @@
   - Check the inline `[Local Catalog]` and `[Document Vault]` summary in the `myvibe` MCP server instructions first; skip immediately on unrelated tasks.
   - When the user references prior work, training/notes, or personal files, follow **Local-First Lookup**: Workspace -> `recall_context` / `search_vault` / `search_dialogues` -> Web search.
   - If the bricks/notes catalog is summarized (> 30 assets) or deeper matching is needed, call `recall_context` (auto-includes top Vault & dialogue fallback hits by default; or call `list_bricks` / `list_notes`).
-  - For local documents (`.pptx`, `.ppt`, `.odp`, `.odt`, `.docx`, `.doc`, `.pdf`, `.xlsx`, `.ods`, `.csv`, `.tsv`, `.epub`, `.eml`, `.html`, `.md`, GBK/UTF-16/UTF-8 text), call `search_vault` ONLY when relevant to the user's question or files.
+  - For local documents (`.pptx`, `.ppt`, `.odp`, `.odt`, `.docx`, `.doc`, `.pdf`, `.xlsx`, `.ods`, `.csv`, `.tsv`, `.epub`, `.eml`, `.html`, `.md`, GBK/UTF-16/UTF-8 text), call `search_vault` or `list_vault_files(folder?)` ONLY when relevant to the user's question or files.
+  - For temporary scratchpad notes captured under `"速记/"`, check the `[Document Vault (... pending quick note(s) in "速记/")]` hint first and call `list_quick_notes()` when inspecting or organizing scratch notes.
   - Call `search_dialogues` when recalling past sessions, decisions, or file names discussed previously across sessions (persists permanently even after persona-stream pruning).
-- **Layer 2 (On-Demand Spec / Note / Companion Inspection)**:
+- **Layer 2 (On-Demand Spec / Note / File Content Inspection)**:
   - Only when semantically relevant, fetch details instead of guessing:
     - `[Preference]` (`prefs/*`): call `get_note` and follow the user's UI/UX, product, writing, versioning, and coding rules strictly.
     - `[Pitfall]` (`pitfalls/*`): call `get_note` to avoid documented mistakes and apply verified fixes.
     - `[Pattern]` (`patterns/*`): call `get_note` to reuse proven architecture blueprints and state models.
     - `[Reference]` (`refs/*`): call `get_note` and ground outputs in verified personal facts without altering numbers.
     - `[Brick]`: call `get_brick` (`includeFiles: false`) first to inspect `BRICK.md`.
-    - `[Vault File]`: call `get_companion_note` or `read_file_chunk(id, chunkIndex)` for read-only page/section slices of heavy documents.
-- **Layer 3 (Source Reuse & Two-Layer Separation)**:
+    - `[Vault File]`: call `get_vault_file(id, includeContent?, maxChars?)` for light-text/Markdown bodies and chunk outlines, `get_companion_note` for annotations, or `read_file_chunk(id, chunkIndex)` for read-only page/section slices of heavy documents.
+- **Layer 3 (CRUD, Generation, Scratchpad Conversion & Export)**:
   - Call `get_brick` (`includeFiles: true`) only after confirming fit; keep reusable code strictly decoupled from project stores/APIs.
+  - To organize or operate on Vault files/folders, use `create_vault_file` (new managed text/Markdown doc), `update_vault_file` (replace/append text, rename, move folder, tags, pin), `delete_vault_file`, `manage_vault_folder` (`list`/`create`/`rename`/`delete`), `ingest_vault_path` (import), and `export_vault_file` (export single file or folder tree to disk with overwrite protection).
+  - When organizing scratchpad notes in `"速记/"`, read them via `list_quick_notes` -> `get_vault_file`, synthesize structured outputs via `create_vault_file` / `save_note`, and call `archive_quick_note(id, noteSummary)` so originals stay safely archived in `"速记/已整理"`.
   - When asked to create formatted files or test samples (`.pdf`, `.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.md`, `.txt`, `.html`, `.xml`, `.zip`, `.rar`), call `generate_file` (or check `refs/file-test-fixtures` for the 75-sample edge-case suite).
 - **Standing UI, Testing & Code Guardrails**:
   - **Tiered UI QA**: Run automated `browser` subagent walkthroughs ONLY on major UI refactors/new layouts or explicit user request; for small/routine UI changes, verify via `build` + `typecheck` + unit/API tests and hand off for fast hands-on user review.

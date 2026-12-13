@@ -20,6 +20,7 @@ import type {
   NoteMeta,
   VaultSearchHit
 } from "../schemas/index.js";
+import { countPendingQuickNotes } from "../vault/quickNotes.js";
 import { searchVault } from "../vault/vaultSearch.js";
 import { readAllBricks } from "./bricksCore.js";
 import { formatNoteDomainLabel, normalizeNoteDomain } from "./noteTaxonomy.js";
@@ -97,6 +98,7 @@ export function buildProgressiveIndex(
   const total = bricks.length + notes.length;
 
   let vaultCount = 0;
+  let pendingQuickNoteCount = 0;
   try {
     const dbPath = path.join(root, "myvibe.sqlite");
     if (fs.existsSync(dbPath)) {
@@ -105,9 +107,11 @@ export function buildProgressiveIndex(
         | { cnt: number }
         | undefined;
       vaultCount = row?.cnt || 0;
+      pendingQuickNoteCount = countPendingQuickNotes(root).pendingCount;
     }
   } catch {
     vaultCount = 0;
+    pendingQuickNoteCount = 0;
   }
 
   const lines: string[] = [];
@@ -144,9 +148,11 @@ export function buildProgressiveIndex(
   }
 
   if (vaultCount > 0) {
-    lines.push(
-      `[Document Vault (${vaultCount} local files managed/linked — call search_vault(query) and read_file_chunk(id, chunkIndex) only when searching user documents)]`
-    );
+    const quickHint =
+      pendingQuickNoteCount > 0
+        ? `; ${pendingQuickNoteCount} pending quick note(s) in "速记/" — call list_quick_notes / search_vault / get_vault_file / read_file_chunk only when relevant`
+        : " — call search_vault(query), list_vault_files, get_vault_file, or read_file_chunk(id, chunkIndex) only when searching user documents";
+    lines.push(`[Document Vault (${vaultCount} local files managed/linked${quickHint})]`);
   }
 
   return lines.join("\n");

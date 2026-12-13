@@ -1,6 +1,6 @@
 /**
  * @myvibe/mcp 独立 stdio MCP 服务端入口：
- * 启动时自动对账磁盘资产进 SQLite，按域注册 29 个工具，并将三层渐进式目录注入 Server instructions。
+ * 启动时自动对账磁盘资产进 SQLite，按域注册 38 个工具，并将三层渐进式目录注入 Server instructions。
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ import { registerDshTools } from "./tools/dshTools.js";
 import { registerNotesTools } from "./tools/notesTools.js";
 import { registerPersonaTools } from "./tools/personaTools.js";
 import { registerSecurityTools } from "./tools/securityTools.js";
+import { registerVaultCrudTools } from "./tools/vaultCrudTools.js";
 import { registerVaultTools } from "./tools/vaultTools.js";
 import { buildServerInstructions } from "./utils/response.js";
 
@@ -53,6 +54,7 @@ const server = new McpServer(
 registerBricksTools(server, MYVIBE_HOME);
 registerNotesTools(server, MYVIBE_HOME);
 registerVaultTools(server, MYVIBE_HOME);
+registerVaultCrudTools(server, MYVIBE_HOME);
 registerSecurityTools(server, MYVIBE_HOME);
 registerAiTools(server, MYVIBE_HOME);
 registerDshTools(server, MYVIBE_HOME);

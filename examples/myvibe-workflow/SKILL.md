@@ -66,3 +66,14 @@ This skill pairs with the global `myvibe` MCP server (`call_mcp_tool` with `Serv
 
 1. Load skill `dsh-offload` whenever offloading tedious, mechanical, read-only, or disjoint-file side-tasks to spare DeepSeek Harness (`dsh` CLI) capacity.
 2. Call `delegate_to_dsh(task, cwd, background: true)` (defaults to `magpie` / `workbuddy/deepseek-v4.1-flash`) while Antigravity executes primary architectural work, then retrieve via `get_dsh_task(jobId, waitSeconds)` and verify output (pass `sessionId` for targeted rework).
+
+---
+
+## 7. Workflow F: Quick Notes (`速记/`) Conversion & Full Document Vault CRUD
+
+1. **Layer 1 (Pending Scan)**: Inspect the `[Document Vault (... pending quick note(s) in "速记/")]` hint in MCP server instructions or call `list_quick_notes()` (`includeArchived: false` by default) to inspect unorganized temporary notes without loading full file bodies. Call `list_vault_files(folder?)` or `manage_vault_folder(action: "list")` to inspect managed folder structure.
+2. **Layer 2 (Targeted Inspection)**: Call `get_vault_file(id, includeContent: true, maxChars?)` to read a quick note or any light-text/Markdown file body, tags, companion Markdown, and chunk outline (omits heavy HTML previews). Never overwrite heavy binary files—use `read_file_chunk(id, chunkIndex)` instead.
+3. **Layer 3 (Refine, Organize, Archive & Full CRUD)**:
+   - Convert scratchpad notes into structured Vault documents (`create_vault_file(name, content, folder?, tags?)`) or durable 4-tier knowledge notes (`save_note`), or append/refine them in place (`update_vault_file(id, content?, mode?: "replace"|"append", newName?, targetFolder?, tags?, pinned?)`).
+   - Always call `archive_quick_note(id, noteSummary?)` after organizing a scratchpad note so the original moves non-destructively from `"速记/"` into `"速记/已整理/"` with the `"已整理"` tag instead of being silently deleted.
+   - Manage folders cleanly via `manage_vault_folder(action: "list"|"create"|"rename"|"delete")`, delete obsolete entries via `delete_vault_file`, import external paths via `ingest_vault_path`, and export single files or whole directory trees safely to local disk via `export_vault_file(id + outputPath | outputDir + folder?, overwrite?)`.

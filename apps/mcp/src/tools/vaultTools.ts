@@ -84,14 +84,30 @@ export function registerVaultTools(server: McpServer, root: string): void {
         category: CATEGORY_ENUM.optional().describe("Optional file category filter"),
         sourceMode: z.enum(["managed", "linked"]).optional(),
         tag: z.string().optional(),
+        folder: z
+          .string()
+          .optional()
+          .describe("Optional managed folder prefix filter (e.g. '速记' or '学习笔记')"),
         status: z
           .enum(["ready", "pending", "unsupported_binary", "scanned_no_text", "missing_source", "error"])
           .optional()
       }
     },
-    async (args) => {
+    async ({ folder, ...filters }) => {
       try {
-        return okJson(listVaultFiles(root, args));
+        const res = listVaultFiles(root, filters);
+        const cleanFolder = String(folder || "")
+          .replace(/\\/g, "/")
+          .replace(/^\/+|\/+$/g, "")
+          .toLowerCase();
+        if (!cleanFolder) return okJson(res);
+        const prefix = `${cleanFolder}/`;
+        const items = res.items.filter(
+          (item) =>
+            item.sourceMode === "managed" &&
+            String(item.title || "").replace(/\\/g, "/").toLowerCase().startsWith(prefix)
+        );
+        return okJson({ allTotal: res.allTotal, items });
       } catch (err) {
         return errText(err);
       }
