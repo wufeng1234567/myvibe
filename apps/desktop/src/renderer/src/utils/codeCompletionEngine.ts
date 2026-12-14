@@ -5,15 +5,21 @@
  * - 支持 `log`→`console.log(|)`、`for`、`if`、`fn`、`intf` 等光标定位片段及 `.` 成员提示
  */
 
-export type CompletionKind =
-  | "snippet"
-  | "variable"
-  | "function"
-  | "param"
-  | "type"
-  | "property"
-  | "method"
-  | "keyword";
+import {
+  BUILTIN_GLOBALS,
+  GENERAL_MEMBERS,
+  JS_KEYWORDS,
+  SILENT_FINISHED_WORDS,
+  SNIPPETS,
+  STATIC_RECEIVERS,
+  SYMBOL_LABELS,
+  TYPED_MEMBER_GROUPS,
+  type CompletionKind,
+  type MemberDef,
+  type MemberReceiverGroup
+} from "./codeCompletionCatalog.js";
+
+export type { CompletionKind } from "./codeCompletionCatalog.js";
 
 export interface CompletionItem {
   id: string;
@@ -30,185 +36,10 @@ export interface CompletionApplyResult {
   cursorOffset: number;
 }
 
-interface SnippetDef {
-  label: string;
-  detail: string;
-  insertText: string;
-}
-
-interface MemberDef {
-  label: string;
-  kind: "method" | "property";
-  detail: string;
-  insertText: string;
-}
-
 const REGEX_BEFORE_CHARS = new Set("=([{,;?:!&|^~+-*/%<>".split(""));
 const REGEX_PREFIX_KEYWORDS = new Set([
   "return", "throw", "case", "in", "of", "typeof", "await", "yield", "new", "else", "do", "delete", "void"
 ]);
-const JS_KEYWORDS = new Set([
-  "const", "let", "var", "function", "return", "if", "else", "for", "while", "do",
-  "switch", "case", "default", "break", "continue", "try", "catch", "finally", "throw",
-  "new", "class", "extends", "implements", "interface", "type", "enum", "import", "export",
-  "from", "as", "satisfies", "async", "await", "typeof", "instanceof", "in", "of", "void",
-  "true", "false", "null", "undefined", "NaN", "Infinity", "this", "super", "string",
-  "number", "boolean", "unknown", "never", "object", "readonly", "delete", "yield"
-]);
-const SILENT_FINISHED_WORDS = new Set([
-  "const", "let", "var", "return", "else", "break", "continue", "true", "false", "null",
-  "undefined", "typeof", "instanceof", "async", "await", "export", "import", "from", "as",
-  "new", "case", "default", "string", "number", "boolean", "unknown", "never", "void",
-  "extends", "implements", "readonly", "this", "super"
-]);
-
-const SNIPPETS: readonly SnippetDef[] = [
-  { label: "log", detail: "console.log()", insertText: "console.log($0)" },
-  { label: "err", detail: "console.error()", insertText: "console.error($0)" },
-  { label: "warn", detail: "console.warn()", insertText: "console.warn($0)" },
-  { label: "fn", detail: "function () {}", insertText: "function $0() {\n  \n}" },
-  { label: "afn", detail: "const = () => {}", insertText: "const $0 = () => {\n  \n};" },
-  { label: "for", detail: "for (let i = 0; ...)", insertText: "for (let i = 0; i < $0.length; i++) {\n  \n}" },
-  { label: "forof", detail: "for (const item of ...)", insertText: "for (const item of $0) {\n  \n}" },
-  { label: "if", detail: "if (...) {}", insertText: "if ($0) {\n  \n}" },
-  { label: "ife", detail: "if (...) {} else {}", insertText: "if ($0) {\n  \n} else {\n  \n}" },
-  { label: "try", detail: "try {} catch (e) {}", insertText: "try {\n  $0\n} catch (e) {\n  \n}" },
-  { label: "intf", detail: "interface Name {}", insertText: "interface $0 {\n  \n}" },
-  {
-    label: "switch",
-    detail: "switch (...) {}",
-    insertText: "switch ($0) {\n  case :\n    break;\n  default:\n    break;\n}"
-  },
-  { label: "sto", detail: "setTimeout(() => {}, 0)", insertText: "setTimeout(() => {\n  $0\n}, 0);" },
-  { label: "prom", detail: "new Promise((resolve) => ...)", insertText: "new Promise((resolve, reject) => {\n  $0\n})" },
-  { label: "throw", detail: 'throw new Error("")', insertText: 'throw new Error("$0");' }
-];
-
-const STATIC_RECEIVERS: Record<string, readonly MemberDef[]> = {
-  console: [
-    { label: "log", kind: "method", detail: "console.log()", insertText: "log($0)" },
-    { label: "error", kind: "method", detail: "console.error()", insertText: "error($0)" },
-    { label: "warn", kind: "method", detail: "console.warn()", insertText: "warn($0)" },
-    { label: "table", kind: "method", detail: "console.table()", insertText: "table($0)" }
-  ],
-  Number: [
-    { label: "isInteger", kind: "method", detail: "判断是否为整数", insertText: "isInteger($0)" },
-    { label: "isFinite", kind: "method", detail: "判断是否为有限数字", insertText: "isFinite($0)" },
-    { label: "isNaN", kind: "method", detail: "判断是否为 NaN", insertText: "isNaN($0)" },
-    { label: "parseInt", kind: "method", detail: "解析整数", insertText: "parseInt($0)" },
-    { label: "parseFloat", kind: "method", detail: "解析浮点数", insertText: "parseFloat($0)" }
-  ],
-  Array: [
-    { label: "isArray", kind: "method", detail: "判断是否为数组", insertText: "isArray($0)" },
-    { label: "from", kind: "method", detail: "从可迭代对象创建数组", insertText: "from($0)" }
-  ],
-  Object: [
-    { label: "keys", kind: "method", detail: "获取所有键名数组", insertText: "keys($0)" },
-    { label: "values", kind: "method", detail: "获取所有值数组", insertText: "values($0)" },
-    { label: "entries", kind: "method", detail: "获取键值对数组", insertText: "entries($0)" },
-    { label: "hasOwn", kind: "method", detail: "判断是否自有属性", insertText: "hasOwn($0)" },
-    { label: "assign", kind: "method", detail: "浅拷贝合并对象", insertText: "assign($0)" }
-  ],
-  Math: [
-    { label: "max", kind: "method", detail: "最大值", insertText: "max($0)" },
-    { label: "min", kind: "method", detail: "最小值", insertText: "min($0)" },
-    { label: "floor", kind: "method", detail: "向下取整", insertText: "floor($0)" },
-    { label: "ceil", kind: "method", detail: "向上取整", insertText: "ceil($0)" },
-    { label: "round", kind: "method", detail: "四舍五入", insertText: "round($0)" },
-    { label: "abs", kind: "method", detail: "绝对值", insertText: "abs($0)" },
-    { label: "random", kind: "method", detail: "[0, 1) 随机数", insertText: "random()" }
-  ],
-  JSON: [
-    { label: "stringify", kind: "method", detail: "转为 JSON 字符串", insertText: "stringify($0)" },
-    { label: "parse", kind: "method", detail: "解析 JSON 字符串", insertText: "parse($0)" }
-  ],
-  Promise: [
-    { label: "resolve", kind: "method", detail: "立即成功 Promise", insertText: "resolve($0)" },
-    { label: "reject", kind: "method", detail: "立即失败 Promise", insertText: "reject($0)" },
-    { label: "all", kind: "method", detail: "并发等待全部完成", insertText: "all($0)" },
-    { label: "race", kind: "method", detail: "竞速首个返回", insertText: "race($0)" }
-  ]
-};
-
-const GENERAL_MEMBERS: readonly MemberDef[] = [
-  { label: "length", kind: "property", detail: "数组或字符串长度", insertText: "length" },
-  { label: "push", kind: "method", detail: "向数组末尾追加元素", insertText: "push($0)" },
-  { label: "pop", kind: "method", detail: "弹出数组末尾元素", insertText: "pop()" },
-  { label: "filter", kind: "method", detail: "按条件过滤元素", insertText: "filter($0)" },
-  { label: "map", kind: "method", detail: "逐项映射生成新数组", insertText: "map($0)" },
-  { label: "forEach", kind: "method", detail: "遍历每一项", insertText: "forEach($0)" },
-  { label: "find", kind: "method", detail: "查找首个匹配项", insertText: "find($0)" },
-  { label: "some", kind: "method", detail: "是否存在满足项", insertText: "some($0)" },
-  { label: "every", kind: "method", detail: "是否全部满足条件", insertText: "every($0)" },
-  { label: "reduce", kind: "method", detail: "归约累积计算", insertText: "reduce($0)" },
-  { label: "includes", kind: "method", detail: "是否包含指定值", insertText: "includes($0)" },
-  { label: "indexOf", kind: "method", detail: "查找索引位置", insertText: "indexOf($0)" },
-  { label: "slice", kind: "method", detail: "截取片段", insertText: "slice($0)" },
-  { label: "join", kind: "method", detail: "拼接为字符串", insertText: "join($0)" },
-  { label: "sort", kind: "method", detail: "排序", insertText: "sort($0)" },
-  { label: "trim", kind: "method", detail: "去除首尾空白", insertText: "trim()" },
-  { label: "split", kind: "method", detail: "按分隔符拆分成数组", insertText: "split($0)" },
-  { label: "startsWith", kind: "method", detail: "是否以指定前缀开头", insertText: "startsWith($0)" },
-  { label: "endsWith", kind: "method", detail: "是否以指定后缀结尾", insertText: "endsWith($0)" },
-  { label: "replace", kind: "method", detail: "替换文本", insertText: "replace($0)" },
-  { label: "toLowerCase", kind: "method", detail: "转为小写", insertText: "toLowerCase()" },
-  { label: "toUpperCase", kind: "method", detail: "转为大写", insertText: "toUpperCase()" },
-  { label: "toString", kind: "method", detail: "转为字符串", insertText: "toString()" }
-];
-
-const BUILTIN_GLOBALS: ReadonlyArray<{ label: string; kind: CompletionKind; detail: string; insertText: string }> = [
-  { label: "Record", kind: "type", detail: "键值对对象 Record<K, V>", insertText: "Record<$0>" },
-  { label: "Partial", kind: "type", detail: "属性全可选 Partial<T>", insertText: "Partial<$0>" },
-  { label: "Required", kind: "type", detail: "属性全必填 Required<T>", insertText: "Required<$0>" },
-  { label: "Readonly", kind: "type", detail: "只读类型 Readonly<T>", insertText: "Readonly<$0>" },
-  { label: "Pick", kind: "type", detail: "挑选属性 Pick<T, K>", insertText: "Pick<$0>" },
-  { label: "Omit", kind: "type", detail: "排除属性 Omit<T, K>", insertText: "Omit<$0>" },
-  { label: "string", kind: "type", detail: "TS 字符串类型", insertText: "string" },
-  { label: "number", kind: "type", detail: "TS 数字类型", insertText: "number" },
-  { label: "boolean", kind: "type", detail: "TS 布尔类型", insertText: "boolean" },
-  { label: "undefined", kind: "type", detail: "未定义值 / TS 类型", insertText: "undefined" },
-  { label: "null", kind: "type", detail: "空值 / TS 类型", insertText: "null" },
-  { label: "unknown", kind: "type", detail: "TS 安全未知类型", insertText: "unknown" },
-  { label: "void", kind: "type", detail: "TS 无返回值类型", insertText: "void" },
-  { label: "never", kind: "type", detail: "TS 永不返回类型", insertText: "never" },
-  { label: "console", kind: "keyword", detail: "控制台对象", insertText: "console" },
-  { label: "Number", kind: "keyword", detail: "数字构造与静态方法", insertText: "Number" },
-  { label: "String", kind: "keyword", detail: "字符串构造与转换", insertText: "String" },
-  { label: "Boolean", kind: "keyword", detail: "布尔转换", insertText: "Boolean" },
-  { label: "Array", kind: "keyword", detail: "数组工具与泛型", insertText: "Array" },
-  { label: "Object", kind: "keyword", detail: "对象静态方法", insertText: "Object" },
-  { label: "Math", kind: "keyword", detail: "数学运算工具", insertText: "Math" },
-  { label: "JSON", kind: "keyword", detail: "JSON 序列化工具", insertText: "JSON" },
-  { label: "Promise", kind: "keyword", detail: "异步 Promise", insertText: "Promise" },
-  { label: "Error", kind: "keyword", detail: "错误对象", insertText: "Error" },
-  { label: "Map", kind: "keyword", detail: "键值映射集合", insertText: "Map" },
-  { label: "Set", kind: "keyword", detail: "去重集合", insertText: "Set" },
-  { label: "Date", kind: "keyword", detail: "日期时间对象", insertText: "Date" },
-  { label: "RegExp", kind: "keyword", detail: "正则表达式", insertText: "RegExp" },
-  { label: "setTimeout", kind: "keyword", detail: "延时定时器", insertText: "setTimeout" },
-  { label: "true", kind: "keyword", detail: "布尔真值", insertText: "true" },
-  { label: "false", kind: "keyword", detail: "布尔假值", insertText: "false" },
-  { label: "interface", kind: "keyword", detail: "TS 接口定义", insertText: "interface " },
-  { label: "const", kind: "keyword", detail: "声明常量", insertText: "const " },
-  { label: "let", kind: "keyword", detail: "声明可变变量", insertText: "let " },
-  { label: "return", kind: "keyword", detail: "返回函数结果", insertText: "return " },
-  { label: "function", kind: "keyword", detail: "声明函数", insertText: "function " },
-  { label: "typeof", kind: "keyword", detail: "运行期类型检测", insertText: "typeof " },
-  { label: "export", kind: "keyword", detail: "导出声明", insertText: "export " },
-  { label: "async", kind: "keyword", detail: "异步函数修饰符", insertText: "async " },
-  { label: "await", kind: "keyword", detail: "等待 Promise 结果", insertText: "await " }
-];
-
-const SYMBOL_LABELS: Record<CompletionKind, string> = {
-  snippet: "快捷片段",
-  variable: "变量",
-  function: "函数",
-  param: "参数",
-  type: "类型",
-  property: "属性",
-  method: "方法",
-  keyword: "内置"
-};
 
 const isIdentStart = (c: string): boolean =>
   (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || c === "_" || c === "$";
@@ -402,6 +233,85 @@ export function extractLocalSymbols(
   return { symbols, properties };
 }
 
+function prioritizeByCase<T>(
+  items: readonly T[], prefix: string, getLabel: (item: T) => string
+): T[] {
+  if (!prefix) return [...items];
+  const exact: T[] = [];
+  const rest: T[] = [];
+  for (const item of items) {
+    if (getLabel(item).startsWith(prefix)) exact.push(item);
+    else rest.push(item);
+  }
+  return [...exact, ...rest];
+}
+
+/** 轻量推断 `.` 左侧接收者的高频方法分组（用于将 `toFixed`、`get/set` 等排到前列） */
+function inferReceiverGroup(
+  recvSlice: string, recvName: string, masked: string
+): MemberReceiverGroup | null {
+  if (recvName) {
+    const escaped = recvName.replace(/\$/g, "\\$");
+    if (new RegExp(`\\b${escaped}\\??\\s*:\\s*number\\b`).test(masked)) return "number";
+    if (new RegExp(`\\b${escaped}\\??\\s*:\\s*string\\b`).test(masked)) return "string";
+    if (
+      new RegExp(`\\b${escaped}\\??\\s*:\\s*(?:readonly\\s+)?(?:[^\\n,;)=]+\\[\\]|(?:Readonly)?Array\\s*<)`).test(masked)
+      || new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*\\[`).test(masked)
+    ) {
+      return "array";
+    }
+    if (
+      new RegExp(`\\b${escaped}\\??\\s*:\\s*(?:Map|Set)\\b`).test(masked)
+      || new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*new\\s+(?:Map|Set)\\b`).test(masked)
+    ) {
+      return "mapSet";
+    }
+    if (
+      new RegExp(`\\b${escaped}\\??\\s*:\\s*Promise\\b`).test(masked)
+      || new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*new\\s+Promise\\b`).test(masked)
+    ) {
+      return "promise";
+    }
+    if (
+      new RegExp(`\\b${escaped}\\??\\s*:\\s*(?:Type|Range)?Error\\b`).test(masked)
+      || new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*new\\s+(?:Type|Range)?Error\\b`).test(masked)
+    ) {
+      return "error";
+    }
+    if (
+      new RegExp(`\\b${escaped}\\??\\s*:\\s*RegExp\\b`).test(masked)
+      || new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*new\\s+RegExp\\b`).test(masked)
+    ) {
+      return "regexp";
+    }
+    return null;
+  }
+
+  const trimmed = recvSlice.trimEnd();
+  if (!trimmed.endsWith(")")) return null;
+  let depth = 0;
+  let openIdx = -1;
+  for (let i = trimmed.length - 1; i >= 0; i -= 1) {
+    const ch = trimmed[i]!;
+    if (ch === ")") depth += 1;
+    else if (ch === "(") {
+      depth -= 1;
+      if (depth === 0) { openIdx = i; break; }
+    }
+  }
+  if (openIdx < 0) return null;
+  const beforeOpen = trimmed.slice(0, openIdx).trimEnd();
+  const prevWord = beforeOpen.match(/([A-Za-z_$][A-Za-z0-9_$]*)$/)?.[1] ?? "";
+  const isDirectCall =
+    beforeOpen.length > 0 && isIdentPart(beforeOpen[beforeOpen.length - 1]!)
+    && !REGEX_PREFIX_KEYWORDS.has(prevWord);
+  const inner = trimmed.slice(openIdx + 1, trimmed.length - 1);
+  if (!isDirectCall && /[*\/%\-]/.test(inner) && !/['"`]/.test(inner)) {
+    return "number";
+  }
+  return null;
+}
+
 /** 计算当前光标位置下的本地代码补全与片段候选项（最多返回 8 项） */
 export function getCodeCompletions(
   code: string, cursorOffset: number, opts?: { manual?: boolean }
@@ -431,19 +341,30 @@ export function getCodeCompletions(
     if (recvName && STATIC_RECEIVERS[recvName]) {
       candidates.push(...STATIC_RECEIVERS[recvName]!);
     } else {
+      const seenLabels = new Set<string>();
+      const pushMember = (member: MemberDef): void => {
+        if (seenLabels.has(member.label)) return;
+        seenLabels.add(member.label);
+        candidates.push(member);
+      };
+      const receiverGroup = inferReceiverGroup(recvSlice, recvName, masked);
+      if (receiverGroup) {
+        for (const member of TYPED_MEMBER_GROUPS[receiverGroup]) pushMember(member);
+      }
       for (const prop of properties) {
-        candidates.push({ label: prop, kind: "property", detail: "已声明属性", insertText: prop });
+        pushMember({ label: prop, kind: "property", detail: "已声明属性", insertText: prop });
       }
-      for (const member of GENERAL_MEMBERS) {
-        if (!properties.has(member.label)) candidates.push(member);
-      }
+      for (const member of GENERAL_MEMBERS) pushMember(member);
     }
 
-    const out: CompletionItem[] = [];
-    for (const item of candidates) {
-      if (prefixLower && !item.label.toLowerCase().startsWith(prefixLower)) continue;
-      if (!manual && prefix === item.label && !item.insertText.includes("$0")) continue;
-      out.push({
+    const matched = candidates.filter((item) => {
+      if (prefixLower && !item.label.toLowerCase().startsWith(prefixLower)) return false;
+      if (!manual && prefix === item.label && !item.insertText.includes("$0")) return false;
+      return true;
+    });
+    return prioritizeByCase(matched, prefix, (item) => item.label)
+      .slice(0, 8)
+      .map((item) => ({
         id: `m:${item.label}`,
         label: item.label,
         kind: item.kind,
@@ -451,10 +372,7 @@ export function getCodeCompletions(
         insertText: item.insertText,
         replaceStart,
         replaceEnd
-      });
-      if (out.length >= 8) break;
-    }
-    return out;
+      }));
   }
 
   if (!manual && (prefix.length === 0 || /^\d+$/.test(prefix) || SILENT_FINISHED_WORDS.has(prefix))) {
@@ -477,7 +395,14 @@ export function getCodeCompletions(
   const isTypeContext = /(?:[:<|&]|\bis)\s*$/.test(beforePrefix);
   const localMatched = [...symbols.entries()]
     .filter(([name]) => !prefixLower || name.toLowerCase().startsWith(prefixLower))
-    .sort((a, b) => a[0].length - b[0].length || a[0].localeCompare(b[0]));
+    .sort((a, b) => {
+      if (prefix) {
+        const aExact = a[0].startsWith(prefix) ? 0 : 1;
+        const bExact = b[0].startsWith(prefix) ? 0 : 1;
+        if (aExact !== bExact) return aExact - bExact;
+      }
+      return a[0].length - b[0].length || a[0].localeCompare(b[0]);
+    });
 
   if (isTypeContext) {
     for (const [name, kind] of localMatched) {
@@ -487,14 +412,19 @@ export function getCodeCompletions(
         insertText: name, replaceStart, replaceEnd
       });
     }
-    for (const g of BUILTIN_GLOBALS) {
-      if (g.kind !== "type") continue;
-      if (!prefixLower || g.label.toLowerCase().startsWith(prefixLower)) {
-        pushUnique({
-          id: `g:${g.label}`, label: g.label, kind: g.kind, detail: g.detail,
-          insertText: g.insertText, replaceStart, replaceEnd
-        });
-      }
+    const matchedTypeGlobals = prioritizeByCase(
+      BUILTIN_GLOBALS.filter(
+        (g) => (g.kind === "type" || g.inTypeContext === true)
+          && (!prefixLower || g.label.toLowerCase().startsWith(prefixLower))
+      ),
+      prefix,
+      (g) => g.label
+    );
+    for (const g of matchedTypeGlobals) {
+      pushUnique({
+        id: `g:${g.label}`, label: g.label, kind: g.kind, detail: g.detail,
+        insertText: g.insertText, replaceStart, replaceEnd
+      });
     }
   } else {
     for (const s of SNIPPETS) {
@@ -514,22 +444,42 @@ export function getCodeCompletions(
     });
   }
 
-  for (const s of SNIPPETS) {
-    if (!prefixLower || s.label.toLowerCase().startsWith(prefixLower)) {
-      pushUnique({
-        id: `s:${s.label}`, label: s.label, kind: "snippet", detail: s.detail,
-        insertText: s.insertText, replaceStart, replaceEnd
-      });
+  const matchedSnippets = SNIPPETS.filter(
+    (s) => !prefixLower || s.label.toLowerCase().startsWith(prefixLower)
+  );
+  const matchedGlobals = BUILTIN_GLOBALS.filter(
+    (g) => !prefixLower || g.label.toLowerCase().startsWith(prefixLower)
+  );
+  if (prefix) {
+    for (const s of matchedSnippets) {
+      if (s.label.startsWith(prefix)) {
+        pushUnique({
+          id: `s:${s.label}`, label: s.label, kind: "snippet", detail: s.detail,
+          insertText: s.insertText, replaceStart, replaceEnd
+        });
+      }
+    }
+    for (const g of matchedGlobals) {
+      if (g.label.startsWith(prefix)) {
+        pushUnique({
+          id: `g:${g.label}`, label: g.label, kind: g.kind, detail: g.detail,
+          insertText: g.insertText, replaceStart, replaceEnd
+        });
+      }
     }
   }
 
-  for (const g of BUILTIN_GLOBALS) {
-    if (!prefixLower || g.label.toLowerCase().startsWith(prefixLower)) {
-      pushUnique({
-        id: `g:${g.label}`, label: g.label, kind: g.kind, detail: g.detail,
-        insertText: g.insertText, replaceStart, replaceEnd
-      });
-    }
+  for (const s of matchedSnippets) {
+    pushUnique({
+      id: `s:${s.label}`, label: s.label, kind: "snippet", detail: s.detail,
+      insertText: s.insertText, replaceStart, replaceEnd
+    });
+  }
+  for (const g of matchedGlobals) {
+    pushUnique({
+      id: `g:${g.label}`, label: g.label, kind: g.kind, detail: g.detail,
+      insertText: g.insertText, replaceStart, replaceEnd
+    });
   }
 
   return out;

@@ -131,4 +131,88 @@ describe("codeCompletionEngine", () => {
 
     assert.deepEqual(getCodeCompletions("const a = undefined", "const a = undefined".length), []);
   });
+
+  it("prioritizes `readonly` over `Readonly<>` for lowercase `read` inside interfaces and type annotations", () => {
+    const intfSrc = "interface UserAddress {\n  read";
+    const intfItems = getCodeCompletions(intfSrc, intfSrc.length);
+    assert.equal(intfItems[0]?.label, "readonly");
+    const intfApplied = applyCompletionItem(intfSrc, intfItems[0]!);
+    assert.equal(intfApplied.code, "interface UserAddress {\n  readonly ");
+    assert.deepEqual(getCodeCompletions(intfApplied.code.trimEnd(), intfApplied.code.trimEnd().length), []);
+
+    const paramLower = "function f(items: read";
+    const lowerItems = getCodeCompletions(paramLower, paramLower.length);
+    assert.equal(lowerItems[0]?.label, "readonly");
+    assert.ok(lowerItems.some((i) => i.label === "Readonly"));
+
+    const paramUpper = "function f(items: Read";
+    const upperItems = getCodeCompletions(paramUpper, paramUpper.length);
+    assert.equal(upperItems[0]?.label, "Readonly");
+    assert.equal(upperItems[1]?.label, "ReadonlyArray");
+    const appliedUpper = applyCompletionItem(paramUpper, upperItems[0]!);
+    assert.equal(appliedUpper.code, "function f(items: Readonly<>");
+    assert.equal(appliedUpper.cursorOffset, appliedUpper.code.length - 1);
+  });
+
+  it("suggests `toFixed()` for numeric receivers, template parenthesized math, and mixed-case typing", () => {
+    const numSrc = "function f(price: number) {\n  return price.";
+    const numAll = getCodeCompletions(numSrc, numSrc.length);
+    assert.equal(numAll[0]?.label, "toFixed");
+
+    const numPrefix = "function f(price: number) {\n  return price.toF";
+    const prefixItems = getCodeCompletions(numPrefix, numPrefix.length);
+    assert.equal(prefixItems[0]?.label, "toFixed");
+    const appliedNum = applyCompletionItem(numPrefix, prefixItems[0]!);
+    assert.equal(appliedNum.code, "function f(price: number) {\n  return price.toFixed()");
+    assert.equal(appliedNum.cursorOffset, appliedNum.code.length - 1);
+
+    const tplSrc = "const symbol = '¥';\nconst out = `${symbol}${(price * discount).toF}`";
+    const tplCursor = tplSrc.indexOf(".toF}") + ".toF".length;
+    const tplItems = getCodeCompletions(tplSrc, tplCursor);
+    assert.equal(tplItems[0]?.label, "toFixed");
+
+    const typoSrc = "const s = (price * discount).toFI";
+    const typoItems = getCodeCompletions(typoSrc, typoSrc.length);
+    assert.equal(typoItems[0]?.label, "toFixed");
+  });
+
+  it("covers high-frequency Map/Set, static APIs, Array/String methods, keywords, utility types, and `while`", () => {
+    const mapSrc = "const cache = new Map<string, number>();\ncache.";
+    assert.equal(getCodeCompletions(`${mapSrc}ge`, `${mapSrc}ge`.length)[0]?.label, "get");
+    assert.equal(getCodeCompletions(`${mapSrc}ha`, `${mapSrc}ha`.length)[0]?.label, "has");
+    assert.equal(getCodeCompletions(`${mapSrc}si`, `${mapSrc}si`.length)[0]?.label, "size");
+
+    assert.equal(getCodeCompletions("Object.fr", "Object.fr".length)[0]?.label, "freeze");
+    assert.equal(getCodeCompletions("Date.no", "Date.no".length)[0]?.label, "now");
+    assert.equal(getCodeCompletions("Promise.allS", "Promise.allS".length)[0]?.label, "allSettled");
+
+    const arrSrc = "function g(arr: string[]) { return arr.toSo";
+    assert.equal(getCodeCompletions(arrSrc, arrSrc.length)[0]?.label, "toSorted");
+    const flatSrc = "function g(arr: string[]) { return arr.flatM";
+    assert.equal(getCodeCompletions(flatSrc, flatSrc.length)[0]?.label, "flatMap");
+
+    const strSrc = "function h(s: string) { return s.padSt";
+    assert.equal(getCodeCompletions(strSrc, strSrc.length)[0]?.label, "padStart");
+    const repSrc = "function h(s: string) { return s.replaceA";
+    assert.equal(getCodeCompletions(repSrc, repSrc.length)[0]?.label, "replaceAll");
+
+    assert.equal(getCodeCompletions("typ", 3)[0]?.label, "type");
+    assert.equal(getCodeCompletions("type K = keyo", "type K = keyo".length)[0]?.label, "keyof");
+    assert.equal(getCodeCompletions("if (e inst", "if (e inst".length)[0]?.label, "instanceof");
+    assert.equal(getCodeCompletions("for (;;) { contin", "for (;;) { contin".length)[0]?.label, "continue");
+
+    assert.equal(getCodeCompletions("type A = ReadonlyAr", "type A = ReadonlyAr".length)[0]?.label, "ReadonlyArray");
+    assert.equal(getCodeCompletions("type R = ReturnT", "type R = ReturnT".length)[0]?.label, "ReturnType");
+    assert.equal(getCodeCompletions("type E = Excl", "type E = Excl".length)[0]?.label, "Exclude");
+
+    const whileItems = getCodeCompletions("whil", 4);
+    assert.equal(whileItems[0]?.label, "while");
+    assert.equal(whileItems[0]?.kind, "snippet");
+  });
+
+  it("ranks case-exact prefix matches first for globals like `string`/`String` and `Number`", () => {
+    assert.equal(getCodeCompletions("const x: str", "const x: str".length)[0]?.label, "string");
+    assert.equal(getCodeCompletions("const x = Str", "const x = Str".length)[0]?.label, "String");
+    assert.equal(getCodeCompletions("const n = Num", "const n = Num".length)[0]?.label, "Number");
+  });
 });

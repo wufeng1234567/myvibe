@@ -20,6 +20,7 @@
     "src/renderer/src/utils/codeCommentToggle.ts",
     "src/renderer/src/utils/codeEditHistory.ts",
     "src/renderer/src/utils/codeIndentFormatter.ts",
+    "src/renderer/src/utils/codeCompletionCatalog.ts",
     "src/renderer/src/utils/codeCompletionEngine.ts",
     "src/renderer/src/utils/bracketMatcher.ts",
     "src/renderer/src/utils/editorFontSize.ts",
