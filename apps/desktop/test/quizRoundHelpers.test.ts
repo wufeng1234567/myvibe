@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import type { QuizAnswerOutcome, QuizQuestion } from "@myvibe/core";
 import {
   buildMistakesMarkdown,
+  findNextUnansweredIndex,
   formatElapsed,
   isQuestionAnswered,
   matchesKeyword,
-  optionStateClass
+  optionStateClass,
+  stepMatchingIndex
 } from "../src/renderer/src/components/quiz/quizRoundHelpers.js";
 import { collectMistakeItems } from "../src/renderer/src/components/quiz/quizIOActions.js";
 
@@ -109,5 +111,22 @@ describe("quizRoundHelpers", () => {
     const md = buildMistakesMarkdown("软测", "test.docx", items);
     assert.match(md, /# 刷题错题复盘：软测/);
     assert.match(md, /正确答案 \/ 参考答案.*B/);
+  });
+
+  it("steps through matched indices during keyword search and finds next unanswered question", () => {
+    assert.equal(stepMatchingIndex([2, 5, 8], 0, 1, 10), 2);
+    assert.equal(stepMatchingIndex([2, 5, 8], 2, 1, 10), 5);
+    assert.equal(stepMatchingIndex([2, 5, 8], 5, -1, 10), 2);
+    assert.equal(stepMatchingIndex([2, 5, 8], 8, 1, 10), 10);
+
+    const status: Record<string, string> = {
+      a: "correct",
+      b: "pending",
+      c: "todo",
+      d: "wrong"
+    };
+    const queue = ["a", "b", "c", "d"];
+    assert.equal(findNextUnansweredIndex(queue, 0, (id) => status[id] ?? "todo"), 2);
+    assert.equal(findNextUnansweredIndex(queue, 2, (id) => status[id] ?? "todo"), -1);
   });
 });

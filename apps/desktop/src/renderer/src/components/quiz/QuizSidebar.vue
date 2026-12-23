@@ -27,7 +27,7 @@
         >
           <span class="quiz-bank-name">{{ b.name }}</span>
           <span class="quiz-bank-meta">{{ b.questionCount }} 题 · 已答 {{ b.answered }} · 正确率 {{ b.accuracy }}%</span>
-          <span v-if="b.sourceFile" class="quiz-bank-file" :title="b.sourceFile">{{ b.sourceFile }}</span>
+          <span v-if="b.sourceFile" class="quiz-bank-file" :title="b.sourceFile">{{ sourceBaseName(b.sourceFile) }}</span>
           <span class="quiz-bank-bar"><i :style="{ width: `${b.questionCount ? (b.answered / b.questionCount) * 100 : 0}%` }" /></span>
         </button>
         <button type="button" class="quiz-bank-del" title="删除题库" @click.stop="emit('remove', b)">×</button>
@@ -47,4 +47,8 @@ const emit = defineEmits<{
   (e: "open-import"): void;
   (e: "import-sample"): void;
 }>();
+
+function sourceBaseName(raw: string): string {
+  return raw.split(/[\\/]/).pop() || raw;
+}
 </script>

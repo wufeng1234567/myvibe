@@ -16,7 +16,8 @@ import { downloadQuizJson } from "./quizTemplates.js";
 import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js";
 import {
   buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
-  formatElapsed, formatLastAnsweredAt, isQuestionAnswered, matchesKeyword
+  findNextUnansweredIndex, formatElapsed, formatLastAnsweredAt, isQuestionAnswered,
+  matchesKeyword, stepMatchingIndex
 } from "./quizRoundHelpers.js";
 import { useQuizKeyboard } from "./useQuizKeyboard.js";
 import { saveMistakesToPitfallNote } from "./quizMistakeNote.js";
@@ -75,12 +76,15 @@ export function useQuizController(notify: NotifyFn) {
   const displayKeysFor = (q: QuizQuestion) => optionKeys.value[q.id] ?? q.options.map((o) => o.key);
   const isFavorite = (qid: string) => favoriteIds.value.includes(qid);
 
+  const matchedEntries = computed(() =>
+    roundQuestions.value.map((q, i) => ({ q, i })).filter(({ q }) => matchesKeyword(q, keyword.value))
+  );
   const visibleEntries = computed(() => {
-    const kw = keyword.value;
-    const entries = roundQuestions.value.map((q, i) => ({ q, i })).filter(({ q }) => matchesKeyword(q, kw));
+    const entries = matchedEntries.value;
     if (viewMode.value === "waterfall") return entries;
     const cur = entries.find((e) => e.i === cursor.value);
-    return cur ? [cur] : [];
+    if (cur) return [cur];
+    return keyword.value.trim() && entries.length > 0 ? [entries[0]] : [];
   });
 
   const isPendingQuestion = (id: string) => (questionById.value.get(id)?.answer.length ?? 0) === 0;
@@ -539,15 +543,51 @@ export function useQuizController(notify: NotifyFn) {
     await beginRound(false);
   }
 
-  function nextQuestion(): void { if (cursor.value < queue.value.length) cursor.value += 1; persistSnapshot(); }
-  function prevQuestion(): void { cursor.value = Math.max(0, cursor.value - 1); persistSnapshot(); }
+  function scrollCardIntoView(index: number): void {
+    if (viewMode.value === "waterfall" && index >= 0 && index < queue.value.length && typeof document !== "undefined") {
+      document.getElementById(`quiz-q-${queue.value[index]}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+  function nextQuestion(): void {
+    if (keyword.value.trim()) {
+      const indices = matchedEntries.value.map((e) => e.i);
+      if (indices.length === 0) return;
+      cursor.value = stepMatchingIndex(indices, cursor.value, 1, queue.value.length);
+    } else if (cursor.value < queue.value.length) {
+      cursor.value += 1;
+    }
+    persistSnapshot();
+    scrollCardIntoView(cursor.value);
+  }
+  function prevQuestion(): void {
+    if (keyword.value.trim()) {
+      const indices = matchedEntries.value.map((e) => e.i);
+      if (indices.length === 0) return;
+      cursor.value = stepMatchingIndex(indices, cursor.value, -1, queue.value.length);
+    } else {
+      cursor.value = Math.max(0, cursor.value - 1);
+    }
+    persistSnapshot();
+    scrollCardIntoView(cursor.value);
+  }
   function jumpToQuestion(index: number): void {
     if (index < 0 || index >= queue.value.length) return;
     cursor.value = index;
     persistSnapshot();
-    if (viewMode.value === "waterfall" && typeof document !== "undefined") {
-      document.getElementById(`quiz-q-${queue.value[index]}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+    scrollCardIntoView(index);
+  }
+  function jumpNextUnanswered(statusOf: (qid: string) => string): void {
+    const nextIdx = findNextUnansweredIndex(queue.value, cursor.value, statusOf);
+    if (nextIdx >= 0) jumpToQuestion(nextIdx);
+    else notify("本轮没有待作答的题了");
+  }
+  async function clearAllFilters(): Promise<void> {
+    keyword.value = "";
+    tagFilter.value = "";
+    untouchedOnly.value = false;
+    favoriteOnly.value = false;
+    await persistSettings({ selectedTypes: [] } as SettingsPatch);
+    await beginRound(false);
   }
 
   useQuizKeyboard({
@@ -590,6 +630,7 @@ export function useQuizController(notify: NotifyFn) {
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
-    saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress, nextQuestion, prevQuestion, jumpToQuestion
+    saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
+    nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
   };
 }

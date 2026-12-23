@@ -47,6 +47,9 @@
 .quiz-menu-item.is-danger:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger-text); }
 .quiz-menu-divider { height: 1px; background: var(--border); margin: 4px 2px; }
 .quiz-stale-hint { font-size: 11px; color: var(--text-2); background: var(--bg-subtle); border-radius: 4px; padding: 3px 7px; white-space: nowrap; }
+.quiz-wrong-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--danger-text); background: var(--danger-bg); border: 1px solid var(--danger-border); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.quiz-wrong-pill-exit { border: none; background: transparent; color: inherit; font-size: 13px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.quiz-filter-clear { margin-left: auto; }
 .quiz-view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg-subtle); flex-shrink: 0; }
 .quiz-view-btn { border: none; background: transparent; font-size: 12px; padding: 4px 9px; cursor: pointer; color: var(--text-2); white-space: nowrap; }
 .quiz-view-btn:hover { color: var(--text-1); background: var(--bg-hover); }
@@ -156,7 +159,10 @@
 .quiz-main-empty { padding-top: 80px; text-align: center; display: flex; flex-direction: column; align-items: center; }
 
 .quiz-answer-sheet { flex: 0 0 var(--quiz-sheet-width, var(--quiz-sheet-default-width)); width: var(--quiz-sheet-width, var(--quiz-sheet-default-width)); border-left: 1px solid var(--border); background: var(--bg-sidebar); color: var(--text-1); padding: 16px 12px; overflow: auto; }
-.quiz-sheet-head { display: flex; align-items: baseline; justify-content: space-between; }
+.quiz-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.quiz-sheet-head-right { display: inline-flex; align-items: center; gap: 6px; }
+.quiz-sheet-jump-btn { border: none; background: transparent; color: var(--btn-ink); font-size: 11px; font-weight: 600; cursor: pointer; padding: 1px 4px; border-radius: 4px; }
+.quiz-sheet-jump-btn:hover { background: var(--bg-hover); }
 .quiz-sheet-title { font-size: 14px; font-weight: 700; }
 .quiz-sheet-count, .quiz-sheet-record, .quiz-sheet-help { font-size: 11px; color: var(--text-2); }
 .quiz-sheet-record { line-height: 1.6; margin: 6px 0 2px; }

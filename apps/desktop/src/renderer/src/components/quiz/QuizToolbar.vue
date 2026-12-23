@@ -37,6 +37,10 @@
             <button type="button" class="btn btn-sm quiz-pop-full" :class="{ 'is-active-btn': wrongOnlyActive }" :disabled="wrongCount === 0" @click="onBeginRound(true)">只刷错题 ({{ wrongCount }})</button>
           </div>
         </div>
+        <span v-if="wrongOnlyActive" class="quiz-wrong-pill">
+          错题专练
+          <button type="button" class="quiz-wrong-pill-exit" title="退出错题专练并重新抽题" @click="onBeginRound(false)">×</button>
+        </span>
         <span v-if="roundNotice" class="quiz-stale-hint" title="旧快照题量与当前设置不同，重新抽题可应用新题量">{{ roundNotice }}</span>
       </div>
 
@@ -86,6 +90,7 @@
         <button v-if="keyword" type="button" class="quiz-search-clear" aria-label="清空搜索" @click="keywordModel = ''">×</button>
       </div>
       <span v-if="keyword.trim()" class="quiz-search-hint">本轮命中 {{ matchedCount }} / {{ queueCount }} 题</span>
+      <button v-if="activeFilterCount > 0" type="button" class="btn btn-sm quiz-filter-clear" @click="emit('clear-filters')">清空筛选</button>
     </div>
   </div>
 </template>
@@ -128,6 +133,7 @@ const emit = defineEmits<{
   (e: "set-tag", tag: string): void;
   (e: "toggle-untouched"): void;
   (e: "toggle-favorite"): void;
+  (e: "clear-filters"): void;
   (e: "update:keyword", value: string): void;
   (e: "shuffle-questions-change", value: boolean): void;
   (e: "shuffle-options-change", value: boolean): void;

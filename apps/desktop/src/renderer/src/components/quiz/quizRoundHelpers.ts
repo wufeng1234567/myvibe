@@ -189,3 +189,38 @@ export function userAnswerDisplay(
   if (q.type === "short" || q.type === "fill") return fillValues.filter((v) => v.trim()).join(" ｜ ");
   return selectedKeys.map((k) => optionDisplayLabel(displayKeys, k)).join("、");
 }
+
+/** 逐题/筛选模式下按匹配下标序列前后步进 */
+export function stepMatchingIndex(
+  matchedIndices: readonly number[],
+  current: number,
+  direction: -1 | 1,
+  queueLength: number
+): number {
+  if (matchedIndices.length === 0) return current;
+  const pos = matchedIndices.indexOf(current);
+  if (direction === -1) {
+    if (pos > 0) return matchedIndices[pos - 1];
+    const before = matchedIndices.filter((i) => i < current);
+    return before.length > 0 ? before[before.length - 1] : matchedIndices[0];
+  }
+  if (pos >= 0 && pos < matchedIndices.length - 1) return matchedIndices[pos + 1];
+  const after = matchedIndices.filter((i) => i > current);
+  if (after.length > 0) return after[0];
+  return pos === matchedIndices.length - 1 ? queueLength : matchedIndices[0];
+}
+
+/** 从当前题之后环形查找下一道待作答题（跳过已完成与待补答案题），找不到返回 -1 */
+export function findNextUnansweredIndex(
+  queue: readonly string[],
+  cursor: number,
+  statusOf: (qid: string) => string
+): number {
+  const n = queue.length;
+  if (n <= 1) return -1;
+  for (let offset = 1; offset < n; offset += 1) {
+    const idx = (cursor + offset) % n;
+    if (statusOf(queue[idx]) === "todo") return idx;
+  }
+  return -1;
+}

@@ -68,6 +68,7 @@
           @set-tag="setTagFilter"
           @toggle-untouched="toggleUntouchedFilter"
           @toggle-favorite="toggleFavoriteFilter"
+          @clear-filters="clearAllFilters"
           @update:keyword="keyword = $event"
           @shuffle-questions-change="onShuffleQuestionsModel"
           @shuffle-options-change="onShuffleOptionsModel"
@@ -171,6 +172,7 @@
       :last-answered-text="lastAnsweredText"
       :status-of="statusOf"
       @jump="jumpToQuestion"
+      @next-unanswered="jumpNextUnanswered(statusOf)"
     />
 
     <QuizImportModal
@@ -220,7 +222,8 @@ const {
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
-  saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress, nextQuestion, jumpToQuestion
+  saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
+  nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
 } = useQuizController((msg, isError) => emit("notify", msg, isError));
 
 const sourceFileBase = computed(() => (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "");
@@ -248,11 +251,7 @@ function shortSubmittedIdsHas(qid: string): boolean {
 }
 
 async function resetFiltersAndDraw(): Promise<void> {
-  keyword.value = "";
-  tagFilter.value = "";
-  untouchedOnly.value = false;
-  favoriteOnly.value = false;
-  await beginRound(false);
+  await clearAllFilters();
 }
 
 onMounted(() => { void init(); });

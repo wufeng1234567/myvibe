@@ -51,8 +51,8 @@ export function useQuizKeyboard(ctx: QuizKeyboardContext): void {
       return;
     }
     let idx = -1;
-    if (/^[1-4]$/.test(e.key)) idx = Number(e.key) - 1;
-    else if (/^[a-dA-D]$/.test(e.key)) idx = e.key.toUpperCase().charCodeAt(0) - 65;
+    if (/^[1-8]$/.test(e.key)) idx = Number(e.key) - 1;
+    else if (/^[a-hA-H]$/.test(e.key)) idx = e.key.toUpperCase().charCodeAt(0) - 65;
     const keys = ctx.displayKeys(q);
     if (idx >= 0 && idx < keys.length && q.type !== "fill" && q.type !== "short") {
       e.preventDefault();

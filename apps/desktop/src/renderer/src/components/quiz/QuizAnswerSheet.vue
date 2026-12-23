@@ -2,7 +2,10 @@
   <aside class="quiz-answer-sheet" aria-label="答题卡">
     <div class="quiz-sheet-head">
       <span class="quiz-sheet-title">答题卡</span>
-      <span class="quiz-sheet-count">{{ progress?.answered ?? 0 }}/{{ totalBankCount }}</span>
+      <div class="quiz-sheet-head-right">
+        <button v-if="hasUnanswered" type="button" class="quiz-sheet-jump-btn" title="跳到下一道未作答题" @click="emit('next-unanswered')">下一未答 →</button>
+        <span class="quiz-sheet-count">{{ progress?.answered ?? 0 }}/{{ totalBankCount }}</span>
+      </div>
     </div>
     <div class="quiz-sheet-record">
       <div>已刷 {{ progress?.answered ?? 0 }} · 未刷 {{ progress?.untouched ?? 0 }}</div>
@@ -38,7 +41,7 @@
         </div>
       </section>
     </div>
-    <div class="quiz-sheet-help">点题号跳转 · 快捷键 ←/→ 切题、A-D 选项、Enter 提交</div>
+    <div class="quiz-sheet-help">点题号跳转 · 快捷键 ←/→ 切题、A-H 选项、Enter 提交</div>
   </aside>
 </template>
 
@@ -59,8 +62,14 @@ const props = defineProps<{
 const hasPending = computed(() =>
   props.groups.some((g) => g.items.some((it) => props.statusOf(it.qid) === "pending"))
 );
+const hasUnanswered = computed(() =>
+  props.groups.some((g) => g.items.some((it) => props.statusOf(it.qid) === "todo"))
+);
 
-const emit = defineEmits<{ (e: "jump", index: number): void }>();
+const emit = defineEmits<{
+  (e: "jump", index: number): void;
+  (e: "next-unanswered"): void;
+}>();
 
 function cellTitle(index: number, qid: string): string {
   return `第 ${index + 1} 题`;
