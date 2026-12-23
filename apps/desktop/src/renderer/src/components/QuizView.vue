@@ -74,6 +74,7 @@
           @begin-round="beginRound"
           @submit-exam="submitExam"
           @export-mistakes="exportMistakes('bank')"
+          @export-bank="exportBankJson"
           @open-import="importModalOpen = true"
           @clear-progress="clearProgress"
         />
@@ -179,6 +180,7 @@
       :receipt="importReceipt"
       :error="importError"
       @close="importModalOpen = false"
+      @clear-feedback="clearImportFeedback"
       @submit="handleImportRequest"
     />
     <QuizEditQuestionModal
@@ -186,6 +188,7 @@
       :busy="savingEdit"
       @close="editingQuestion = null"
       @save="saveEditedQuestion"
+      @delete="deleteQuestion"
     />
   </div>
 </template>
@@ -216,7 +219,7 @@ const {
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
-  saveEditedQuestion, handleImportRequest, exportMistakes, clearProgress, nextQuestion, jumpToQuestion
+  saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress, nextQuestion, jumpToQuestion
 } = useQuizController((msg, isError) => emit("notify", msg, isError));
 
 const sourceFileBase = computed(() => (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "");

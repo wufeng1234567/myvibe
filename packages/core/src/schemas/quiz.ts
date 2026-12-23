@@ -219,3 +219,34 @@ export interface QuizFavoriteToggleResult {
   questionId: string;
   favorite: boolean;
 }
+
+/** 单题删除结果 */
+export interface QuizDeleteQuestionResult {
+  deleted: boolean;
+  questionCount: number;
+}
+
+/** 导出可分享题库 JSON 的结果 */
+export interface QuizExportBankResult {
+  filename: string;
+  data: {
+    name: string;
+    description: string;
+    sourceFile: string;
+    tags: string[];
+    questions: Array<{
+      id: string;
+      type: QuizQuestionType;
+      stem: string;
+      options: QuizOption[];
+      answer: string[];
+      fillBlanks?: number;
+      explanation: string;
+      images: string[];
+      source: string;
+      tags: string[];
+    }>;
+  };
+  imageCount: number;
+  warnings: string[];
+}

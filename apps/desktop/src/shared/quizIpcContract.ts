@@ -7,6 +7,8 @@ import type {
   QuizBankDetail,
   QuizBankProgressSummary,
   QuizBankSummary,
+  QuizDeleteQuestionResult,
+  QuizExportBankResult,
   QuizFavoriteToggleResult,
   QuizImportResult,
   QuizQuestion,
@@ -24,6 +26,8 @@ export const QUIZ_IPC_CHANNELS = {
   QUIZ_IMPORT_BANK: "quiz:importBank",
   QUIZ_APPEND_QUESTIONS: "quiz:appendQuestions",
   QUIZ_UPDATE_QUESTION: "quiz:updateQuestion",
+  QUIZ_DELETE_QUESTION: "quiz:deleteQuestion",
+  QUIZ_EXPORT_BANK: "quiz:exportBank",
   QUIZ_START_ROUND: "quiz:startRound",
   QUIZ_SUBMIT_ANSWER: "quiz:submitAnswer",
   QUIZ_SUBMIT_SHORT_ANSWER: "quiz:submitShortAnswer",
@@ -60,6 +64,7 @@ export interface QuizImportBankIpcPayload {
   sourceFile?: string;
   tags?: string[];
   replace?: boolean;
+  allowMissingAnswer?: boolean;
   questions: unknown[];
 }
 
@@ -71,12 +76,20 @@ export interface QuizIpcContract {
     result: QuizImportResult;
   };
   [QUIZ_IPC_CHANNELS.QUIZ_APPEND_QUESTIONS]: {
-    args: [payload: { bankId: string; questions: unknown[] }];
+    args: [payload: { bankId: string; questions: unknown[]; allowMissingAnswer?: boolean }];
     result: QuizImportResult;
   };
   [QUIZ_IPC_CHANNELS.QUIZ_UPDATE_QUESTION]: {
     args: [payload: { bankId: string; questionId: string; patch: QuizQuestionPatch }];
     result: QuizQuestion;
+  };
+  [QUIZ_IPC_CHANNELS.QUIZ_DELETE_QUESTION]: {
+    args: [payload: { bankId: string; questionId: string }];
+    result: QuizDeleteQuestionResult;
+  };
+  [QUIZ_IPC_CHANNELS.QUIZ_EXPORT_BANK]: {
+    args: [payload: { bankId: string; embedImages?: boolean }];
+    result: QuizExportBankResult;
   };
   [QUIZ_IPC_CHANNELS.QUIZ_START_ROUND]: { args: [payload: QuizStartRoundIpcPayload]; result: QuizRound };
   [QUIZ_IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]: {

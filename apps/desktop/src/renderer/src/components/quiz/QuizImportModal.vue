@@ -42,13 +42,22 @@
           </label>
         </template>
 
-        <div class="quiz-json-box">
+        <div
+          class="quiz-json-box"
+          :class="{ 'is-dragover': dragOver }"
+          @dragover.prevent="dragOver = true"
+          @dragleave.prevent="dragOver = false"
+          @drop.prevent="onDropFile"
+        >
           <div class="quiz-json-toolbar">
-            <span class="quiz-field-label">题目 JSON（支持题目数组或含 name/questions 的题库对象）</span>
+            <span class="quiz-field-label">题目 JSON（支持粘贴或拖拽 .json 文件到此处）</span>
             <input ref="fileInputRef" type="file" accept=".json,application/json" class="quiz-hidden-input" @change="onFileChange" />
             <button type="button" class="btn btn-sm" @click="fileInputRef?.click()">选择本地 .json 文件</button>
           </div>
           <textarea v-model="rawText" class="quiz-textarea" rows="9" placeholder='粘贴 JSON，例如 [{"type":"single","stem":"...","options":["A. ...","B. ..."],"answer":"A"}]'></textarea>
+          <label class="quiz-check quiz-replace-check">
+            <input v-model="allowMissingAnswer" type="checkbox" /> 允许无答案题目入库（标记为待补答案）
+          </label>
           <div class="quiz-json-hint" :class="{ 'is-err': previewError }">{{ previewError || previewText }}</div>
         </div>
 
@@ -91,6 +100,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "close"): void;
+  (e: "clear-feedback"): void;
   (e: "submit", req: ImportModalRequest): void;
 }>();
 
@@ -100,15 +110,18 @@ const bankIdInput = ref("");
 const description = ref("");
 const tagsText = ref("");
 const replace = ref(false);
+const allowMissingAnswer = ref(false);
 const rawText = ref("");
 const fileName = ref("");
 const copied = ref(false);
+const dragOver = ref(false);
 const localError = ref("");
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
 watch(() => props.visible, (v) => {
-  if (v) { copied.value = false; localError.value = ""; }
+  if (v) { copied.value = false; localError.value = ""; dragOver.value = false; emit("clear-feedback"); }
 });
+watch(tab, () => { localError.value = ""; emit("clear-feedback"); });
 
 const parsedInfo = computed(() => {
   if (!rawText.value.trim()) return { count: 0, err: "" };
@@ -136,15 +149,30 @@ function fillTemplate() {
   localError.value = "";
 }
 
+async function loadJsonFile(file: File) {
+  rawText.value = await file.text();
+  fileName.value = file.name;
+  localError.value = "";
+  if (tab.value === "import" && (!name.value || name.value === "我的题库")) name.value = file.name.replace(/\.json$/i, "");
+}
+
 async function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
-  rawText.value = await file.text();
-  fileName.value = file.name;
-  localError.value = "";
-  if (tab.value === "import" && (!name.value || name.value === "我的题库")) name.value = file.name.replace(/\.json$/i, "");
+  await loadJsonFile(file);
+}
+
+async function onDropFile(e: DragEvent) {
+  dragOver.value = false;
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  if (!/\.json$/i.test(file.name) && file.type && !file.type.includes("json") && !file.type.startsWith("text/")) {
+    localError.value = "请拖入 .json 题库文件";
+    return;
+  }
+  await loadJsonFile(file);
 }
 
 function submitJson() {
@@ -153,7 +181,7 @@ function submitJson() {
     const data = parseQuizImportText(rawText.value, name.value);
     if (tab.value === "append") {
       if (!props.currentBankId) throw new Error("请先选择题库");
-      emit("submit", { kind: "append", bankId: props.currentBankId, questions: data.questions });
+      emit("submit", { kind: "append", bankId: props.currentBankId, allowMissingAnswer: allowMissingAnswer.value, questions: data.questions });
       return;
     }
     const tags = tagsText.value.split(/[,，、\s]+/).map((t) => t.trim()).filter(Boolean);
@@ -165,6 +193,7 @@ function submitJson() {
       sourceFile: fileName.value || data.sourceFile,
       tags: tags.length ? tags : data.tags,
       replace: replace.value,
+      allowMissingAnswer: allowMissingAnswer.value,
       questions: data.questions
     });
   } catch (err) {

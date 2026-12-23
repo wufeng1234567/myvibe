@@ -5,6 +5,8 @@
 import type {
   QuizAnswerOutcome,
   QuizBankProgressSummary,
+  QuizDeleteQuestionResult,
+  QuizExportBankResult,
   QuizImportResult,
   QuizQuestion,
   QuizSessionSnapshot,
@@ -25,9 +27,14 @@ export interface QuizBridgeExtras {
     sourceFile?: string;
     tags?: string[];
     replace?: boolean;
+    allowMissingAnswer?: boolean;
     questions: unknown[];
   }): Promise<QuizImportResult>;
-  appendQuizQuestions(payload: { bankId: string; questions: unknown[] }): Promise<QuizImportResult>;
+  appendQuizQuestions(payload: {
+    bankId: string;
+    questions: unknown[];
+    allowMissingAnswer?: boolean;
+  }): Promise<QuizImportResult>;
   updateQuizQuestion(payload: {
     bankId: string;
     questionId: string;
@@ -40,6 +47,8 @@ export interface QuizBridgeExtras {
       source?: string;
     };
   }): Promise<QuizQuestion>;
+  deleteQuizQuestion(payload: { bankId: string; questionId: string }): Promise<QuizDeleteQuestionResult>;
+  exportQuizBank(payload: { bankId: string; embedImages?: boolean }): Promise<QuizExportBankResult>;
 }
 
 export type SnapshotExtras = {

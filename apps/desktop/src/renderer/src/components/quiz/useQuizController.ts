@@ -11,7 +11,8 @@ import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { shuffleOptionKeys } from "../quizViewHelpers.js";
 import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from "./quizBridge.js";
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
-import { openBankById, refreshBankProgress, removeBankById, runImportAction, submitQuestionPatch, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
+import { openBankById, refreshBankProgress, removeBankById, runImportAction, submitQuestionPatch, deleteQuestionAction, exportBankJsonAction, syncOptionKeysAfterEdit, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
+import { downloadQuizJson } from "./quizTemplates.js";
 import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js";
 import {
   buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
@@ -397,16 +398,78 @@ export function useQuizController(notify: NotifyFn) {
   async function saveEditedQuestion(patch: Record<string, unknown>): Promise<void> {
     if (!detail.value || !editingQuestion.value || savingEdit.value) return;
     savingEdit.value = true;
+    const bankId = detail.value.meta.id;
     try {
-      const updated = await submitQuestionPatch(detail.value.meta.id, editingQuestion.value.id, patch);
+      const updated = await submitQuestionPatch(bankId, editingQuestion.value.id, patch);
+      if (detail.value?.meta.id !== bankId) return;
       detail.value = { ...detail.value, questions: detail.value.questions.map((q) => (q.id === updated.id ? updated : q)) };
+      const syncedKeys = syncOptionKeysAfterEdit(optionKeys.value[updated.id], updated.options.map((o) => o.key));
+      optionKeys.value = { ...optionKeys.value, [updated.id]: syncedKeys };
+      // 修正题干/选项/答案后清掉本轮旧判分结果，便于立刻重判
+      if (outcomes.value[updated.id]) {
+        const nextOut = { ...outcomes.value };
+        delete nextOut[updated.id];
+        outcomes.value = nextOut;
+      }
       editingQuestion.value = null;
-      notify("题目已更新");
+      persistSnapshot();
+      notify("题目已更新，可重新作答判分");
     } catch (err) {
       notify(`保存题目失败：${errText(err)}`, true);
     } finally {
       savingEdit.value = false;
     }
+  }
+
+  async function deleteQuestion(q: QuizQuestion): Promise<void> {
+    if (!detail.value || savingEdit.value) return;
+    if (typeof window.confirm === "function" && !window.confirm("确认从题库永久删除这道题？")) return;
+    savingEdit.value = true;
+    const bankId = detail.value.meta.id;
+    try {
+      const res = await deleteQuestionAction(bankId, q.id);
+      if (detail.value?.meta.id !== bankId) return;
+      detail.value = {
+        ...detail.value,
+        meta: { ...detail.value.meta, questionCount: res.questionCount },
+        questions: detail.value.questions.filter((item) => item.id !== q.id)
+      };
+      queue.value = queue.value.filter((id) => id !== q.id);
+      shortSubmittedIds.value = shortSubmittedIds.value.filter((id) => id !== q.id);
+      const nextAns = { ...answers.value }; delete nextAns[q.id]; answers.value = nextAns;
+      const nextOut = { ...outcomes.value }; delete nextOut[q.id]; outcomes.value = nextOut;
+      const nextOpt = { ...optionKeys.value }; delete nextOpt[q.id]; optionKeys.value = nextOpt;
+      const nextFill: Record<string, string> = {};
+      for (const [k, v] of Object.entries(fillAnswers.value)) if (k !== q.id && !k.startsWith(`${q.id}#`)) nextFill[k] = v;
+      fillAnswers.value = nextFill;
+      cursor.value = queue.value.length > 0 ? Math.min(cursor.value, queue.value.length - 1) : 0;
+      editingQuestion.value = null;
+      await refreshProgressOnly(bankId);
+      persistSnapshot();
+      notify("题目已删除");
+    } catch (err) {
+      notify(`删除题目失败：${errText(err)}`, true);
+    } finally {
+      savingEdit.value = false;
+    }
+  }
+
+  async function exportBankJson(): Promise<void> {
+    if (!detail.value) return;
+    try {
+      const res = await exportBankJsonAction(detail.value.meta.id);
+      downloadQuizJson(res.filename, res.data);
+      const imgHint = res.imageCount > 0 ? `（含 ${res.imageCount} 张内嵌图片）` : "";
+      const warnHint = res.warnings.length > 0 ? `，跳过 ${res.warnings.length} 张异常图片` : "";
+      notify(`已导出 ${res.filename}${imgHint}${warnHint}`);
+    } catch (err) {
+      notify(`导出题库失败：${errText(err)}`, true);
+    }
+  }
+
+  function clearImportFeedback(): void {
+    importReceipt.value = null;
+    importError.value = "";
   }
 
   async function handleImportRequest(req: ImportModalRequest): Promise<void> {
@@ -495,6 +558,6 @@ export function useQuizController(notify: NotifyFn) {
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
-    saveEditedQuestion, handleImportRequest, exportMistakes, clearProgress, nextQuestion, prevQuestion, jumpToQuestion
+    saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress, nextQuestion, prevQuestion, jumpToQuestion
   };
 }

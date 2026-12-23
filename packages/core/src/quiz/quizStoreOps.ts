@@ -5,11 +5,14 @@
  * - appendQuizQuestions：增量追加题目（保留已有进度与既有题目，指纹去重）
  * - toggleQuizFavorite：收藏星标切换（与作答进度解耦）
  */
+import fs from "node:fs";
 import {
   QUIZ_BANK_ID_RE,
   QuizQuestionSchema,
   type QuizAnswerOutcome,
   type QuizBankMeta,
+  type QuizDeleteQuestionResult,
+  type QuizExportBankResult,
   type QuizFavoriteToggleResult,
   type QuizImportIssue,
   type QuizImportResult,
@@ -26,11 +29,15 @@ import {
   stripQuizQuestionNumber
 } from "./quizNormalize.js";
 import {
+  clearQuizSessionSnapshot,
+  getQuizAssetPath,
   getQuizBankDetail,
+  getQuizSessionSnapshot,
   loadProgress,
   materializeQuizImages,
   readBankIndex,
   saveProgress,
+  saveQuizSessionSnapshot,
   summarize,
   writeBankFile,
   writeBankIndex
@@ -266,4 +273,160 @@ export function toggleQuizFavorite(
   progressAll[payload.bankId] = bankProgress;
   saveProgress(root, progressAll);
   return { bankId: payload.bankId, questionId: payload.questionId, favorite: nextFavorite };
+}
+
+/**
+ * 删除题库中的单道题目，并同步清理该题的进度与当前刷题现场快照（保留其余题目与进度）。
+ */
+export function deleteQuizQuestion(
+  root: string,
+  payload: { bankId: string; questionId: string }
+): QuizDeleteQuestionResult {
+  const bankId = String(payload?.bankId ?? "");
+  if (!QUIZ_BANK_ID_RE.test(bankId)) throw new Error(`bankId 不合法：${bankId}`);
+  const detail = getQuizBankDetail(root, bankId);
+  if (!detail) throw new Error(`未找到题库：${bankId}`);
+  const questionId = String(payload?.questionId ?? "");
+  const questions = detail.questions.filter((q) => q.id !== questionId);
+  if (questions.length === detail.questions.length) {
+    throw new Error(`未找到题目：${questionId}`);
+  }
+
+  const meta: QuizBankMeta = {
+    ...detail.meta,
+    questionCount: questions.length,
+    updatedAt: new Date().toISOString()
+  };
+  writeBankFile(root, meta, questions);
+  syncBankMeta(root, meta);
+
+  const progressAll = loadProgress(root);
+  if (progressAll[bankId]?.[questionId]) {
+    delete progressAll[bankId][questionId];
+    if (Object.keys(progressAll[bankId]).length === 0) delete progressAll[bankId];
+    saveProgress(root, progressAll);
+  }
+
+  const snap = getQuizSessionSnapshot(root, bankId);
+  if (snap) {
+    const nextIds = snap.questionIds.filter((id) => id !== questionId);
+    if (nextIds.length === 0) {
+      clearQuizSessionSnapshot(root, bankId);
+    } else {
+      const nextOpt = { ...snap.optionKeys }; delete nextOpt[questionId];
+      const nextAns = { ...snap.answers }; delete nextAns[questionId];
+      const nextOut = { ...snap.outcomes }; delete nextOut[questionId];
+      const nextFill: Record<string, string> = {};
+      for (const [k, v] of Object.entries(snap.fillAnswers)) {
+        if (k === questionId || k.startsWith(`${questionId}#`)) continue;
+        nextFill[k] = v;
+      }
+      const nextShort = Array.isArray(snap.shortSubmittedIds)
+        ? snap.shortSubmittedIds.filter((id) => id !== questionId)
+        : undefined;
+      saveQuizSessionSnapshot(root, {
+        ...snap,
+        questionIds: nextIds,
+        optionKeys: nextOpt,
+        answers: nextAns,
+        fillAnswers: nextFill,
+        outcomes: nextOut,
+        ...(nextShort ? { shortSubmittedIds: nextShort } : {}),
+        cursor: Math.max(0, Math.min(snap.cursor, nextIds.length - 1))
+      });
+    }
+  }
+  return { deleted: true, questionCount: questions.length };
+}
+
+const MAX_EXPORT_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function inlineQuizImage(
+  root: string,
+  relPath: string,
+  warnings: string[],
+  cache: Map<string, string>
+): { value: string; embedded: boolean } {
+  if (!relPath || relPath.startsWith("data:")) return { value: relPath, embedded: false };
+  const cached = cache.get(relPath);
+  if (cached) return { value: cached, embedded: true };
+  const asset = getQuizAssetPath(root, relPath);
+  if (!asset.exists) {
+    warnings.push(`图片缺失，已跳过内嵌：${relPath}`);
+    return { value: relPath, embedded: false };
+  }
+  try {
+    const stat = fs.statSync(asset.resolvedPath);
+    if (stat.size > MAX_EXPORT_INLINE_IMAGE_BYTES) {
+      warnings.push(`图片超过 5 MB，已跳过内嵌：${relPath}`);
+      return { value: relPath, embedded: false };
+    }
+    const b64 = fs.readFileSync(asset.resolvedPath).toString("base64");
+    const dataUrl = `data:${asset.mimeType};base64,${b64}`;
+    cache.set(relPath, dataUrl);
+    return { value: dataUrl, embedded: true };
+  } catch {
+    warnings.push(`图片读取失败，已跳过内嵌：${relPath}`);
+    return { value: relPath, embedded: false };
+  }
+}
+
+/**
+ * 导出题库为可跨电脑分享的标准 JSON（默认将本地图片内嵌为 data URL，方便发给同学导入）。
+ */
+export function exportQuizBankJson(
+  root: string,
+  bankId: string,
+  options?: { embedImages?: boolean }
+): QuizExportBankResult {
+  if (!QUIZ_BANK_ID_RE.test(bankId)) throw new Error(`bankId 不合法：${bankId}`);
+  const detail = getQuizBankDetail(root, bankId);
+  if (!detail) throw new Error(`未找到题库：${bankId}`);
+
+  const embed = options?.embedImages !== false;
+  const warnings: string[] = [];
+  const cache = new Map<string, string>();
+  let imageCount = 0;
+
+  const questions = detail.questions.map((q) => {
+    const images = embed
+      ? q.images.map((rel) => {
+          const got = inlineQuizImage(root, rel, warnings, cache);
+          if (got.embedded) imageCount += 1;
+          return got.value;
+        })
+      : [...q.images];
+    const optList = q.options.map((o) => {
+      if (!o.image || !embed) return o;
+      const got = inlineQuizImage(root, o.image, warnings, cache);
+      if (got.embedded) imageCount += 1;
+      return { ...o, image: got.value };
+    });
+    return {
+      id: q.id,
+      type: q.type,
+      stem: q.stem,
+      options: optList,
+      answer: [...q.answer],
+      ...(q.fillBlanks ? { fillBlanks: q.fillBlanks } : {}),
+      explanation: q.explanation,
+      images,
+      source: q.source,
+      tags: [...q.tags]
+    };
+  });
+
+  const safeName = detail.meta.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || bankId;
+  return {
+    filename: `${safeName}.json`,
+    data: {
+      name: detail.meta.name,
+      description: detail.meta.description,
+      sourceFile: detail.meta.sourceFile,
+      tags: [...detail.meta.tags],
+      questions
+    },
+    imageCount,
+    warnings
+  };
 }

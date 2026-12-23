@@ -40,6 +40,8 @@ export {
 export type { QuizImportBankPayload, StartQuizRoundPayload } from "./quizStore.js";
 export {
   appendQuizQuestions,
+  deleteQuizQuestion,
+  exportQuizBankJson,
   selfAssessQuizShortAnswer,
   toggleQuizFavorite,
   updateQuizQuestion

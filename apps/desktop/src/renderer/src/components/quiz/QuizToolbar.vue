@@ -55,6 +55,7 @@
           <button type="button" class="btn btn-sm" :class="{ 'is-active-btn': openMenu === 'more' }" :aria-expanded="openMenu === 'more'" @click="toggleMenu('more')">更多 ▾</button>
           <div v-if="openMenu === 'more'" class="quiz-popover quiz-more-menu">
             <button type="button" class="quiz-menu-item" :disabled="wrongCount === 0 || exportingNote" @click="onMenuAction('export')">{{ exportingNote ? "导出中…" : "导出错题笔记" }}</button>
+            <button type="button" class="quiz-menu-item" @click="onMenuAction('export-bank')">导出题库 JSON</button>
             <button type="button" class="quiz-menu-item" @click="onMenuAction('import')">导入 / 追加题目</button>
             <div class="quiz-menu-divider" role="separator" />
             <button type="button" class="quiz-menu-item is-danger" @click="onMenuAction('clear')">清除进度</button>
@@ -133,6 +134,7 @@ const emit = defineEmits<{
   (e: "begin-round", wrongOnly: boolean): void;
   (e: "submit-exam"): void;
   (e: "export-mistakes"): void;
+  (e: "export-bank"): void;
   (e: "open-import"): void;
   (e: "clear-progress"): void;
 }>();
@@ -170,9 +172,10 @@ function onBeginRound(wrongOnly: boolean): void {
   emit("begin-round", wrongOnly);
 }
 
-function onMenuAction(action: "export" | "import" | "clear"): void {
+function onMenuAction(action: "export" | "export-bank" | "import" | "clear"): void {
   openMenu.value = null;
   if (action === "export") emit("export-mistakes");
+  else if (action === "export-bank") emit("export-bank");
   else if (action === "import") emit("open-import");
   else emit("clear-progress");
 }

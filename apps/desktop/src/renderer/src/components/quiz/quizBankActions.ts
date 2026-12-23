@@ -112,3 +112,20 @@ export async function submitQuestionPatch(
 ) {
   return quizBridge().updateQuizQuestion({ bankId, questionId, patch });
 }
+
+export function syncOptionKeysAfterEdit(prevKeys: string[] | undefined, nextKeys: string[]): string[] {
+  if (!prevKeys || prevKeys.length === 0) return nextKeys;
+  const nextSet = new Set(nextKeys);
+  const kept = prevKeys.filter((k) => nextSet.has(k));
+  const keptSet = new Set(kept);
+  const added = nextKeys.filter((k) => !keptSet.has(k));
+  return [...kept, ...added];
+}
+
+export async function deleteQuestionAction(bankId: string, questionId: string) {
+  return quizBridge().deleteQuizQuestion({ bankId, questionId });
+}
+
+export async function exportBankJsonAction(bankId: string) {
+  return quizBridge().exportQuizBank({ bankId, embedImages: true });
+}

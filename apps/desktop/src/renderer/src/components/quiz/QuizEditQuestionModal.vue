@@ -24,9 +24,12 @@
           </div>
           <div v-if="localError" class="quiz-import-receipt is-error">{{ localError }}</div>
         </div>
-        <div class="quiz-modal-foot">
-          <button type="button" class="btn btn-sm" @click="emit('close')">取消</button>
-          <button type="button" class="btn btn-primary btn-sm" :disabled="busy" @click="submitForm">{{ busy ? "保存中…" : "保存修改" }}</button>
+        <div class="quiz-modal-foot quiz-modal-foot-split">
+          <button type="button" class="btn btn-sm quiz-btn-danger" :disabled="busy" @click="onDelete">删除本题</button>
+          <div class="quiz-modal-foot-right">
+            <button type="button" class="btn btn-sm" @click="emit('close')">取消</button>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="busy" @click="submitForm">{{ busy ? "保存中…" : "保存修改" }}</button>
+          </div>
         </div>
       </div>
     </div>
@@ -42,7 +45,12 @@ const props = defineProps<{ question: QuizQuestion | null; busy: boolean }>();
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "save", patch: Record<string, unknown>): void;
+  (e: "delete", question: QuizQuestion): void;
 }>();
+
+function onDelete() {
+  if (props.question) emit("delete", props.question);
+}
 
 const stem = ref("");
 const optionsText = ref("");

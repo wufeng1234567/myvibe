@@ -389,6 +389,10 @@ const api = {
     invokeIpc(IPC_CHANNELS.QUIZ_APPEND_QUESTIONS, payload),
   updateQuizQuestion: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_UPDATE_QUESTION]["args"][0]) =>
     invokeIpc(IPC_CHANNELS.QUIZ_UPDATE_QUESTION, payload),
+  deleteQuizQuestion: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_DELETE_QUESTION]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_DELETE_QUESTION, payload),
+  exportQuizBank: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_EXPORT_BANK]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_EXPORT_BANK, payload),
   startQuizRound: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_START_ROUND]["args"][0]) =>
     invokeIpc(IPC_CHANNELS.QUIZ_START_ROUND, payload),
   submitQuizAnswer: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]["args"][0]) =>

@@ -219,6 +219,8 @@ export function ensureBrowserBridge(): void {
     importQuizBank: (payload) => postBridge(IPC_CHANNELS.QUIZ_IMPORT_BANK, payload),
     appendQuizQuestions: (payload) => postBridge(IPC_CHANNELS.QUIZ_APPEND_QUESTIONS, payload),
     updateQuizQuestion: (payload) => postBridge(IPC_CHANNELS.QUIZ_UPDATE_QUESTION, payload),
+    deleteQuizQuestion: (payload) => postBridge(IPC_CHANNELS.QUIZ_DELETE_QUESTION, payload),
+    exportQuizBank: (payload) => postBridge(IPC_CHANNELS.QUIZ_EXPORT_BANK, payload),
     startQuizRound: (payload) => postBridge(IPC_CHANNELS.QUIZ_START_ROUND, payload),
     submitQuizAnswer: (payload) => postBridge(IPC_CHANNELS.QUIZ_SUBMIT_ANSWER, payload),
     submitQuizShortAnswer: (payload) => postBridge(IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER, payload),

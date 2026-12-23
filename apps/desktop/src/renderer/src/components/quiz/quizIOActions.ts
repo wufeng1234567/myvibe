@@ -16,9 +16,10 @@ export type ImportModalRequest =
       sourceFile?: string;
       tags?: string[];
       replace?: boolean;
+      allowMissingAnswer?: boolean;
       questions: unknown[];
     }
-  | { kind: "append"; bankId: string; questions: unknown[] };
+  | { kind: "append"; bankId: string; allowMissingAnswer?: boolean; questions: unknown[] };
 
 export async function executeImportRequest(req: ImportModalRequest): Promise<QuizImportResult> {
   const bridge = quizBridge();
@@ -32,7 +33,11 @@ export async function executeImportRequest(req: ImportModalRequest): Promise<Qui
     });
   }
   if (req.kind === "append") {
-    return bridge.appendQuizQuestions({ bankId: req.bankId, questions: req.questions });
+    return bridge.appendQuizQuestions({
+      bankId: req.bankId,
+      allowMissingAnswer: Boolean(req.allowMissingAnswer),
+      questions: req.questions
+    });
   }
   const cleanId = (req.bankId ?? "").trim().toLowerCase();
   return bridge.importQuizBank({
@@ -42,6 +47,7 @@ export async function executeImportRequest(req: ImportModalRequest): Promise<Qui
     sourceFile: req.sourceFile,
     tags: req.tags,
     replace: Boolean(req.replace),
+    allowMissingAnswer: Boolean(req.allowMissingAnswer),
     questions: req.questions
   });
 }
