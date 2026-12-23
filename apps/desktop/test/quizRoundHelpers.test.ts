@@ -128,5 +128,6 @@ describe("quizRoundHelpers", () => {
     const queue = ["a", "b", "c", "d"];
     assert.equal(findNextUnansweredIndex(queue, 0, (id) => status[id] ?? "todo"), 2);
     assert.equal(findNextUnansweredIndex(queue, 2, (id) => status[id] ?? "todo"), -1);
+    assert.equal(findNextUnansweredIndex(["todo-0", "done-1"], 2, (id) => (id.startsWith("todo") ? "todo" : "correct")), 0);
   });
 });

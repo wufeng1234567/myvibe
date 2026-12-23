@@ -45,8 +45,9 @@
         <div
           class="quiz-json-box"
           :class="{ 'is-dragover': dragOver }"
+          @dragenter.prevent="onDragEnter"
           @dragover.prevent="dragOver = true"
-          @dragleave.prevent="dragOver = false"
+          @dragleave.prevent="onDragLeave"
           @drop.prevent="onDropFile"
         >
           <div class="quiz-json-toolbar">
@@ -115,11 +116,16 @@ const rawText = ref("");
 const fileName = ref("");
 const copied = ref(false);
 const dragOver = ref(false);
+const dragDepth = ref(0);
 const localError = ref("");
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
 watch(() => props.visible, (v) => {
-  if (v) { copied.value = false; localError.value = ""; dragOver.value = false; emit("clear-feedback"); }
+  if (v) {
+    copied.value = false; localError.value = ""; dragOver.value = false; dragDepth.value = 0;
+    if (!rawText.value.trim()) fileName.value = "";
+    emit("clear-feedback");
+  }
 });
 watch(tab, () => { localError.value = ""; emit("clear-feedback"); });
 
@@ -146,7 +152,18 @@ async function onCopyTemplate() {
 
 function fillTemplate() {
   rawText.value = JSON.stringify(QUIZ_TEMPLATE_DATA, null, 2);
+  fileName.value = "";
   localError.value = "";
+}
+
+function onDragEnter() {
+  dragDepth.value += 1;
+  dragOver.value = true;
+}
+
+function onDragLeave() {
+  dragDepth.value = Math.max(0, dragDepth.value - 1);
+  if (dragDepth.value === 0) dragOver.value = false;
 }
 
 async function loadJsonFile(file: File) {
@@ -165,6 +182,7 @@ async function onFileChange(e: Event) {
 }
 
 async function onDropFile(e: DragEvent) {
+  dragDepth.value = 0;
   dragOver.value = false;
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;

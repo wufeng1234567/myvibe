@@ -282,7 +282,7 @@ export function useQuizController(notify: NotifyFn) {
   async function onShuffleQuestionsChange(): Promise<void> { await persistSettings({ shuffleQuestions: settings.value.shuffleQuestions }); await beginRound(false); }
 
   function canSubmitFor(q: QuizQuestion): boolean {
-    if (q.answer.length === 0 || outcomes.value[q.id] || (isExam.value && !examSubmitted.value)) return false;
+    if (isReview.value || q.answer.length === 0 || outcomes.value[q.id] || (isExam.value && !examSubmitted.value)) return false;
     if (q.type === "fill") return isQuestionAnswered(q, answers.value, fillAnswers.value);
     return (answers.value[q.id] || []).length > 0;
   }

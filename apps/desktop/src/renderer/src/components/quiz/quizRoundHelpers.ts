@@ -217,7 +217,11 @@ export function findNextUnansweredIndex(
   statusOf: (qid: string) => string
 ): number {
   const n = queue.length;
-  if (n <= 1) return -1;
+  if (n === 0) return -1;
+  if (cursor < 0 || cursor >= n) {
+    return queue.findIndex((qid) => statusOf(qid) === "todo");
+  }
+  if (n === 1) return -1;
   for (let offset = 1; offset < n; offset += 1) {
     const idx = (cursor + offset) % n;
     if (statusOf(queue[idx]) === "todo") return idx;

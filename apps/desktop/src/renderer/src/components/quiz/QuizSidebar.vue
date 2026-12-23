@@ -27,7 +27,7 @@
             type="text"
             maxlength="120"
             aria-label="新题库名称"
-            @keydown.enter.prevent="commitRename(b.id)"
+            @keydown.enter.prevent="onRenameEnter($event, b.id)"
             @keydown.esc.prevent="cancelRename"
             @blur="cancelRename"
           />
@@ -87,6 +87,11 @@ function startRename(b: QuizBankSummary): void {
 
 function cancelRename(): void {
   editingBankId.value = null;
+}
+
+function onRenameEnter(e: KeyboardEvent, bankId: string): void {
+  if (e.isComposing) return;
+  commitRename(bankId);
 }
 
 function commitRename(bankId: string): void {

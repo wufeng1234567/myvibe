@@ -63,13 +63,13 @@
         <div class="quiz-short-label">参考答案（主观题不自动判分，请对照自评）</div>
         <div class="quiz-rich" v-html="quizRichHtml(q.explanation || q.answer.join('\n'))"></div>
       </div>
-      <div v-if="showShortRef && !missingAnswer" class="quiz-short-actions">
+      <div v-if="showShortRef && !missingAnswer && mode !== 'review'" class="quiz-short-actions">
         <span class="quiz-short-compare">{{ outcome ? "可反复改评：" : "对照答案自评：" }}</span>
         <button type="button" class="btn btn-sm btn-primary" :disabled="busy" @click="emit('self-assess', q, true)">我答对了</button>
         <button type="button" class="btn btn-sm" :disabled="busy" @click="emit('self-assess', q, false)">没答对</button>
-        <button v-if="mode !== 'review' && shortSubmitted" type="button" class="btn btn-sm" title="重新作答本题" @click="emit('redo-short', q)">重做</button>
+        <button v-if="mode === 'practice' && shortSubmitted" type="button" class="btn btn-sm" title="重新作答本题" @click="emit('redo-short', q)">重做</button>
       </div>
-      <div v-if="outcome && !missingAnswer" class="quiz-short-state" :class="outcome.correct ? 'is-ok' : 'is-bad'">
+      <div v-if="outcome && !missingAnswer && mode !== 'review'" class="quiz-short-state" :class="outcome.correct ? 'is-ok' : 'is-bad'">
         {{ outcome.correct ? "✓ 当前自评：答对" : "✗ 当前自评：没答对" }}
       </div>
     </div>
@@ -84,9 +84,9 @@
             class="quiz-fill-input"
             type="text"
             placeholder="输入该空答案"
-            :disabled="Boolean(outcome) && mode !== 'exam'"
+            :disabled="fillInputDisabled"
             @input="emit('update-blank', q.id, i - 1, ($event.target as HTMLInputElement).value)"
-            @keydown.enter.prevent="canSubmitObj && emit('submit-answer', q)"
+            @keydown.enter.prevent="canSubmitObj && !fillInputDisabled && emit('submit-answer', q)"
           />
         </div>
       </template>
@@ -96,9 +96,9 @@
         class="quiz-fill-input"
         type="text"
         placeholder="输入你的答案后点击提交或按 Enter"
-        :disabled="Boolean(outcome) && mode !== 'exam'"
+        :disabled="fillInputDisabled"
         @input="emit('update-blank', q.id, 0, ($event.target as HTMLInputElement).value)"
-        @keydown.enter.prevent="canSubmitObj && emit('submit-answer', q)"
+        @keydown.enter.prevent="canSubmitObj && !fillInputDisabled && emit('submit-answer', q)"
       />
     </div>
 
@@ -225,6 +225,9 @@ const optionsLocked = computed(() =>
 const needsManualSubmit = computed(() => props.q.type === "multiple" || props.q.type === "fill");
 const shortInputDisabled = computed(() =>
   missingAnswer.value || props.mode === "review" || (props.mode === "practice" ? props.shortSubmitted || Boolean(props.outcome) : props.mode === "exam" && props.examSubmitted)
+);
+const fillInputDisabled = computed(() =>
+  missingAnswer.value || props.mode === "review" || (props.mode === "exam" ? props.examSubmitted : Boolean(props.outcome))
 );
 const showShortRef = computed(() =>
   props.mode === "review" || (props.mode === "exam" ? props.examSubmitted : props.shortSubmitted || Boolean(props.outcome))
