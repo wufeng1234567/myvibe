@@ -22,6 +22,8 @@ $desktopDir = Join-Path $repoRoot 'apps\desktop'
 $resourcesDir = Join-Path $desktopDir 'resources'
 # 独立图标文件名（与 Folio 完全同源同款），绕过 Windows 资源管理器旧缓存
 $folioIcoPath = Join-Path $resourcesDir 'myvibe-folio.ico'
+$localIconDir = Join-Path $env:LOCALAPPDATA 'MyVibe'
+$localIcoPath = Join-Path $localIconDir 'myvibe-folio.ico'
 $launcherJs = Join-Path $PSScriptRoot 'launch-desktop-dev.js'
 $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
 
@@ -31,6 +33,11 @@ if (-not (Test-Path $folioIcoPath)) {
 if (-not (Test-Path $launcherJs)) {
   throw "Hot-reload launcher not found: $launcherJs"
 }
+
+if (-not (Test-Path $localIconDir)) {
+  New-Item -ItemType Directory -Path $localIconDir -Force | Out-Null
+}
+Copy-Item -Path $folioIcoPath -Destination $localIcoPath -Force
 
 $userDesktop = [Environment]::GetFolderPath('Desktop')
 $shortcutName = "$([char]0x62FE)$([char]0x53F6) $([char]0x00B7) MyVibe.lnk"
@@ -42,12 +49,12 @@ $sc = $wsh.CreateShortcut($shortcutPath)
 $sc.TargetPath = $wscriptExe
 $sc.Arguments = "//nologo //E:JScript `"$launcherJs`""
 $sc.WorkingDirectory = $desktopDir
-$sc.IconLocation = "$folioIcoPath,0"
+$sc.IconLocation = "$localIcoPath,0"
 $sc.Description = "$([char]0x62FE)$([char]0x53F6) $([char]0x00B7) MyVibe $([char]0x672C)$([char]0x5730)$([char]0x53CC)$([char]0x6838)$([char]0x5DE5)$([char]0x4F5C)$([char]0x53F0)$([char]0xFF08)$([char]0x70ED)$([char]0x66F4)$([char]0x65B0)$([char]0xFF09)"
 $sc.Save()
 
 [Win32ShellNotify]::SHChangeNotify(0x00002000, 0x0005, $shortcutPath, [IntPtr]::Zero)
-[Win32ShellNotify]::SHChangeNotify(0x00002000, 0x0005, $folioIcoPath, [IntPtr]::Zero)
+[Win32ShellNotify]::SHChangeNotify(0x00002000, 0x0005, $localIcoPath, [IntPtr]::Zero)
 $ie4uinit = Join-Path $env:SystemRoot 'System32\ie4uinit.exe'
 if (Test-Path $ie4uinit) {
   & $ie4uinit -show | Out-Null
@@ -55,5 +62,6 @@ if (Test-Path $ie4uinit) {
 [Win32ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
 
 Write-Host "ICON_FOLIO_ICO: $folioIcoPath ($((Get-Item $folioIcoPath).Length) bytes)"
+Write-Host "ICON_LOCAL_ICO: $localIcoPath ($((Get-Item $localIcoPath).Length) bytes)"
 Write-Host "LAUNCHER_JS: $launcherJs ($((Get-Item $launcherJs).Length) bytes)"
 Write-Host "SHORTCUT: $shortcutPath ($((Get-Item $shortcutPath).Length) bytes)"

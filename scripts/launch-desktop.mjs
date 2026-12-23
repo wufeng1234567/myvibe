@@ -222,12 +222,13 @@ function launchHotReloadDev() {
     }
 
     const hasExplicitStartupCrash = STARTUP_CRASH_RE.test(outputTail);
+    const isNativeCrashCode = typeof code === "number" && (code > 1 || code < 0);
     // 正常运行超过启动窗口后退出（Windows 托盘退出/热重载终止常映射为 code=1），静默结束绝不误弹“启动失败”
     if (elapsedMs >= DEV_EARLY_EXIT_MS && (electronStarted || !hasExplicitStartupCrash)) {
       process.exit(typeof code === "number" ? code : 0);
     }
-    // Electron 已成功拉起且输出无致命启动报错（用户打开后很快主动关闭），同样静默退出
-    if (electronStarted && !hasExplicitStartupCrash) {
+    // Electron 已成功拉起且输出无致命启动报错（用户打开后很快主动关闭），同样静默退出；原生崩溃码绝不吞掉
+    if (electronStarted && !hasExplicitStartupCrash && !isNativeCrashCode) {
       process.exit(typeof code === "number" ? code : 0);
     }
 

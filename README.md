@@ -18,6 +18,11 @@
    - **伴生便签卡片**：任意文件皆可在 MyVibe 数据区挂载独立 Markdown 备注与标签，**绝不污染外部原目录**。
    - **双源统一视图**：同时支持「拷贝托管 (`managed`)」与「外部路径原地链接 (`linked`)」，完全关闭密钥拦截。
 
+3. **模块三｜题库刷题（`quiz`）**
+   - 在对话里把 Word / PDF 交给大肥鱼（DSH）解析出题干与图片，Agent 调 `quiz_import_bank` 入库；纯 Node 数据清洗（题号/全角/括号答案/选项拆分/去重）。
+   - 桌面「刷题」页签：单选 / 多选 / 判断 / 填空逐题作答，随机顺序 + 选项乱序（seed 可复现）、刷题模式/模拟考试、只刷错题、进度统计；答题卡可跳题，每个题库自动保存刷题设置与刷题现场（下次进来原样恢复）；图片存 `quiz/assets/` 由 `myvibe-asset://quiz-asset/` 展示。
+   - MCP 提供 8 个 `quiz_*` 工具（列表、导入、看题、抽题、判分、进度、重置、删除）。
+
 ---
 
 ## Monorepo 结构
@@ -27,7 +32,7 @@ myvibe/
 ├── packages/
 │   └── core/          # 纯 TS 核心引擎（node:sqlite WAL+FTS5 / mammoth / unpdf / htmlparser2）
 ├── apps/
-│   ├── mcp/           # 独立 Node stdio MCP Server（16 个工具，跨所有 Agent）
+│   ├── mcp/           # 独立 Node stdio MCP Server（46 个工具，跨所有 Agent）
 │   └── desktop/       # Electron + electron-vite + Vue 3 桌面工作台
 └── examples/          # Antigravity / DeepSeek Harness / Claude Code / Cursor 接入模板
 ```

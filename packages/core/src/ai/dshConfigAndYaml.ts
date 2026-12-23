@@ -172,9 +172,10 @@ function resolveWindowsWrapperRuntime(
 
   if (allowCmdFallback && process.platform === "win32") {
     const comSpec = process.env.ComSpec || "cmd.exe";
+    // 不传 /s，避免含空格路径（如 D:\deepseek harness\...）被 cmd.exe 剥掉外层引号导致报错
     return {
       command: comSpec,
-      argsPrefix: ["/d", "/s", "/c", wrapperPath],
+      argsPrefix: ["/d", "/c", wrapperPath],
       resolvedBinPath: wrapperPath
     };
   }
@@ -297,7 +298,14 @@ export function resolveDshRuntime(): ResolvedDshRuntime | null {
   if (process.platform === "win32") {
     addDir("C:\\Program Files\\nodejs");
     if (process.env.APPDATA) addDir(path.join(process.env.APPDATA, "npm"));
-    if (process.env.LOCALAPPDATA) addDir(path.join(process.env.LOCALAPPDATA, "pnpm"));
+    if (process.env.LOCALAPPDATA) {
+      addDir(path.join(process.env.LOCALAPPDATA, "pnpm"));
+      addDir(path.join(process.env.LOCALAPPDATA, "Programs", "DeepSeek Harness", "resources", "runtime", "cli", "bin"));
+    }
+    if (process.env.ProgramFiles) {
+      addDir(path.join(process.env.ProgramFiles, "DeepSeek Harness", "resources", "runtime", "cli", "bin"));
+    }
+    addDir("D:\\deepseek harness\\resources\\runtime\\cli\\bin");
   } else if (process.env.HOME) {
     addDir(path.join(process.env.HOME, ".local", "share", "pnpm"));
     addDir(path.join(process.env.HOME, "Library", "pnpm"));

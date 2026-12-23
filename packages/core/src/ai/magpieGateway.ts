@@ -326,6 +326,40 @@ function extractMessageTextAndReasoning(msg: Record<string, unknown> | undefined
   return { content: content.trim(), reasoningContent };
 }
 
+function splitInlineThinkTag(
+  content: string,
+  reasoning: string
+): { content: string; reasoning: string } {
+  let finalContent = content.trim();
+  let finalReasoning = reasoning.trim();
+  const thinkMatch = finalContent.match(/^<think>([\s\S]*?)<\/think>\s*/i);
+  if (thinkMatch) {
+    if (!finalReasoning) finalReasoning = thinkMatch[1].trim();
+    finalContent = finalContent.slice(thinkMatch[0].length).trim();
+  } else if (/^<think>/i.test(finalContent) && !/<\/think>/i.test(finalContent)) {
+    // 兼容被 max_tokens 截断、未闭合的 <think> 草稿，避免直接泄漏进正式回复
+    if (!finalReasoning) finalReasoning = finalContent.replace(/^<think>\s*/i, "").trim();
+    finalContent = "";
+  }
+  return { content: finalContent, reasoning: finalReasoning };
+}
+
+function assertFinalContentPresent(
+  finalContent: string,
+  finalReasoning: string,
+  finishReason: string
+): void {
+  if (!finalContent && !finalReasoning) {
+    throw new Error("模型返回结果为空，请检查网关渠道或更换模型重试");
+  }
+  if (!finalContent && finalReasoning) {
+    if (finishReason === "length") {
+      throw new Error("模型思考耗尽输出上限（max_tokens），未生成正式回复；请提高输出上限或调低思考强度后重试");
+    }
+    throw new Error("模型仅返回了思考过程，未生成正式回复内容；请重试或调低思考强度");
+  }
+}
+
 /**
  * 统一多模态大模型对话/推理调用入口：
  * - 自动检测报文是否包含图片/PDF 多模态片段并做模型能力校验
@@ -466,6 +500,7 @@ function resolveClosestReasoningLevel(
     let sseBuf = "";
     let reasoningAcc = "";
     let contentAcc = "";
+    let finishReason = "";
     let resolvedModel = modelId;
     let streamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
     let lastEmitAt = 0;
@@ -495,20 +530,28 @@ function resolveClosestReasoningLevel(
       try {
         const parsed = JSON.parse(dataStr) as {
           model?: string;
-          choices?: Array<{ delta?: Record<string, unknown>; message?: Record<string, unknown> }>;
+          choices?: Array<{
+            delta?: Record<string, unknown>;
+            message?: Record<string, unknown>;
+            finish_reason?: string | null;
+          }>;
           usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
         };
         if (parsed.model) resolvedModel = String(parsed.model);
         if (parsed.usage) streamUsage = parsed.usage;
-        const delta = parsed.choices?.[0]?.delta;
+        const choice0 = parsed.choices?.[0];
+        if (typeof choice0?.finish_reason === "string" && choice0.finish_reason) {
+          finishReason = choice0.finish_reason;
+        }
+        const delta = choice0?.delta;
         if (delta && typeof delta === "object") {
           const prevHadContent = contentAcc.length > 0;
           if (typeof delta.reasoning_content === "string") reasoningAcc += delta.reasoning_content;
           if (typeof delta.reasoning === "string") reasoningAcc += delta.reasoning;
           if (typeof delta.content === "string") contentAcc += delta.content;
           emitStream(!prevHadContent && contentAcc.length > 0);
-        } else if (parsed.choices?.[0]?.message) {
-          const msgExtracted = extractMessageTextAndReasoning(parsed.choices[0].message);
+        } else if (choice0?.message) {
+          const msgExtracted = extractMessageTextAndReasoning(choice0.message);
           if (msgExtracted.reasoningContent) reasoningAcc += msgExtracted.reasoningContent;
           if (msgExtracted.content) contentAcc += msgExtracted.content;
           emitStream(true);
@@ -531,24 +574,16 @@ function resolveClosestReasoningLevel(
       for (const line of sseBuf.split(/\r?\n/)) consumeLine(line);
     }
 
-    // 兼容将 <think>...</think> 内联在正文首部的网关模型
-    let finalContent = contentAcc.trim();
-    let finalReasoning = reasoningAcc.trim();
-    const thinkMatch = finalContent.match(/^<think>([\s\S]*?)<\/think>\s*/i);
-    if (thinkMatch) {
-      if (!finalReasoning) finalReasoning = thinkMatch[1].trim();
-      finalContent = finalContent.slice(thinkMatch[0].length).trim();
-    }
+    // 兼容将 <think>...</think> 内联在正文首部的网关模型，并严禁把纯思考草稿冒充正式回复
+    const { content: finalContent, reasoning: finalReasoning } = splitInlineThinkTag(contentAcc, reasoningAcc);
 
     emitStream(true);
     const latencyMs = Math.max(1, Math.round(performance.now() - start));
-    if (!finalContent && !finalReasoning) {
-      throw new Error("模型返回结果为空，请检查网关渠道或更换模型重试");
-    }
+    assertFinalContentPresent(finalContent, finalReasoning, finishReason);
 
     return {
       model: resolvedModel,
-      content: finalContent || finalReasoning,
+      content: finalContent,
       ...(finalReasoning ? { reasoningContent: finalReasoning } : {}),
       usage: streamUsage
         ? {
@@ -564,19 +599,23 @@ function resolveClosestReasoningLevel(
   const latencyMs = Math.max(1, Math.round(performance.now() - start));
   const data = (await resp.json()) as {
     model?: string;
-    choices?: Array<{ message?: Record<string, unknown> }>;
+    choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   };
 
-  const extracted = extractMessageTextAndReasoning(data.choices?.[0]?.message);
-  if (!extracted.content && !extracted.reasoningContent) {
-    throw new Error("模型返回结果为空，请检查网关渠道或更换模型重试");
-  }
+  const choice0 = data.choices?.[0];
+  const finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : "";
+  const extracted = extractMessageTextAndReasoning(choice0?.message);
+  const { content: finalContent, reasoning: finalReasoning } = splitInlineThinkTag(
+    extracted.content,
+    extracted.reasoningContent || ""
+  );
+  assertFinalContentPresent(finalContent, finalReasoning, finishReason);
 
   return {
     model: String(data.model || modelId),
-    content: extracted.content || extracted.reasoningContent || "",
-    reasoningContent: extracted.reasoningContent,
+    content: finalContent,
+    ...(finalReasoning ? { reasoningContent: finalReasoning } : {}),
     usage: data.usage
       ? {
           promptTokens: Number(data.usage.prompt_tokens || 0),
