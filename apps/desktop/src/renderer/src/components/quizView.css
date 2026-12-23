@@ -8,16 +8,21 @@
 .quiz-empty-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .quiz-bank-list { list-style: none; margin: 0; padding: 8px; overflow: auto; }
 .quiz-bank-item { position: relative; margin-bottom: 4px; }
-.quiz-bank-card { width: 100%; text-align: left; border: 1px solid transparent; background: transparent; color: var(--text-1); border-radius: 8px; padding: 10px 26px 10px 10px; cursor: pointer; display: block; }
+.quiz-bank-card { width: 100%; text-align: left; border: 1px solid transparent; background: transparent; color: var(--text-1); border-radius: 8px; padding: 10px 44px 10px 10px; cursor: pointer; display: block; }
 .quiz-bank-card:hover { background: var(--bg-hover); }
 .quiz-bank-card.active { background: var(--bg-active); border-color: var(--border-strong); }
+.quiz-bank-rename-box { padding: 8px; }
+.quiz-bank-rename-input { width: 100%; box-sizing: border-box; font-size: 13px; padding: 5px 8px; }
 .quiz-bank-name { display: block; font-size: 13px; font-weight: 600; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quiz-bank-meta, .quiz-bank-file { display: block; font-size: 11px; color: var(--text-2); margin-top: 3px; }
 .quiz-bank-file { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quiz-bank-bar { display: block; height: 3px; border-radius: 2px; background: var(--border); margin-top: 6px; overflow: hidden; }
 .quiz-bank-bar i { display: block; height: 100%; background: var(--btn-ink); }
-.quiz-bank-del { position: absolute; right: 4px; top: 8px; border: none; background: transparent; color: var(--text-3); font-size: 16px; cursor: pointer; line-height: 1; padding: 2px 5px; }
-.quiz-bank-del:hover { color: var(--danger-text); }
+.quiz-bank-actions { position: absolute; right: 4px; top: 7px; display: flex; align-items: center; gap: 1px; opacity: 0.55; transition: opacity 0.14s ease; }
+.quiz-bank-item:hover .quiz-bank-actions, .quiz-bank-item:focus-within .quiz-bank-actions { opacity: 1; }
+.quiz-bank-action-btn { border: none; background: transparent; color: var(--text-3); font-size: 14px; cursor: pointer; line-height: 1; padding: 3px 4px; border-radius: 4px; }
+.quiz-bank-action-btn:hover { color: var(--text-1); background: var(--bg-hover); }
+.quiz-bank-action-btn.is-del:hover { color: var(--danger-text); }
 
 .quiz-main { flex: 1; min-width: 0; overflow: auto; padding: 20px 26px 40px; background: var(--bg-canvas); }
 .quiz-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

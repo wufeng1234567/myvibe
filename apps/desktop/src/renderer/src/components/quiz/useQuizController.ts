@@ -11,8 +11,8 @@ import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { shuffleOptionKeys } from "../quizViewHelpers.js";
 import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from "./quizBridge.js";
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
-import { openBankById, refreshBankProgress, removeBankById, runImportAction, submitQuestionPatch, deleteQuestionAction, exportBankJsonAction, syncOptionKeysAfterEdit, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
-import { downloadQuizJson } from "./quizTemplates.js";
+import { openBankById, refreshBankProgress, removeBankById, runImportAction, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
+import { createQuizItemActions } from "./useQuizItemActions.js";
 import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js";
 import {
   buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
@@ -25,7 +25,7 @@ import type { QuizImportResult } from "@myvibe/core";
 
 type SettingsPatch = Partial<QuizSettings> & { selectedTypes?: string[] };
 type StartReq = Parameters<Window["myvibe"]["startQuizRound"]>[0] & {
-  types?: QuizQuestionType[]; tags?: string[]; favoriteOnly?: boolean; untouchedOnly?: boolean;
+  types?: QuizQuestionType[]; tags?: string[]; favoriteOnly?: boolean; untouchedOnly?: boolean; missingAnswerOnly?: boolean;
 };
 const VALID_TYPES = new Set(["single", "multiple", "judge", "fill", "short"]);
 
@@ -54,7 +54,7 @@ export function useQuizController(notify: NotifyFn) {
   const savingEdit = ref(false);
   const wrongOnlyActive = ref(false);
   const tagFilter = ref(""); const keyword = ref("");
-  const untouchedOnly = ref(false); const favoriteOnly = ref(false);
+  const untouchedOnly = ref(false); const favoriteOnly = ref(false); const missingAnswerOnly = ref(false);
   const roundNotice = ref("");
   const importModalOpen = ref(false);
   const importBusy = ref(false);
@@ -88,6 +88,8 @@ export function useQuizController(notify: NotifyFn) {
   });
 
   const isPendingQuestion = (id: string) => (questionById.value.get(id)?.answer.length ?? 0) === 0;
+  const missingAnswerCount = computed(() => (detail.value?.questions ?? []).filter((q) => q.answer.length === 0).length);
+  const roundMissingCount = computed(() => queue.value.filter((id) => isPendingQuestion(id)).length);
   const examGradableCount = computed(() => queue.value.filter((id) => !isPendingQuestion(id)).length);
   const examAnsweredCount = computed(() =>
     queue.value.filter((id) => {
@@ -171,7 +173,8 @@ export function useQuizController(notify: NotifyFn) {
         ...(types.length > 0 ? { types } : {}),
         ...(tagFilter.value ? { tags: [tagFilter.value] } : {}),
         ...(favoriteOnly.value ? { favoriteOnly: true } : {}),
-        ...(untouchedOnly.value ? { untouchedOnly: true } : {})
+        ...(untouchedOnly.value ? { untouchedOnly: true } : {}),
+        ...(missingAnswerOnly.value ? { missingAnswerOnly: true } : {})
       };
       const round = await window.myvibe.startQuizRound(toIpcPlain(req));
       queue.value = round.questionIds;
@@ -273,6 +276,7 @@ export function useQuizController(notify: NotifyFn) {
 
   async function toggleUntouchedFilter(): Promise<void> { untouchedOnly.value = !untouchedOnly.value; await beginRound(false); }
   async function toggleFavoriteFilter(): Promise<void> { favoriteOnly.value = !favoriteOnly.value; await beginRound(false); }
+  async function toggleMissingFilter(): Promise<void> { missingAnswerOnly.value = !missingAnswerOnly.value; await beginRound(false); }
   async function setTagFilter(tag: string): Promise<void> { tagFilter.value = tag; await beginRound(false); }
   async function onShuffleOptionsChange(): Promise<void> { await persistSettings({ shuffleOptions: settings.value.shuffleOptions }); rebuildCurrentOptionOrder(true); }
   async function onShuffleQuestionsChange(): Promise<void> { await persistSettings({ shuffleQuestions: settings.value.shuffleQuestions }); await beginRound(false); }
@@ -431,77 +435,10 @@ export function useQuizController(notify: NotifyFn) {
     }
   }
 
-  async function saveEditedQuestion(patch: Record<string, unknown>): Promise<void> {
-    if (!detail.value || !editingQuestion.value || savingEdit.value) return;
-    savingEdit.value = true;
-    const bankId = detail.value.meta.id;
-    try {
-      const updated = await submitQuestionPatch(bankId, editingQuestion.value.id, patch);
-      if (detail.value?.meta.id !== bankId) return;
-      detail.value = { ...detail.value, questions: detail.value.questions.map((q) => (q.id === updated.id ? updated : q)) };
-      const syncedKeys = syncOptionKeysAfterEdit(optionKeys.value[updated.id], updated.options.map((o) => o.key));
-      optionKeys.value = { ...optionKeys.value, [updated.id]: syncedKeys };
-      // 修正题干/选项/答案后清掉本轮旧判分结果，便于立刻重判
-      if (outcomes.value[updated.id]) {
-        const nextOut = { ...outcomes.value };
-        delete nextOut[updated.id];
-        outcomes.value = nextOut;
-      }
-      editingQuestion.value = null;
-      persistSnapshot();
-      notify("题目已更新，可重新作答判分");
-    } catch (err) {
-      notify(`保存题目失败：${errText(err)}`, true);
-    } finally {
-      savingEdit.value = false;
-    }
-  }
-
-  async function deleteQuestion(q: QuizQuestion): Promise<void> {
-    if (!detail.value || savingEdit.value) return;
-    if (typeof window.confirm === "function" && !window.confirm("确认从题库永久删除这道题？")) return;
-    savingEdit.value = true;
-    const bankId = detail.value.meta.id;
-    try {
-      const res = await deleteQuestionAction(bankId, q.id);
-      if (detail.value?.meta.id !== bankId) return;
-      detail.value = {
-        ...detail.value,
-        meta: { ...detail.value.meta, questionCount: res.questionCount },
-        questions: detail.value.questions.filter((item) => item.id !== q.id)
-      };
-      queue.value = queue.value.filter((id) => id !== q.id);
-      shortSubmittedIds.value = shortSubmittedIds.value.filter((id) => id !== q.id);
-      const nextAns = { ...answers.value }; delete nextAns[q.id]; answers.value = nextAns;
-      const nextOut = { ...outcomes.value }; delete nextOut[q.id]; outcomes.value = nextOut;
-      const nextOpt = { ...optionKeys.value }; delete nextOpt[q.id]; optionKeys.value = nextOpt;
-      const nextFill: Record<string, string> = {};
-      for (const [k, v] of Object.entries(fillAnswers.value)) if (k !== q.id && !k.startsWith(`${q.id}#`)) nextFill[k] = v;
-      fillAnswers.value = nextFill;
-      cursor.value = queue.value.length > 0 ? Math.min(cursor.value, queue.value.length - 1) : 0;
-      editingQuestion.value = null;
-      await refreshProgressOnly(bankId);
-      persistSnapshot();
-      notify("题目已删除");
-    } catch (err) {
-      notify(`删除题目失败：${errText(err)}`, true);
-    } finally {
-      savingEdit.value = false;
-    }
-  }
-
-  async function exportBankJson(): Promise<void> {
-    if (!detail.value) return;
-    try {
-      const res = await exportBankJsonAction(detail.value.meta.id);
-      downloadQuizJson(res.filename, res.data);
-      const imgHint = res.imageCount > 0 ? `（含 ${res.imageCount} 张内嵌图片）` : "";
-      const warnHint = res.warnings.length > 0 ? `，跳过 ${res.warnings.length} 张异常图片` : "";
-      notify(`已导出 ${res.filename}${imgHint}${warnHint}`);
-    } catch (err) {
-      notify(`导出题库失败：${errText(err)}`, true);
-    }
-  }
+  const { saveEditedQuestion, deleteQuestion, redoQuestion, renameBank, exportBankJson } = createQuizItemActions({
+    banks, detail, queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds,
+    savingEdit, editingQuestion, refreshProgressOnly, persistSnapshot, notify
+  });
 
   function clearImportFeedback(): void {
     importReceipt.value = null;
@@ -586,6 +523,7 @@ export function useQuizController(notify: NotifyFn) {
     tagFilter.value = "";
     untouchedOnly.value = false;
     favoriteOnly.value = false;
+    missingAnswerOnly.value = false;
     await persistSettings({ selectedTypes: [] } as SettingsPatch);
     await beginRound(false);
   }
@@ -623,13 +561,13 @@ export function useQuizController(notify: NotifyFn) {
     loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
     examSubmitting, examElapsedText, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
-    tagFilter, keyword, untouchedOnly, favoriteOnly, importModalOpen, importBusy, importReceipt, importError, editingQuestion,
+    tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, importBusy, importReceipt, importError, editingQuestion,
     answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, roundQuestions, currentQuestion, visibleEntries,
     showSummary, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-    init, reloadBanks, selectBank, removeBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
-    toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
+    init, reloadBanks, selectBank, removeBank, renameBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
+    toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
-    submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
+    submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
     saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
     nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
   };

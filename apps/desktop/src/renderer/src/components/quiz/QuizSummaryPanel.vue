@@ -6,8 +6,14 @@
         共 {{ total }} 题 · 答对 <strong class="is-ok">{{ correct }}</strong> 题 · 答错 <strong class="is-bad">{{ wrong }}</strong> 题 ·
         正确率 <strong class="quiz-accuracy">{{ accuracy }}%</strong>
       </p>
-      <p v-if="isExam" class="quiz-summary-sub">用时 {{ elapsedText }}<template v-if="pendingShort > 0"> · 还有 {{ pendingShort }} 道主观题待自评（主观题已作答未计入判错）</template></p>
-      <p v-else-if="pendingShort > 0" class="quiz-summary-sub">还有 {{ pendingShort }} 道主观题待自评</p>
+      <p v-if="isExam" class="quiz-summary-sub">
+        用时 {{ elapsedText }}<template v-if="pendingShort > 0"> · 还有 {{ pendingShort }} 道主观题待自评（未计入判错）</template><template v-if="(missingCount ?? 0) > 0"> · 跳过 {{ missingCount }} 道待补答案题</template>
+      </p>
+      <p v-else-if="pendingShort > 0 || (missingCount ?? 0) > 0" class="quiz-summary-sub">
+        <template v-if="pendingShort > 0">还有 {{ pendingShort }} 道主观题待自评</template>
+        <template v-if="pendingShort > 0 && (missingCount ?? 0) > 0"> · </template>
+        <template v-if="(missingCount ?? 0) > 0">另有 {{ missingCount }} 道题待补答案</template>
+      </p>
     </div>
     <div class="quiz-summary-actions">
       <button type="button" class="btn btn-primary btn-sm" @click="emit('retry')">再来一轮</button>
@@ -24,6 +30,7 @@ defineProps<{
   wrong: number;
   accuracy: number;
   pendingShort: number;
+  missingCount?: number;
   isExam: boolean;
   elapsedText: string;
   exporting: boolean;

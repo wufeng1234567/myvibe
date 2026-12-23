@@ -636,7 +636,8 @@ export function startQuizRound(root: string, payload: StartQuizRoundPayload): Qu
     types: payload.types,
     tags: payload.tags,
     favoriteOnly: payload.favoriteOnly,
-    untouchedOnly: payload.untouchedOnly
+    untouchedOnly: payload.untouchedOnly,
+    missingAnswerOnly: payload.missingAnswerOnly
   };
   return buildQuizRound(payload.bankId, detail.questions, { ...options, progress });
 }

@@ -293,6 +293,7 @@ export function createCoreIpcHandlers(
     [IPC_CHANNELS.QUIZ_DELETE_QUESTION]: (payload) => core.deleteQuizQuestion(root, payload),
     [IPC_CHANNELS.QUIZ_EXPORT_BANK]: (payload) =>
       core.exportQuizBankJson(root, payload.bankId, { embedImages: payload.embedImages }),
+    [IPC_CHANNELS.QUIZ_UPDATE_BANK_META]: (payload) => core.updateQuizBankMeta(root, payload),
     [IPC_CHANNELS.QUIZ_START_ROUND]: (payload) => core.startQuizRound(root, payload),
     [IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]: (payload) => core.submitQuizAnswer(root, payload),
     [IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER]: (payload) => core.submitQuizShortAnswer(root, payload),

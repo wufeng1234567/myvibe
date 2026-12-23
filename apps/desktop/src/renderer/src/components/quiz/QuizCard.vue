@@ -155,6 +155,15 @@
         提交答案
       </button>
       <button
+        v-if="mode === 'practice' && outcome && !missingAnswer && q.type !== 'short'"
+        type="button"
+        class="btn btn-sm"
+        title="清除本题作答并重新作答"
+        @click="emit('redo-question', q)"
+      >
+        重做本题
+      </button>
+      <button
         v-if="viewMode === 'single'"
         type="button"
         class="btn btn-sm"
@@ -201,6 +210,7 @@ const emit = defineEmits<{
   (e: "submit-short", q: QuizQuestion): void;
   (e: "self-assess", q: QuizQuestion, correct: boolean): void;
   (e: "redo-short", q: QuizQuestion): void;
+  (e: "redo-question", q: QuizQuestion): void;
   (e: "next"): void;
   (e: "toggle-favorite", q: QuizQuestion): void;
   (e: "edit", q: QuizQuestion): void;

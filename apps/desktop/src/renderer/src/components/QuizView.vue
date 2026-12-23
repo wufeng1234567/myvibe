@@ -6,6 +6,7 @@
       :loading="loading"
       @select="selectBank"
       @remove="removeBank"
+      @rename="renameBank"
       @refresh="reloadBanks"
       @open-import="importModalOpen = true"
       @import-sample="handleImportRequest({ kind: 'sample' })"
@@ -60,6 +61,8 @@
           :available-tags="availableTags"
           :untouched-only="untouchedOnly"
           :favorite-only="favoriteOnly"
+          :missing-answer-only="missingAnswerOnly"
+          :missing-answer-count="missingAnswerCount"
           :keyword="keyword"
           :matched-count="visibleEntries.length"
           @set-answer-mode="setAnswerMode"
@@ -68,6 +71,7 @@
           @set-tag="setTagFilter"
           @toggle-untouched="toggleUntouchedFilter"
           @toggle-favorite="toggleFavoriteFilter"
+          @toggle-missing="toggleMissingFilter"
           @clear-filters="clearAllFilters"
           @update:keyword="keyword = $event"
           @shuffle-questions-change="onShuffleQuestionsModel"
@@ -88,6 +92,7 @@
           :wrong="roundWrong"
           :accuracy="roundAccuracy"
           :pending-short="shortPendingAssess"
+          :missing-count="roundMissingCount"
           :is-exam="isExam"
           :elapsed-text="examElapsedText"
           :exporting="exportingNote"
@@ -123,6 +128,7 @@
             @submit-short="submitShortAnswer"
             @self-assess="selfAssessShort"
             @redo-short="redoShort"
+            @redo-question="redoQuestion"
             @next="nextQuestion"
             @toggle-favorite="toggleFavorite"
             @edit="editingQuestion = $event"
@@ -214,14 +220,14 @@ const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }
 const {
   loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
   queue, cursor, answers, fillAnswers, outcomes, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
-  exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly,
+  exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
   importModalOpen, importBusy, importReceipt, importError, editingQuestion,
   answerMode, isExam, selectedTypes, favoriteIds, visibleEntries, showSummary, roundNotice,
   roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-  init, reloadBanks, selectBank, removeBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
-  toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
+  init, reloadBanks, selectBank, removeBank, renameBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
+  toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
-  submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
+  submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
   saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
   nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
 } = useQuizController((msg, isError) => emit("notify", msg, isError));

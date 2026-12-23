@@ -56,6 +56,8 @@ export interface BuildQuizRoundOptions {
   favoriteOnly?: boolean;
   /** 只抽尚未作答的题（无进度记录或 attempts === 0） */
   untouchedOnly?: boolean;
+  /** 只抽待补答案的题（answer 为空数组） */
+  missingAnswerOnly?: boolean;
   /** 指定种子（可复现）；缺省自动生成 */
   seed?: number;
   /** 是否打乱每题选项展示顺序 */
@@ -105,6 +107,9 @@ export function buildQuizRound(
       const rec = options.progress?.[q.id];
       return !rec || rec.attempts <= 0;
     });
+  }
+  if (options.missingAnswerOnly) {
+    pool = pool.filter((q) => q.answer.length === 0);
   }
   if (mode === "random") pool = shuffleQuizArray(pool, rng);
 

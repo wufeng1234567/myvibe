@@ -44,5 +44,6 @@ export {
   exportQuizBankJson,
   selfAssessQuizShortAnswer,
   toggleQuizFavorite,
+  updateQuizBankMeta,
   updateQuizQuestion
 } from "./quizStoreOps.js";

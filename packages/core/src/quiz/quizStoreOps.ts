@@ -430,3 +430,37 @@ export function exportQuizBankJson(
     warnings
   };
 }
+
+/** 更新题库元数据（名称 / 描述 / 标签），不改动题目与作答进度 */
+export function updateQuizBankMeta(
+  root: string,
+  payload: { bankId: string; name?: string; description?: string; tags?: string[] }
+): QuizBankMeta {
+  const bankId = String(payload?.bankId ?? "");
+  if (!QUIZ_BANK_ID_RE.test(bankId)) throw new Error(`bankId 不合法：${bankId}`);
+  const detail = getQuizBankDetail(root, bankId);
+  if (!detail) throw new Error(`未找到题库：${bankId}`);
+
+  const nextName =
+    payload.name !== undefined ? cleanQuizText(payload.name).slice(0, 120) : detail.meta.name;
+  if (!nextName) throw new Error("题库名称不能为空");
+  const nextDesc =
+    payload.description !== undefined
+      ? cleanQuizText(payload.description).slice(0, 1000)
+      : detail.meta.description;
+  const nextTags =
+    payload.tags !== undefined
+      ? [...new Set(payload.tags.map((t) => cleanQuizText(t)).filter(Boolean))].slice(0, 20)
+      : detail.meta.tags;
+
+  const meta: QuizBankMeta = {
+    ...detail.meta,
+    name: nextName,
+    description: nextDesc,
+    tags: nextTags,
+    updatedAt: new Date().toISOString()
+  };
+  writeBankFile(root, meta, detail.questions);
+  syncBankMeta(root, meta);
+  return meta;
+}

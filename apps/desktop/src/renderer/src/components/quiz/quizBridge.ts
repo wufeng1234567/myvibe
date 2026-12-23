@@ -4,6 +4,7 @@
  */
 import type {
   QuizAnswerOutcome,
+  QuizBankMeta,
   QuizBankProgressSummary,
   QuizDeleteQuestionResult,
   QuizExportBankResult,
@@ -49,6 +50,7 @@ export interface QuizBridgeExtras {
   }): Promise<QuizQuestion>;
   deleteQuizQuestion(payload: { bankId: string; questionId: string }): Promise<QuizDeleteQuestionResult>;
   exportQuizBank(payload: { bankId: string; embedImages?: boolean }): Promise<QuizExportBankResult>;
+  updateQuizBankMeta(payload: { bankId: string; name?: string; description?: string; tags?: string[] }): Promise<QuizBankMeta>;
 }
 
 export type SnapshotExtras = {

@@ -129,3 +129,7 @@ export async function deleteQuestionAction(bankId: string, questionId: string) {
 export async function exportBankJsonAction(bankId: string) {
   return quizBridge().exportQuizBank({ bankId, embedImages: true });
 }
+
+export async function renameBankAction(bankId: string, name: string) {
+  return quizBridge().updateQuizBankMeta({ bankId, name });
+}

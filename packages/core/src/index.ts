@@ -504,6 +504,7 @@ export {
   submitQuizAnswer,
   submitQuizShortAnswer,
   toggleQuizFavorite,
+  updateQuizBankMeta,
   updateQuizQuestion,
   type BuildQuizRoundOptions,
   type QuizImportBankPayload,

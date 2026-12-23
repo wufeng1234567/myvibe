@@ -85,6 +85,9 @@
       </select>
       <label class="quiz-check"><input type="checkbox" :checked="untouchedOnly" @change="emit('toggle-untouched')" />仅未答</label>
       <label class="quiz-check"><input type="checkbox" :checked="favoriteOnly" @change="emit('toggle-favorite')" />仅收藏</label>
+      <label v-if="(missingAnswerCount ?? 0) > 0 || missingAnswerOnly" class="quiz-check">
+        <input type="checkbox" :checked="missingAnswerOnly" @change="emit('toggle-missing')" />仅待补 ({{ missingAnswerCount ?? 0 }})
+      </label>
       <div class="quiz-search-wrap">
         <input v-model="keywordModel" class="quiz-search-input" type="search" placeholder="搜索题干 / 选项 / 解析…" />
         <button v-if="keyword" type="button" class="quiz-search-clear" aria-label="清空搜索" @click="keywordModel = ''">×</button>
@@ -122,6 +125,8 @@ const props = defineProps<{
   availableTags: string[];
   untouchedOnly: boolean;
   favoriteOnly: boolean;
+  missingAnswerOnly?: boolean;
+  missingAnswerCount?: number;
   keyword: string;
   matchedCount: number;
 }>();
@@ -133,6 +138,7 @@ const emit = defineEmits<{
   (e: "set-tag", tag: string): void;
   (e: "toggle-untouched"): void;
   (e: "toggle-favorite"): void;
+  (e: "toggle-missing"): void;
   (e: "clear-filters"): void;
   (e: "update:keyword", value: string): void;
   (e: "shuffle-questions-change", value: boolean): void;
@@ -164,6 +170,7 @@ const activeFilterCount = computed(() => props.selectedTypes.length
   + (props.tagFilter ? 1 : 0)
   + (props.untouchedOnly ? 1 : 0)
   + (props.favoriteOnly ? 1 : 0)
+  + (props.missingAnswerOnly ? 1 : 0)
   + (props.keyword.trim() ? 1 : 0));
 
 function toggleMenu(which: "settings" | "more"): void {

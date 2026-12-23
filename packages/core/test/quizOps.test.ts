@@ -5,14 +5,17 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
   appendQuizQuestions,
+  buildQuizRound,
   deleteQuizQuestion,
   exportQuizBankJson,
   getQuizBankDetail,
   getQuizProgressSummary,
   getQuizSessionSnapshot,
   importQuizBank,
+  listQuizBanks,
   saveQuizSessionSnapshot,
   submitQuizAnswer,
+  updateQuizBankMeta,
   updateQuizQuestion
 } from "../src/index.js";
 
@@ -160,5 +163,28 @@ describe("quiz ops: deleteQuizQuestion / exportQuizBankJson / allowMissingAnswer
     const graded = submitQuizAnswer(root, { bankId: "missing-ans-bank", questionId: "m1", response: ["B"] });
     assert.equal(graded.correct, true);
     assert.equal(graded.pendingAnswer, undefined);
+  });
+
+  it("renames bank metadata without touching questions or progress and filters missingAnswerOnly rounds", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "meta-bank",
+      name: "原题库名",
+      allowMissingAnswer: true,
+      questions: [
+        { id: "k1", type: "single", stem: "有答案题", options: ["A. 1", "B. 2"], answer: "A" },
+        { id: "k2", type: "single", stem: "无答案题", options: ["A. 1", "B. 2"] }
+      ]
+    });
+    submitQuizAnswer(root, { bankId: "meta-bank", questionId: "k1", response: ["A"] });
+
+    const renamed = updateQuizBankMeta(root, { bankId: "meta-bank", name: "新电路复习题库", description: "重命名后" });
+    assert.equal(renamed.name, "新电路复习题库");
+    assert.equal(listQuizBanks(root).find((b) => b.id === "meta-bank")?.name, "新电路复习题库");
+    assert.equal(getQuizProgressSummary(root, "meta-bank")?.answered, 1);
+
+    const detail = getQuizBankDetail(root, "meta-bank")!;
+    const missingRound = buildQuizRound("meta-bank", detail.questions, { missingAnswerOnly: true, mode: "ordered" });
+    assert.deepEqual(missingRound.questionIds, ["k2"]);
   });
 });
