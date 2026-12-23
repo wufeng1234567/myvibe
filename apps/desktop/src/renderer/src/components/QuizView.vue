@@ -11,6 +11,18 @@
       @import-sample="handleImportRequest({ kind: 'sample' })"
     />
 
+    <PaneResizer
+      storage-key="myvibe:pane-width:quiz-side"
+      css-var="--quiz-side-width"
+      :default-width="268"
+      :min-width="200"
+      :max-width="460"
+      :min-opposite-width="640"
+      clear-var-on-reset
+      target-selector=".quiz-side"
+      title="拖拽调整题库栏宽度（双击恢复默认）"
+    />
+
     <section class="quiz-main">
       <template v-if="detail">
         <header class="quiz-head">
@@ -133,6 +145,20 @@
       </div>
     </section>
 
+    <PaneResizer
+      v-if="detail && queue.length > 0"
+      storage-key="myvibe:pane-width:quiz-sheet"
+      css-var="--quiz-sheet-width"
+      :default-width="238"
+      :min-width="188"
+      :max-width="440"
+      :min-opposite-width="640"
+      clear-var-on-reset
+      reverse
+      target-selector=".quiz-answer-sheet"
+      title="拖拽调整答题卡宽度（双击恢复默认）"
+    />
+
     <QuizAnswerSheet
       v-if="detail && queue.length > 0"
       :groups="answerSheetGroups"
@@ -175,6 +201,7 @@ import QuizAnswerSheet from "./quiz/QuizAnswerSheet.vue";
 import QuizImportModal from "./quiz/QuizImportModal.vue";
 import QuizSummaryPanel from "./quiz/QuizSummaryPanel.vue";
 import QuizEditQuestionModal from "./quiz/QuizEditQuestionModal.vue";
+import PaneResizer from "./common/PaneResizer.vue";
 import "./quizView.css";
 
 const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();

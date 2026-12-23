@@ -10,8 +10,8 @@
     :title="disabled ? '' : title"
     @pointerdown="onResizeStart"
     @dblclick="onReset"
-    @keydown.left.prevent="onStep(-20)"
-    @keydown.right.prevent="onStep(20)"
+    @keydown.left.prevent="onStep(props.reverse ? 20 : -20)"
+    @keydown.right.prevent="onStep(props.reverse ? -20 : 20)"
     @keydown.home.prevent="onReset"
   />
 </template>
@@ -37,6 +37,7 @@ const props = withDefaults(
     disabled?: boolean;
     variant?: "line" | "gap";
     targetSelector?: string;
+    reverse?: boolean;
     title?: string;
   }>(),
   {
@@ -48,6 +49,7 @@ const props = withDefaults(
     clearVarOnReset: false,
     disabled: false,
     variant: "line",
+    reverse: false,
     title: "拖拽调整栏宽（双击恢复默认）"
   }
 );
@@ -64,7 +66,8 @@ const { isResizing, applyInitialStyle, onResizeStart, stepWidth, resetWidth } = 
   clearVarOnReset: props.clearVarOnReset,
   disabled: () => props.disabled,
   hostEl: () => rootRef.value?.parentElement ?? null,
-  targetSelector: props.targetSelector
+  targetSelector: props.targetSelector,
+  reverse: props.reverse
 });
 
 function onStep(delta: number) {
@@ -119,6 +122,11 @@ onMounted(() => {
 .mv-pane-resizer:hover::after,
 .mv-pane-resizer:focus-visible::after {
   background: rgba(22, 29, 41, 0.26);
+}
+
+html[data-theme="dark"] .mv-pane-resizer:hover::after,
+html[data-theme="dark"] .mv-pane-resizer:focus-visible::after {
+  background: rgba(230, 236, 245, 0.28);
 }
 
 .mv-pane-resizer.is-active::after {

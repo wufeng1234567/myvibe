@@ -67,8 +67,10 @@ export interface ResizablePaneOptions {
   disabled?: Ref<boolean> | (() => boolean) | boolean;
   /** 写入 CSS 变量的宿主容器，缺省时使用返回 `hostRef` 或热区父元素 */
   hostEl?: Ref<HTMLElement | null> | (() => HTMLElement | null);
-  /** 用于按下瞬间读取当前实际宽度的目标面板选择器，缺省时取热区前一个兄弟节点 */
+  /** 用于按下瞬间读取当前实际宽度的目标面板选择器，缺省时取热区相邻兄弟节点（reverse=true 时取下一个） */
   targetSelector?: string;
+  /** 右侧面板反向拖拽：左拖变宽、右拖变窄，默认 false */
+  reverse?: boolean;
 }
 
 const GLOBAL_RESIZING_BODY_CLASS = "mv-global-col-resizing";
@@ -140,6 +142,7 @@ export function useResizablePane(options: ResizablePaneOptions) {
   const maxWidth = options.maxWidth ?? 640;
   const minOppositeWidth = options.minOppositeWidth ?? 340;
   const clearVarOnReset = Boolean(options.clearVarOnReset);
+  const reverse = Boolean(options.reverse);
 
   const initialStored = readStoredWidth(options.storageKey);
   const hasStoredWidth = ref<boolean>(initialStored !== null);
@@ -199,7 +202,11 @@ export function useResizablePane(options: ResizablePaneOptions) {
     const effectiveMax =
       hostWidth > 0 ? Math.max(minWidth, Math.min(maxWidth, hostWidth - minOppositeWidth)) : maxWidth;
     const targetEl = (
-      options.targetSelector ? host.querySelector(options.targetSelector) : handle?.previousElementSibling
+      options.targetSelector
+        ? host.querySelector(options.targetSelector)
+        : reverse
+          ? handle?.nextElementSibling
+          : handle?.previousElementSibling
     ) as HTMLElement | null;
     const measured = targetEl ? Math.round(targetEl.getBoundingClientRect().width) : width.value;
     const startWidth = clampWidth(
@@ -224,8 +231,10 @@ export function useResizablePane(options: ResizablePaneOptions) {
 
     const onPointerMove = (moveEvent: PointerEvent) => {
       if (isDisabled()) return;
+      const rawDelta = moveEvent.clientX - startX;
+      const signedDelta = reverse ? -rawDelta : rawDelta;
       const next = clampWidth(
-        startWidth + (moveEvent.clientX - startX),
+        startWidth + signedDelta,
         minWidth,
         effectiveMax,
         defaultWidth
