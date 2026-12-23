@@ -1,0 +1,201 @@
+<template>
+  <div class="quiz-toolbar-wrap">
+    <div class="quiz-toolbar">
+      <div class="quiz-toolbar-group">
+        <span class="quiz-view-switch" role="group" aria-label="答题模式">
+          <button type="button" class="quiz-view-btn" :class="{ active: answerMode === 'practice' }" title="练习判分" @click="emit('set-answer-mode', 'practice')">刷题</button>
+          <button type="button" class="quiz-view-btn" :class="{ active: answerMode === 'exam' }" title="只作答不判分，交卷统一出分" @click="emit('set-answer-mode', 'exam')">模拟考试</button>
+          <button type="button" class="quiz-view-btn" :class="{ active: answerMode === 'review' }" title="直接看答案与解析" @click="emit('set-answer-mode', 'review')">背题</button>
+        </span>
+
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'is-active-btn': filtersOpen || activeFilterCount > 0 }"
+          :aria-expanded="filtersOpen"
+          @click="filtersOpen = !filtersOpen"
+        >筛选<span v-if="activeFilterCount > 0"> · {{ activeFilterCount }}</span></button>
+
+        <div ref="settingsWrapRef" class="quiz-menu-wrap">
+          <button type="button" class="btn btn-sm" :class="{ 'is-active-btn': openMenu === 'settings' }" :aria-expanded="openMenu === 'settings'" @click="toggleMenu('settings')">出题设置 ▾</button>
+          <div v-if="openMenu === 'settings'" class="quiz-popover quiz-settings-popover">
+            <div class="quiz-pop-row">
+              <span class="quiz-pop-label">显示方式</span>
+              <span class="quiz-view-switch" role="group" aria-label="显示方式">
+                <button type="button" class="quiz-view-btn" :class="{ active: viewMode === 'waterfall' }" @click="emit('set-view-mode', 'waterfall')">瀑布流</button>
+                <button type="button" class="quiz-view-btn" :class="{ active: viewMode === 'single' }" @click="emit('set-view-mode', 'single')">逐题</button>
+              </span>
+            </div>
+            <label class="quiz-check quiz-pop-check"><input :checked="shuffleQuestions" type="checkbox" @change="onShuffleQuestions" />随机顺序</label>
+            <label class="quiz-check quiz-pop-check"><input :checked="shuffleOptions" type="checkbox" @change="onShuffleOptions" />选项乱序</label>
+            <div class="quiz-pop-row">
+              <label class="quiz-pop-label" for="quiz-round-limit-select">本次题量</label>
+              <select id="quiz-round-limit-select" :value="roundLimit" class="quiz-select" @change="onLimitChange">
+                <option :value="0">全部</option><option :value="10">10</option><option :value="20">20</option><option :value="50">50</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-sm quiz-pop-full" :class="{ 'is-active-btn': wrongOnlyActive }" :disabled="wrongCount === 0" @click="onBeginRound(true)">只刷错题 ({{ wrongCount }})</button>
+          </div>
+        </div>
+        <span v-if="roundNotice" class="quiz-stale-hint" title="旧快照题量与当前设置不同，重新抽题可应用新题量">{{ roundNotice }}</span>
+      </div>
+
+      <div class="quiz-toolbar-group quiz-toolbar-right">
+        <template v-if="isExam">
+          <span class="quiz-exam-timer" title="考试计时">⏱ {{ examElapsedText }}</span>
+          <button v-if="!examSubmitted" type="button" class="btn btn-primary btn-sm" :disabled="examSubmitting || queueCount === 0" @click="emit('submit-exam')">
+            {{ examSubmitting ? "交卷中…" : `交卷 (已答 ${examAnsweredCount}/${queueCount})` }}
+          </button>
+          <span v-else class="quiz-tag">已交卷</span>
+        </template>
+
+        <button type="button" class="btn btn-sm" @click="onBeginRound(false)">重新抽题</button>
+
+        <div ref="moreWrapRef" class="quiz-menu-wrap">
+          <button type="button" class="btn btn-sm" :class="{ 'is-active-btn': openMenu === 'more' }" :aria-expanded="openMenu === 'more'" @click="toggleMenu('more')">更多 ▾</button>
+          <div v-if="openMenu === 'more'" class="quiz-popover quiz-more-menu">
+            <button type="button" class="quiz-menu-item" :disabled="wrongCount === 0 || exportingNote" @click="onMenuAction('export')">{{ exportingNote ? "导出中…" : "导出错题笔记" }}</button>
+            <button type="button" class="quiz-menu-item" @click="onMenuAction('import')">导入 / 追加题目</button>
+            <div class="quiz-menu-divider" role="separator" />
+            <button type="button" class="quiz-menu-item is-danger" @click="onMenuAction('clear')">清除进度</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="filtersOpen" class="quiz-filter-bar">
+      <div class="quiz-chip-group">
+        <button
+          v-for="chip in TYPE_CHIPS"
+          :key="chip.value"
+          type="button"
+          class="quiz-chip"
+          :class="{ active: selectedTypes.includes(chip.value) }"
+          @click="emit('toggle-type', chip.value)"
+        >{{ chip.label }}</button>
+      </div>
+      <select :value="tagFilter" class="quiz-select" aria-label="标签筛选" @change="emit('set-tag', ($event.target as HTMLSelectElement).value)">
+        <option value="">全部标签</option>
+        <option v-for="t in availableTags" :key="t" :value="t">{{ t }}</option>
+      </select>
+      <label class="quiz-check"><input type="checkbox" :checked="untouchedOnly" @change="emit('toggle-untouched')" />仅未答</label>
+      <label class="quiz-check"><input type="checkbox" :checked="favoriteOnly" @change="emit('toggle-favorite')" />仅收藏</label>
+      <div class="quiz-search-wrap">
+        <input v-model="keywordModel" class="quiz-search-input" type="search" placeholder="搜索题干 / 选项 / 解析…" />
+        <button v-if="keyword" type="button" class="quiz-search-clear" aria-label="清空搜索" @click="keywordModel = ''">×</button>
+      </div>
+      <span v-if="keyword.trim()" class="quiz-search-hint">本轮命中 {{ matchedCount }} / {{ queueCount }} 题</span>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import type { QuizQuestionType } from "@myvibe/core";
+import type { AnswerModeValue } from "./quizBridge.js";
+
+const props = defineProps<{
+  answerMode: AnswerModeValue;
+  viewMode: "waterfall" | "single";
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  roundLimit: number;
+  isExam: boolean;
+  examSubmitted: boolean;
+  examSubmitting: boolean;
+  examElapsedText: string;
+  examAnsweredCount: number;
+  queueCount: number;
+  wrongCount: number;
+  wrongOnlyActive: boolean;
+  exportingNote: boolean;
+  roundNotice: string;
+  selectedTypes: string[];
+  tagFilter: string;
+  availableTags: string[];
+  untouchedOnly: boolean;
+  favoriteOnly: boolean;
+  keyword: string;
+  matchedCount: number;
+}>();
+
+const emit = defineEmits<{
+  (e: "set-answer-mode", mode: AnswerModeValue): void;
+  (e: "set-view-mode", mode: "waterfall" | "single"): void;
+  (e: "toggle-type", type: QuizQuestionType): void;
+  (e: "set-tag", tag: string): void;
+  (e: "toggle-untouched"): void;
+  (e: "toggle-favorite"): void;
+  (e: "update:keyword", value: string): void;
+  (e: "shuffle-questions-change", value: boolean): void;
+  (e: "shuffle-options-change", value: boolean): void;
+  (e: "save-round-limit", value: number): void;
+  (e: "begin-round", wrongOnly: boolean): void;
+  (e: "submit-exam"): void;
+  (e: "export-mistakes"): void;
+  (e: "open-import"): void;
+  (e: "clear-progress"): void;
+}>();
+
+const TYPE_CHIPS: Array<{ value: QuizQuestionType; label: string }> = [
+  { value: "single", label: "单选" }, { value: "multiple", label: "多选" }, { value: "judge", label: "判断" },
+  { value: "fill", label: "填空" }, { value: "short", label: "主观题" }
+];
+
+const filtersOpen = ref(false);
+const openMenu = ref<"settings" | "more" | null>(null);
+const settingsWrapRef = ref<HTMLElement | null>(null);
+const moreWrapRef = ref<HTMLElement | null>(null);
+
+const keywordModel = computed({
+  get: () => props.keyword,
+  set: (value: string) => emit("update:keyword", value)
+});
+const activeFilterCount = computed(() => props.selectedTypes.length
+  + (props.tagFilter ? 1 : 0)
+  + (props.untouchedOnly ? 1 : 0)
+  + (props.favoriteOnly ? 1 : 0)
+  + (props.keyword.trim() ? 1 : 0));
+
+function toggleMenu(which: "settings" | "more"): void {
+  openMenu.value = openMenu.value === which ? null : which;
+}
+
+function onShuffleQuestions(e: Event): void { emit("shuffle-questions-change", (e.target as HTMLInputElement).checked); }
+function onShuffleOptions(e: Event): void { emit("shuffle-options-change", (e.target as HTMLInputElement).checked); }
+function onLimitChange(e: Event): void { emit("save-round-limit", Number((e.target as HTMLSelectElement).value)); }
+
+function onBeginRound(wrongOnly: boolean): void {
+  openMenu.value = null;
+  emit("begin-round", wrongOnly);
+}
+
+function onMenuAction(action: "export" | "import" | "clear"): void {
+  openMenu.value = null;
+  if (action === "export") emit("export-mistakes");
+  else if (action === "import") emit("open-import");
+  else emit("clear-progress");
+}
+
+function onDocPointerDown(e: PointerEvent): void {
+  if (!openMenu.value) return;
+  const target = e.target as Node | null;
+  if (!target) return;
+  const inSettings = settingsWrapRef.value?.contains(target) ?? false;
+  const inMore = moreWrapRef.value?.contains(target) ?? false;
+  if (!inSettings && !inMore) openMenu.value = null;
+}
+
+function onKeyDown(e: KeyboardEvent): void {
+  if (e.key === "Escape") openMenu.value = null;
+}
+
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocPointerDown);
+  window.addEventListener("keydown", onKeyDown);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onDocPointerDown);
+  window.removeEventListener("keydown", onKeyDown);
+});
+</script>

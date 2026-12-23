@@ -23,6 +23,8 @@ const VALID_TABS = new Set<DesktopTabId>([
   "bricks",
   "notes",
   "practice",
+  "interview",
+  "quiz",
   "persona",
   "agents",
   "ai",

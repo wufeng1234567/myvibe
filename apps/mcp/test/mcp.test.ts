@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe("@myvibe/mcp v0.1.0", () => {
-  it("registers all 38 tools, enforces soft local warnings, and exposes progressive vault, dialogue search, generator, AI gateway, DSH offload & outbound security tools", async () => {
+  it("registers all 50 tools, enforces soft local warnings, and exposes progressive vault, dialogue search, generator, AI gateway, DSH offload, quiz & outbound security tools", async () => {
     const dataRoot = makeTempDir("myvibe-mcp-data-");
     const extDir = makeTempDir("myvibe-mcp-ext-");
     const mockDshPath = path.join(extDir, "mock-dsh.mjs");
@@ -264,7 +264,7 @@ else runEmit();
 
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.equal(names.length, 38);
+      assert.equal(names.length, 50);
       assert.deepEqual(names, [
         "analyze_vault_multimodal",
         "archive_quick_note",
@@ -294,6 +294,18 @@ else runEmit();
         "log_habit_observation",
         "manage_vault_folder",
         "publish_brick",
+        "quiz_append_questions",
+        "quiz_delete_bank",
+        "quiz_get_bank",
+        "quiz_get_progress",
+        "quiz_import_bank",
+        "quiz_list_banks",
+        "quiz_reset_progress",
+        "quiz_self_assess_short",
+        "quiz_start_round",
+        "quiz_submit_answer",
+        "quiz_submit_short_answer",
+        "quiz_update_question",
         "read_file_chunk",
         "recall_context",
         "reflect_developer_persona",
@@ -307,7 +319,7 @@ else runEmit();
       ]);
 
       const status = parseJson(await client.callTool({ name: "bricks_status", arguments: {} }));
-      assert.equal(status.serverVersion, "0.1.6");
+      assert.equal(status.serverVersion, "0.1.7");
       assert.equal(status.totalVaultFiles, 1);
 
       // Soft warning on local brick save (not hard-blocked)

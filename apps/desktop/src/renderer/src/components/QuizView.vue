@@ -1,0 +1,227 @@
+<template>
+  <div class="quiz-workbench">
+    <QuizSidebar
+      :banks="banks"
+      :selected-bank-id="selectedBankId"
+      :loading="loading"
+      @select="selectBank"
+      @remove="removeBank"
+      @refresh="reloadBanks"
+      @open-import="importModalOpen = true"
+      @import-sample="handleImportRequest({ kind: 'sample' })"
+    />
+
+    <section class="quiz-main">
+      <template v-if="detail">
+        <header class="quiz-head">
+          <div class="quiz-head-text">
+            <h1 class="quiz-title" :title="detail.meta.name">{{ detail.meta.name }}</h1>
+            <p class="quiz-desc">
+              <span class="quiz-desc-text">{{ detail.meta.description || "题库刷题" }}</span>
+              <span v-if="detail.meta.sourceFile" class="quiz-source-file" :title="detail.meta.sourceFile">来源文件：{{ sourceFileBase }}</span>
+            </p>
+          </div>
+          <div class="quiz-head-stats">
+            已答 {{ progress?.answered ?? 0 }} / {{ detail.meta.questionCount }} · 正确率 {{ progress?.accuracy ?? 0 }}% · 收藏 {{ favoriteIds.length }}
+          </div>
+        </header>
+
+        <QuizToolbar
+          :answer-mode="answerMode"
+          :view-mode="viewMode"
+          :shuffle-questions="settings.shuffleQuestions"
+          :shuffle-options="settings.shuffleOptions"
+          :round-limit="roundLimit"
+          :is-exam="isExam"
+          :exam-submitted="examSubmitted"
+          :exam-submitting="examSubmitting"
+          :exam-elapsed-text="examElapsedText"
+          :exam-answered-count="examAnsweredCount"
+          :queue-count="queue.length"
+          :wrong-count="progress?.wrongQuestionIds.length ?? 0"
+          :wrong-only-active="wrongOnlyActive"
+          :exporting-note="exportingNote"
+          :round-notice="roundNotice"
+          :selected-types="selectedTypes"
+          :tag-filter="tagFilter"
+          :available-tags="availableTags"
+          :untouched-only="untouchedOnly"
+          :favorite-only="favoriteOnly"
+          :keyword="keyword"
+          :matched-count="visibleEntries.length"
+          @set-answer-mode="setAnswerMode"
+          @set-view-mode="setViewMode"
+          @toggle-type="toggleTypeFilter"
+          @set-tag="setTagFilter"
+          @toggle-untouched="toggleUntouchedFilter"
+          @toggle-favorite="toggleFavoriteFilter"
+          @update:keyword="keyword = $event"
+          @shuffle-questions-change="onShuffleQuestionsModel"
+          @shuffle-options-change="onShuffleOptionsModel"
+          @save-round-limit="onRoundLimitModel"
+          @begin-round="beginRound"
+          @submit-exam="submitExam"
+          @export-mistakes="exportMistakes('bank')"
+          @open-import="importModalOpen = true"
+          @clear-progress="clearProgress"
+        />
+
+        <QuizSummaryPanel
+          v-if="showSummary"
+          :total="queue.length"
+          :correct="roundCorrect"
+          :wrong="roundWrong"
+          :accuracy="roundAccuracy"
+          :pending-short="shortPendingAssess"
+          :is-exam="isExam"
+          :elapsed-text="examElapsedText"
+          :exporting="exportingNote"
+          @retry="beginRound(false)"
+          @wrong-only="beginRound(true)"
+          @export-wrong="exportMistakes('round')"
+        />
+
+        <div v-if="visibleEntries.length > 0" class="quiz-questions" :class="{ 'is-waterfall': viewMode === 'waterfall' }">
+          <QuizCard
+            v-for="entry in visibleEntries"
+            :key="entry.q.id"
+            :q="entry.q"
+            :index="entry.i"
+            :total="queue.length"
+            :is-current="entry.i === cursor"
+            :view-mode="viewMode"
+            :mode="answerMode"
+            :exam-submitted="examSubmitted"
+            :display-keys="displayKeysFor(entry.q)"
+            :selected-keys="answers[entry.q.id] || []"
+            :fill-values="entry.q.type === 'fill' ? readFillValues(entry.q, fillAnswers) : []"
+            :short-text="fillAnswers[entry.q.id] || ''"
+            :outcome="outcomes[entry.q.id]"
+            :short-submitted="hasShortSubmitted(entry.q.id)"
+            :favorite="isFavorite(entry.q.id)"
+            :source-file="detail.meta.sourceFile"
+            :busy="examSubmitting"
+            @toggle-option="toggleOptionFor"
+            @update-short="updateFill"
+            @update-blank="updateBlank"
+            @submit-answer="submitAnswerFor"
+            @submit-short="submitShortAnswer"
+            @self-assess="selfAssessShort"
+            @redo-short="redoShort"
+            @next="nextQuestion"
+            @toggle-favorite="toggleFavorite"
+            @edit="editingQuestion = $event"
+          />
+        </div>
+
+        <div v-else class="quiz-empty quiz-main-empty">
+          <p v-if="keyword.trim() && queue.length > 0">当前关键词在本轮没有匹配题目。</p>
+          <p v-else>当前没有可显示的题目，可重新抽题或调整筛选条件。</p>
+          <div class="quiz-empty-btns">
+            <button type="button" class="btn btn-primary btn-sm" @click="beginRound(false)">重新抽题</button>
+            <button type="button" class="btn btn-sm" @click="resetFiltersAndDraw">清空筛选并抽题</button>
+            <button type="button" class="btn btn-sm" @click="importModalOpen = true">导入 / 模板</button>
+          </div>
+        </div>
+      </template>
+
+      <div v-else class="quiz-empty quiz-main-empty">
+        <p>从左侧选择题库开始刷题，或导入你的 JSON 题库。</p>
+        <div class="quiz-empty-btns">
+          <button type="button" class="btn btn-primary" @click="importModalOpen = true">导入 / 模板</button>
+        </div>
+      </div>
+    </section>
+
+    <QuizAnswerSheet
+      v-if="detail && queue.length > 0"
+      :groups="answerSheetGroups"
+      :total-bank-count="detail.meta.questionCount"
+      :cursor="cursor"
+      :progress="progress"
+      :favorite-count="favoriteIds.length"
+      :last-answered-text="lastAnsweredText"
+      :status-of="statusOf"
+      @jump="jumpToQuestion"
+    />
+
+    <QuizImportModal
+      :visible="importModalOpen"
+      :current-bank-id="detail?.meta.id ?? null"
+      :current-bank-name="detail?.meta.name ?? ''"
+      :busy="importBusy"
+      :receipt="importReceipt"
+      :error="importError"
+      @close="importModalOpen = false"
+      @submit="handleImportRequest"
+    />
+    <QuizEditQuestionModal
+      :question="editingQuestion"
+      :busy="savingEdit"
+      @close="editingQuestion = null"
+      @save="saveEditedQuestion"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted } from "vue";
+import { readFillValues, isQuestionAnswered } from "./quiz/quizRoundHelpers.js";
+import { useQuizController } from "./quiz/useQuizController.js";
+import QuizSidebar from "./quiz/QuizSidebar.vue";
+import QuizToolbar from "./quiz/QuizToolbar.vue";
+import QuizCard from "./quiz/QuizCard.vue";
+import QuizAnswerSheet from "./quiz/QuizAnswerSheet.vue";
+import QuizImportModal from "./quiz/QuizImportModal.vue";
+import QuizSummaryPanel from "./quiz/QuizSummaryPanel.vue";
+import QuizEditQuestionModal from "./quiz/QuizEditQuestionModal.vue";
+import "./quizView.css";
+
+const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();
+const {
+  loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
+  queue, cursor, answers, fillAnswers, outcomes, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount,
+  exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly,
+  importModalOpen, importBusy, importReceipt, importError, editingQuestion,
+  answerMode, isExam, selectedTypes, favoriteIds, visibleEntries, showSummary, roundNotice,
+  roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
+  init, reloadBanks, selectBank, removeBank, beginRound, setAnswerMode, setViewMode, saveRoundLimit,
+  toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
+  displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
+  submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
+  saveEditedQuestion, handleImportRequest, exportMistakes, clearProgress, nextQuestion, jumpToQuestion
+} = useQuizController((msg, isError) => emit("notify", msg, isError));
+
+const sourceFileBase = computed(() => (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "");
+
+function onShuffleQuestionsModel(val: boolean): void { settings.value.shuffleQuestions = val; void onShuffleQuestionsChange(); }
+function onShuffleOptionsModel(val: boolean): void { settings.value.shuffleOptions = val; void onShuffleOptionsChange(); }
+function onRoundLimitModel(val: number): void { roundLimit.value = val; void saveRoundLimit(); }
+
+function statusOf(qid: string): string {
+  const out = outcomes.value[qid];
+  if (out) return out.correct ? "correct" : "wrong";
+  if (shortSubmittedIdsHas(qid)) return "submitted";
+  if (isExam.value && !examSubmitted.value) {
+    const q = detail.value?.questions.find((item) => item.id === qid);
+    if (q && isQuestionAnswered(q, answers.value, fillAnswers.value)) return "submitted";
+  }
+  const rec = progress.value?.records?.[qid];
+  if (rec && rec.attempts > 0) return rec.lastCorrect === true ? "correct" : rec.lastCorrect === false ? "wrong" : "submitted";
+  return "todo";
+}
+
+function shortSubmittedIdsHas(qid: string): boolean {
+  return hasShortSubmitted(qid);
+}
+
+async function resetFiltersAndDraw(): Promise<void> {
+  keyword.value = "";
+  tagFilter.value = "";
+  untouchedOnly.value = false;
+  favoriteOnly.value = false;
+  await beginRound(false);
+}
+
+onMounted(() => { void init(); });
+</script>

@@ -1,0 +1,62 @@
+<template>
+  <aside class="quiz-answer-sheet" aria-label="答题卡">
+    <div class="quiz-sheet-head">
+      <span class="quiz-sheet-title">答题卡</span>
+      <span class="quiz-sheet-count">{{ progress?.answered ?? 0 }}/{{ totalBankCount }}</span>
+    </div>
+    <div class="quiz-sheet-record">
+      <div>已刷 {{ progress?.answered ?? 0 }} · 未刷 {{ progress?.untouched ?? 0 }}</div>
+      <div>答对 {{ progress?.correct ?? 0 }} · 答错 {{ progress?.wrong ?? 0 }} · 收藏 {{ favoriteCount }}</div>
+      <div>最近 {{ lastAnsweredText }}</div>
+    </div>
+    <div class="quiz-sheet-legend">
+      <span><i class="quiz-sheet-dot is-correct" />答对</span>
+      <span><i class="quiz-sheet-dot is-wrong" />答错</span>
+      <span><i class="quiz-sheet-dot is-submitted" />已提交</span>
+      <span><i class="quiz-sheet-dot is-todo" />未答</span>
+    </div>
+    <div class="quiz-sheet-groups">
+      <section v-for="group in groups" :key="group.label" class="quiz-sheet-group">
+        <div class="quiz-sheet-group-head">
+          <i class="quiz-sheet-group-dot" :class="`is-type-${group.kind}`" />
+          <span>{{ group.label }}</span>
+          <span class="quiz-sheet-group-count">{{ group.items.length }}</span>
+        </div>
+        <div class="quiz-sheet-grid">
+          <button
+            v-for="item in group.items"
+            :key="item.qid"
+            type="button"
+            class="quiz-sheet-cell"
+            :class="[`is-${statusOf(item.qid)}`, { 'is-current': item.i === cursor }]"
+            :title="cellTitle(item.i, item.qid)"
+            @click="emit('jump', item.i)"
+          >
+            {{ item.i + 1 }}
+          </button>
+        </div>
+      </section>
+    </div>
+    <div class="quiz-sheet-help">点题号跳转 · 快捷键 ←/→ 切题、A-D 选项、Enter 提交</div>
+  </aside>
+</template>
+
+<script setup lang="ts">
+import type { QuizBankProgressSummary } from "@myvibe/core";
+
+defineProps<{
+  groups: Array<{ label: string; kind: string; items: Array<{ i: number; qid: string }> }>;
+  totalBankCount: number;
+  cursor: number;
+  progress: QuizBankProgressSummary | null;
+  favoriteCount: number;
+  lastAnsweredText: string;
+  statusOf: (qid: string) => string;
+}>();
+
+const emit = defineEmits<{ (e: "jump", index: number): void }>();
+
+function cellTitle(index: number, qid: string): string {
+  return `第 ${index + 1} 题`;
+}
+</script>

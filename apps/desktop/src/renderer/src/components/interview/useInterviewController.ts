@@ -1,0 +1,641 @@
+/**
+ * 「模拟面试」工作台状态控制器 Composable：
+ * - 管理题库列表、当前会话、流式追问/评估进度、持久化模型与严格度设置、倒计时与复盘导出
+ */
+import type {
+  GatewayModelInfo,
+  InterviewCategory,
+  InterviewDifficulty,
+  InterviewMasteryStatus,
+  InterviewQuestionDetail,
+  InterviewQuestionListItem,
+  InterviewSession,
+  InterviewSettings,
+  InterviewStreamProgress,
+  InterviewStrictness
+} from "@myvibe/core";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { getCachedGatewayCatalog, warmGatewayCatalog } from "../../utils/workbenchSwrStore.js";
+import { buildInterviewTopicOptions, matchesInterviewTopic } from "./interviewTopicGroups.js";
+
+const DIFFICULTY_ORDER: Record<InterviewDifficulty, number> = {
+  easy: 0,
+  medium: 1,
+  hard: 2
+};
+
+function isFlashModelEntry(m: GatewayModelInfo): boolean {
+  const hay = `${m.id} ${m.displayName}`.toLowerCase();
+  if (/glm-5\.4|\b(pro|opus|ultra)\b/.test(hay) && !hay.includes("flash")) return false;
+  return /flash|\blite\b|\bmini\b/.test(hay);
+}
+
+interface QuestionStreamState {
+  requestId: string;
+  kind: "reply" | "evaluate";
+  phase: InterviewStreamProgress["phase"];
+  content: string;
+  reasoning: string;
+  optimisticSession?: InterviewSession;
+}
+
+export function useInterviewController(
+  notify: (msg: string, isError?: boolean) => void,
+  onJumpNote: (id: string) => void
+) {
+  const questions = ref<InterviewQuestionListItem[]>([]);
+  const listLoading = ref(false);
+  const detailLoading = ref(false);
+  const selectedId = ref("");
+  const detail = ref<InterviewQuestionDetail | null>(null);
+  const activeSession = ref<InterviewSession | null>(null);
+
+  const category = ref<InterviewCategory | "all">("all");
+  const difficulty = ref<InterviewDifficulty | "all">("all");
+  const statusFilter = ref<InterviewMasteryStatus | "all">("all");
+  const selectedTags = ref<string[]>([]);
+  const query = ref("");
+  const listCollapsed = ref(false);
+
+  const settings = ref<InterviewSettings>({
+    defaultModel: "",
+    reasoningEffort: "",
+    strictness: "pressure",
+    timerMinutes: 3
+  });
+  const gatewayModels = ref<GatewayModelInfo[]>([]);
+
+  function resolvePreferredFlashModelId(): string {
+    const flashModels = gatewayModels.value.filter(isFlashModelEntry);
+    const preferred = flashModels.find((m) => /deepseek/i.test(m.id)) ?? flashModels[0];
+    return preferred?.id || gatewayModels.value[0]?.id || "";
+  }
+
+  function resolveModelReasoningLevels(modelId: string): string[] {
+    const clean = modelId.trim();
+    if (clean) {
+      return gatewayModels.value.find((m) => m.id === clean)?.reasoningLevels ?? [];
+    }
+    const preferredId = resolvePreferredFlashModelId();
+    if (preferredId) {
+      return gatewayModels.value.find((m) => m.id === preferredId)?.reasoningLevels ?? [];
+    }
+    return ["low", "medium", "high"];
+  }
+
+  function pickConcreteEffort(levels: string[]): string {
+    if (levels.length === 0) return "";
+    if (levels.includes("high")) return "high";
+    if (levels.includes("medium")) return "medium";
+    return levels[0] || "";
+  }
+
+  const availableReasoningLevels = computed<string[]>(() =>
+    resolveModelReasoningLevels(settings.value.defaultModel)
+  );
+
+  const draftAnswer = ref("");
+  const exporting = ref(false);
+  const generating = ref(false);
+  const reportOpen = ref(false);
+  const generateModalOpen = ref(false);
+
+  // 按题目 ID 隔离流式追问与评估状态，彻底杜绝切换会话时串流与跨题覆盖
+  const questionStreams = ref<Record<string, QuestionStreamState>>({});
+  const generateRequestId = ref("");
+  const generatePhase = ref<InterviewStreamProgress["phase"] | "">("");
+
+  const activeStream = computed(() =>
+    selectedId.value ? (questionStreams.value[selectedId.value] ?? null) : null
+  );
+  const submitting = computed(() => activeStream.value?.kind === "reply");
+  const evaluating = computed(() => activeStream.value?.kind === "evaluate");
+  const streamKind = computed<InterviewStreamProgress["kind"] | "">(() =>
+    generating.value ? "generate" : (activeStream.value?.kind ?? "")
+  );
+  const streamPhase = computed<InterviewStreamProgress["phase"] | "">(() =>
+    generating.value ? generatePhase.value : (activeStream.value?.phase ?? "")
+  );
+  const streamContent = computed(() => activeStream.value?.content ?? "");
+  const streamReasoning = computed(() => activeStream.value?.reasoning ?? "");
+
+  const elapsedSeconds = ref(0);
+  const timerRunning = ref(false);
+  let timerHandle: number | undefined;
+  let unsubscribeStream: (() => void) | null = null;
+  let reqSeq = 0;
+
+  function nextRequestId(prefix: string): string {
+    reqSeq += 1;
+    return `${prefix}_${Date.now().toString(36)}_${reqSeq}`;
+  }
+
+  const tagOptions = computed(() => buildInterviewTopicOptions(questions.value));
+
+  const activeFilterCount = computed(
+    () =>
+      (category.value !== "all" ? 1 : 0) +
+      (difficulty.value !== "all" ? 1 : 0) +
+      (statusFilter.value !== "all" ? 1 : 0) +
+      selectedTags.value.length
+  );
+
+  function toggleTag(tag: string): void {
+    const idx = selectedTags.value.indexOf(tag);
+    if (idx >= 0) {
+      selectedTags.value = selectedTags.value.filter((t) => t !== tag);
+    } else {
+      selectedTags.value = [...selectedTags.value, tag];
+    }
+  }
+
+  function resetFilters(): void {
+    category.value = "all";
+    difficulty.value = "all";
+    statusFilter.value = "all";
+    selectedTags.value = [];
+  }
+
+  const filteredQuestions = computed(() => {
+    const q = query.value.trim().toLowerCase();
+    const activeTags = selectedTags.value;
+    return questions.value
+      .filter((item) => {
+        if (category.value !== "all" && item.category !== category.value) return false;
+        if (difficulty.value !== "all" && item.difficulty !== difficulty.value) return false;
+        if (statusFilter.value !== "all" && item.status !== statusFilter.value) return false;
+        if (activeTags.length > 0 && !activeTags.some((t) => matchesInterviewTopic(item.tags, t))) return false;
+        if (q) {
+          const hay = `${item.title} ${item.targetAbility} ${item.tags.join(" ")}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          (DIFFICULTY_ORDER[a.difficulty] ?? 1) - (DIFFICULTY_ORDER[b.difficulty] ?? 1)
+      );
+  });
+
+  const isTimerTight = computed(() => elapsedSeconds.value >= (settings.value.timerMinutes || 3) * 60);
+
+  function startTimer(): void {
+    if (timerRunning.value) return;
+    timerRunning.value = true;
+    timerHandle = window.setInterval(() => {
+      elapsedSeconds.value += 1;
+    }, 1000);
+  }
+
+  function stopTimer(): void {
+    timerRunning.value = false;
+    if (timerHandle !== undefined) {
+      window.clearInterval(timerHandle);
+      timerHandle = undefined;
+    }
+  }
+
+  function resetTimer(): void {
+    stopTimer();
+    elapsedSeconds.value = 0;
+  }
+
+  async function loadModels(): Promise<void> {
+    const cached = getCachedGatewayCatalog();
+    if (cached?.ok) {
+      gatewayModels.value = cached.models;
+      return;
+    }
+    try {
+      const cat = await warmGatewayCatalog();
+      if (cat?.ok) gatewayModels.value = cat.models;
+    } catch {
+      // 网关未配置时静默忽略
+    }
+  }
+
+  async function refreshList(preserveSelection = true): Promise<void> {
+    listLoading.value = true;
+    try {
+      const items = await window.myvibe.listInterviewQuestions({});
+      questions.value = items;
+      if (!preserveSelection || !selectedId.value || !items.some((i) => i.id === selectedId.value)) {
+        const firstTarget = filteredQuestions.value[0] ?? items[0];
+        if (firstTarget) {
+          await selectQuestion(firstTarget.id);
+        } else {
+          selectedId.value = "";
+          detail.value = null;
+          activeSession.value = null;
+        }
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      listLoading.value = false;
+    }
+  }
+
+  async function selectQuestion(id: string): Promise<void> {
+    selectedId.value = id;
+    detailLoading.value = true;
+    reportOpen.value = false;
+    resetTimer();
+    const pending = questionStreams.value[id];
+    activeSession.value = pending?.optimisticSession ?? null;
+    try {
+      const res = await window.myvibe.getInterviewDetail(id);
+      // 防止快速连切题目时，先发出的慢请求覆盖当前选中的页面
+      if (selectedId.value !== id) return;
+      detail.value = res;
+      const latestPending = questionStreams.value[id];
+      if (latestPending?.optimisticSession) {
+        activeSession.value = latestPending.optimisticSession;
+      } else {
+        const latest = res?.sessions[0] ?? null;
+        activeSession.value = latest;
+        if (latest?.evaluation) {
+          elapsedSeconds.value = latest.elapsedSeconds;
+        }
+      }
+    } catch (err) {
+      if (selectedId.value === id) {
+        notify(err instanceof Error ? err.message : String(err), true);
+      }
+    } finally {
+      if (selectedId.value === id) {
+        detailLoading.value = false;
+      }
+    }
+  }
+
+  function startFreshSession(): void {
+    activeSession.value = null;
+    reportOpen.value = false;
+    draftAnswer.value = "";
+    resetTimer();
+    startTimer();
+  }
+
+  async function updateSettings(patch: Partial<InterviewSettings>): Promise<void> {
+    const next = { ...settings.value, ...patch };
+    settings.value = next;
+    try {
+      const saved = await window.myvibe.saveInterviewSettings(patch);
+      // 合并本地补丁，避免旧主进程未重启时裁掉新增配置字段导致界面回弹
+      settings.value = { ...next, ...saved, ...patch };
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  async function setStrictness(strictness: InterviewStrictness): Promise<void> {
+    await updateSettings({ strictness });
+  }
+
+  async function setDefaultModel(defaultModel: string): Promise<void> {
+    const targetLevels = resolveModelReasoningLevels(defaultModel);
+    const currentEffort = (settings.value.reasoningEffort || "").trim();
+    if (targetLevels.length === 0) {
+      if (currentEffort) {
+        await updateSettings({ defaultModel, reasoningEffort: "" });
+        return;
+      }
+      await updateSettings({ defaultModel });
+      return;
+    }
+    if (!currentEffort || !targetLevels.includes(currentEffort)) {
+      await updateSettings({ defaultModel, reasoningEffort: pickConcreteEffort(targetLevels) });
+      return;
+    }
+    await updateSettings({ defaultModel });
+  }
+
+  async function setReasoningEffort(reasoningEffort: string): Promise<void> {
+    await updateSettings({ reasoningEffort });
+  }
+
+  async function submitAnswer(): Promise<void> {
+    const answer = draftAnswer.value.trim();
+    if (!answer || !detail.value || submitting.value || evaluating.value) return;
+
+    // 快照提交前的会话与题目 ID，供乐观更新回滚、隔离串流与失败恢复使用
+    const prevSession = activeSession.value;
+    const questionId = detail.value.question.id;
+    const nowIso = new Date().toISOString();
+    const reqId = nextRequestId("req");
+
+    startTimer();
+    draftAnswer.value = "";
+    const candidateTurn = {
+      id: `opt_${Date.now()}`,
+      role: "candidate" as const,
+      content: answer,
+      createdAt: nowIso
+    };
+    const optimisticSession: InterviewSession =
+      !prevSession || prevSession.status !== "in_progress"
+        ? {
+            id: `opt_sess_${Date.now()}`,
+            questionId,
+            status: "in_progress",
+            strictness: settings.value.strictness,
+            turns: [
+              {
+                id: `opt_open_${Date.now()}`,
+                role: "interviewer" as const,
+                content: detail.value.question.prompt,
+                createdAt: nowIso
+              },
+              candidateTurn
+            ],
+            startedAt: nowIso,
+            updatedAt: nowIso,
+            elapsedSeconds: elapsedSeconds.value
+          }
+        : {
+            ...prevSession,
+            turns: [...prevSession.turns, candidateTurn],
+            updatedAt: nowIso
+          };
+
+    activeSession.value = optimisticSession;
+    questionStreams.value[questionId] = {
+      requestId: reqId,
+      kind: "reply",
+      phase: "thinking",
+      content: "",
+      reasoning: "",
+      optimisticSession
+    };
+
+    // 会话 ID 必须基于快照，避免把乐观临时 ID 误传为后端 sessionId
+    const existingId =
+      prevSession && prevSession.status === "in_progress" ? prevSession.id : undefined;
+
+    try {
+      const res = await window.myvibe.submitInterviewTurn({
+        questionId,
+        sessionId: existingId,
+        answer,
+        strictness: settings.value.strictness,
+        model: settings.value.defaultModel || undefined,
+        reasoningEffort: settings.value.reasoningEffort || undefined,
+        elapsedSeconds: elapsedSeconds.value,
+        requestId: reqId
+      });
+      await refreshList(true);
+      if (selectedId.value === questionId) {
+        activeSession.value = res.session;
+        const refreshed = await window.myvibe.getInterviewDetail(questionId);
+        if (selectedId.value === questionId && refreshed) {
+          detail.value = refreshed;
+        }
+      }
+    } catch (err) {
+      // 仅当用户仍停留在原题时恢复视图与输入框，避免误改其他题目的编辑区
+      if (selectedId.value === questionId) {
+        activeSession.value = prevSession;
+        if (!draftAnswer.value.trim()) draftAnswer.value = answer;
+      }
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      if (questionStreams.value[questionId]?.requestId === reqId) {
+        delete questionStreams.value[questionId];
+      }
+    }
+  }
+
+  async function evaluateCurrentSession(): Promise<void> {
+    if (!activeSession.value || evaluating.value || submitting.value) return;
+    const targetSession = activeSession.value;
+    const questionId = detail.value?.question.id || targetSession.questionId;
+    const questionTitle = detail.value?.question.title || "";
+    const reqId = nextRequestId("eval");
+
+    stopTimer();
+    questionStreams.value[questionId] = {
+      requestId: reqId,
+      kind: "evaluate",
+      phase: "thinking",
+      content: "",
+      reasoning: ""
+    };
+
+    try {
+      const res = await window.myvibe.evaluateInterviewSession({
+        sessionId: targetSession.id,
+        model: settings.value.defaultModel || undefined,
+        reasoningEffort: settings.value.reasoningEffort || undefined,
+        elapsedSeconds: elapsedSeconds.value,
+        requestId: reqId
+      });
+      await refreshList(true);
+      if (selectedId.value === questionId) {
+        activeSession.value = res.session;
+        reportOpen.value = true;
+        const refreshed = await window.myvibe.getInterviewDetail(questionId);
+        if (selectedId.value === questionId && refreshed) {
+          detail.value = refreshed;
+        }
+        notify(`评估完成：${res.evaluation.overallScore} 分`);
+      } else {
+        notify(`「${questionTitle || "上一题"}」评估完成：${res.evaluation.overallScore} 分`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      if (questionStreams.value[questionId]?.requestId === reqId) {
+        delete questionStreams.value[questionId];
+      }
+    }
+  }
+
+  async function handleGenerateQuestion(payload: {
+    topic: string;
+    category: InterviewCategory;
+    difficulty: InterviewDifficulty;
+  }): Promise<void> {
+    if (generating.value) return;
+    generating.value = true;
+    const reqId = nextRequestId("gen");
+    generateRequestId.value = reqId;
+    generatePhase.value = "thinking";
+
+    try {
+      const res = await window.myvibe.generateInterviewQuestion({
+        ...payload,
+        model: settings.value.defaultModel || undefined,
+        reasoningEffort: settings.value.reasoningEffort || undefined,
+        requestId: reqId
+      });
+      generateModalOpen.value = false;
+      await refreshList(true);
+      await selectQuestion(res.question.id);
+      notify(`已生成新题：${res.question.title}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      generating.value = false;
+      if (generateRequestId.value === reqId) {
+        generateRequestId.value = "";
+        generatePhase.value = "";
+      }
+    }
+  }
+
+  async function deleteCustomQuestion(id: string): Promise<void> {
+    const target = questions.value.find((q) => q.id === id);
+    if (!target || target.sourceType !== "ai_generated") return;
+    const curList = filteredQuestions.value;
+    const idx = curList.findIndex((q) => q.id === id);
+    const adjacent =
+      (idx >= 0 ? (curList[idx + 1] ?? curList[idx - 1]) : undefined) ??
+      questions.value.find((q) => q.id !== id);
+
+    try {
+      const res = await window.myvibe.deleteCustomInterviewQuestion(id);
+      if (!res?.deleted) {
+        notify("未找到可删除的自定义题目", true);
+        return;
+      }
+      questions.value = questions.value.filter((q) => q.id !== id);
+      if (questionStreams.value[id]) {
+        delete questionStreams.value[id];
+      }
+      if (selectedId.value === id) {
+        stopTimer();
+        draftAnswer.value = "";
+        reportOpen.value = false;
+        if (adjacent) {
+          await selectQuestion(adjacent.id);
+        } else {
+          selectedId.value = "";
+          detail.value = null;
+          activeSession.value = null;
+          resetTimer();
+        }
+      }
+      notify(`已删除题目：${target.title}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  async function exportCurrentPitfall(): Promise<void> {
+    if (!activeSession.value || exporting.value) return;
+    exporting.value = true;
+    try {
+      const saved = await window.myvibe.exportInterviewPitfall({
+        sessionId: activeSession.value.id
+      });
+      notify(`已沉淀到踩坑笔记：${saved.title || saved.id || "复盘笔记"}`);
+      if (saved.id) onJumpNote(saved.id);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      exporting.value = false;
+    }
+  }
+
+  onMounted(async () => {
+    unsubscribeStream = window.myvibe.onInterviewStreamProgress((progress) => {
+      if (!progress.requestId) return;
+      if (progress.kind === "generate") {
+        if (progress.requestId !== generateRequestId.value) return;
+        generatePhase.value = progress.phase;
+        return;
+      }
+      for (const entry of Object.values(questionStreams.value)) {
+        if (entry.requestId !== progress.requestId) continue;
+        entry.phase = progress.phase;
+        if (progress.partialContent) entry.content = progress.partialContent;
+        if (progress.reasoningContent) entry.reasoning = progress.reasoningContent;
+        break;
+      }
+    });
+    try {
+      const loaded = await window.myvibe.getInterviewSettings();
+      settings.value = {
+        ...settings.value,
+        ...loaded,
+        reasoningEffort: loaded.reasoningEffort ?? ""
+      };
+    } catch {
+      // 使用默认设置
+    }
+    await Promise.all([refreshList(false), loadModels()]);
+    // 首次进入或旧配置为空时，立即落盘具体的默认模型与思考强度（所选即所得，不显示虚无“默认”）
+    if (gatewayModels.value.length > 0) {
+      const patch: Partial<InterviewSettings> = {};
+      const currentModel = settings.value.defaultModel.trim();
+      const modelValid = Boolean(currentModel && gatewayModels.value.some((m) => m.id === currentModel));
+      const effectiveModel = modelValid ? currentModel : resolvePreferredFlashModelId();
+      if (effectiveModel && effectiveModel !== currentModel) {
+        patch.defaultModel = effectiveModel;
+      }
+      const levels = resolveModelReasoningLevels(effectiveModel);
+      const currentEffort = (settings.value.reasoningEffort || "").trim();
+      if (levels.length > 0 && (!currentEffort || !levels.includes(currentEffort))) {
+        patch.reasoningEffort = pickConcreteEffort(levels);
+      } else if (levels.length === 0 && currentEffort) {
+        patch.reasoningEffort = "";
+      }
+      if (Object.keys(patch).length > 0) {
+        await updateSettings(patch);
+      }
+    }
+  });
+
+  onBeforeUnmount(() => {
+    stopTimer();
+    unsubscribeStream?.();
+  });
+
+  return {
+    questions,
+    filteredQuestions,
+    listLoading,
+    detailLoading,
+    selectedId,
+    detail,
+    activeSession,
+    category,
+    difficulty,
+    statusFilter,
+    selectedTags,
+    tagOptions,
+    activeFilterCount,
+    query,
+    toggleTag,
+    resetFilters,
+    listCollapsed,
+    settings,
+    gatewayModels,
+    availableReasoningLevels,
+    draftAnswer,
+    submitting,
+    evaluating,
+    exporting,
+    generating,
+    reportOpen,
+    generateModalOpen,
+    streamContent,
+    streamReasoning,
+    streamPhase,
+    streamKind,
+    elapsedSeconds,
+    timerRunning,
+    isTimerTight,
+    selectQuestion,
+    startFreshSession,
+    setStrictness,
+    setDefaultModel,
+    setReasoningEffort,
+    submitAnswer,
+    evaluateCurrentSession,
+    handleGenerateQuestion,
+    deleteCustomQuestion,
+    exportCurrentPitfall
+  };
+}

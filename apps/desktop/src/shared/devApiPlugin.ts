@@ -150,6 +150,8 @@ export function myvibeDevApiPlugin(): Plugin {
         core.ensureRepoInitialized(root);
         core.ensureNotesInitialized(root);
         core.ensurePracticeInitialized(root);
+        core.ensureInterviewInitialized(root);
+        core.ensureQuizInitialized(root);
         core.reconcileDiskAssetsToDb(root);
       } catch (err) {
         console.error("[myvibe-dev-bridge] init warning:", err);
@@ -167,6 +169,12 @@ export function myvibeDevApiPlugin(): Plugin {
           core.runPersonaReflection(root, opts || { force: true }),
         [IPC_CHANNELS.PRACTICE_GENERATE]: (payload) =>
           core.generatePracticeFromSources(root, payload),
+        [IPC_CHANNELS.INTERVIEW_SUBMIT_TURN]: (payload) =>
+          core.submitInterviewTurn(root, payload),
+        [IPC_CHANNELS.INTERVIEW_EVALUATE]: (payload) =>
+          core.evaluateInterviewSession(root, payload),
+        [IPC_CHANNELS.INTERVIEW_GENERATE_QUESTION]: (payload) =>
+          core.generateInterviewQuestion(root, payload),
         [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: async (opts?: { forceRefresh?: boolean }) =>
           enrichAgentEntriesWithIcons(root, core.listAgentGlobalRuleFiles(root), {
             forceRefresh: opts?.forceRefresh
@@ -397,6 +405,18 @@ export function myvibeDevApiPlugin(): Plugin {
               path.extname(att.resolvedPath).toLowerCase(),
               "private, max-age=86400"
             );
+            return;
+          }
+
+          if (rawId.startsWith("quiz-asset/")) {
+            const rel = decodeURIComponent(rawId.slice("quiz-asset/".length));
+            const info = core.getQuizAssetPath(root, rel);
+            if (!info.exists) {
+              res.statusCode = 404;
+              res.end("Not Found");
+              return;
+            }
+            streamFile(info.resolvedPath, info.mimeType, info.ext);
             return;
           }
 

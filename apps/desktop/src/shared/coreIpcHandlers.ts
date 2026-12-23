@@ -256,6 +256,51 @@ export function createCoreIpcHandlers(
     [IPC_CHANNELS.PRACTICE_DELETE_CUSTOM]: (problemId) => core.deleteCustomPracticeProblem(root, problemId),
     [IPC_CHANNELS.PRACTICE_GET_SETTINGS]: () => core.getPracticeSettings(root),
     [IPC_CHANNELS.PRACTICE_SAVE_SETTINGS]: (patch) => core.savePracticeSettings(root, patch || {}),
-    [IPC_CHANNELS.PRACTICE_RUN_SCRATCHPAD]: (input) => core.runPracticeScratchpad(root, input)
+    [IPC_CHANNELS.PRACTICE_RUN_SCRATCHPAD]: (input) => core.runPracticeScratchpad(root, input),
+
+    // --- AI 模拟面试（无状态核心通道；流式追问/评估/出题由宿主与开发代理单独注册） ---
+    [IPC_CHANNELS.INTERVIEW_LIST]: (filters) => core.listInterviewQuestions(root, filters || {}),
+    [IPC_CHANNELS.INTERVIEW_GET_DETAIL]: (questionId) => core.getInterviewQuestionDetail(root, questionId),
+    [IPC_CHANNELS.INTERVIEW_DELETE_CUSTOM]: (questionId) => core.deleteCustomInterviewQuestion(root, questionId),
+    [IPC_CHANNELS.INTERVIEW_DELETE_SESSION]: (sessionId) => core.deleteInterviewSession(root, sessionId),
+    [IPC_CHANNELS.INTERVIEW_UPDATE_MASTERY]: (questionId, status) =>
+      core.updateInterviewMastery(root, questionId, status),
+    [IPC_CHANNELS.INTERVIEW_EXPORT_PITFALL]: (payload) => core.exportInterviewPitfall(root, payload),
+    [IPC_CHANNELS.INTERVIEW_GET_SETTINGS]: () => core.getInterviewSettings(root),
+    [IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS]: (patch) => core.saveInterviewSettings(root, patch || {}),
+
+    // --- 题库刷题 ---
+    [IPC_CHANNELS.QUIZ_LIST]: () => core.listQuizBanks(root),
+    [IPC_CHANNELS.QUIZ_GET_BANK]: (bankId) => core.getQuizBankDetail(root, bankId),
+    [IPC_CHANNELS.QUIZ_IMPORT_BANK]: (payload) =>
+      core.importQuizBank(root, {
+        id: payload?.bankId,
+        name: payload?.name ?? "",
+        description: payload?.description,
+        sourceFile: payload?.sourceFile,
+        tags: payload?.tags,
+        replace: payload?.replace,
+        questions: payload?.questions ?? []
+      }),
+    [IPC_CHANNELS.QUIZ_APPEND_QUESTIONS]: (payload) => core.appendQuizQuestions(root, payload),
+    [IPC_CHANNELS.QUIZ_UPDATE_QUESTION]: (payload) =>
+      core.updateQuizQuestion(root, {
+        bankId: payload.bankId,
+        questionId: payload.questionId,
+        patch: payload.patch
+      }),
+    [IPC_CHANNELS.QUIZ_START_ROUND]: (payload) => core.startQuizRound(root, payload),
+    [IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]: (payload) => core.submitQuizAnswer(root, payload),
+    [IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER]: (payload) => core.submitQuizShortAnswer(root, payload),
+    [IPC_CHANNELS.QUIZ_SELF_ASSESS_SHORT]: (payload) => core.selfAssessQuizShortAnswer(root, payload),
+    [IPC_CHANNELS.QUIZ_TOGGLE_FAVORITE]: (payload) => core.toggleQuizFavorite(root, payload),
+    [IPC_CHANNELS.QUIZ_GET_PROGRESS]: (bankId) => core.getQuizProgressSummary(root, bankId),
+    [IPC_CHANNELS.QUIZ_RESET_PROGRESS]: (payload) => core.resetQuizProgress(root, payload || {}),
+    [IPC_CHANNELS.QUIZ_DELETE_BANK]: (bankId) => core.deleteQuizBank(root, bankId),
+    [IPC_CHANNELS.QUIZ_GET_SETTINGS]: () => core.getQuizSettings(root),
+    [IPC_CHANNELS.QUIZ_SAVE_SETTINGS]: (patch) => core.saveQuizSettings(root, patch || {}),
+    [IPC_CHANNELS.QUIZ_GET_SESSION]: (bankId) => core.getQuizSessionSnapshot(root, bankId),
+    [IPC_CHANNELS.QUIZ_SAVE_SESSION]: (snapshot) => core.saveQuizSessionSnapshot(root, snapshot),
+    [IPC_CHANNELS.QUIZ_CLEAR_SESSION]: (bankId) => core.clearQuizSessionSnapshot(root, bankId)
   };
 }

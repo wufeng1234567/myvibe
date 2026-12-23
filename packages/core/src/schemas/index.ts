@@ -7,3 +7,5 @@ export * from "./vaultAndGenerator.js";
 export * from "./aiAndDsh.js";
 export * from "./personaAndRules.js";
 export * from "./practice.js";
+export * from "./interview.js";
+export * from "./quiz.js";

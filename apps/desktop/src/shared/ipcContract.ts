@@ -64,10 +64,16 @@ import type {
   WorkbenchStatus
 } from "@myvibe/core";
 import {
+  INTERVIEW_IPC_CHANNELS,
+  INTERVIEW_STREAM_PROGRESS_EVENT,
+  type InterviewIpcContract
+} from "./interviewIpcContract.js";
+import {
   PRACTICE_GEN_PROGRESS_EVENT,
   PRACTICE_IPC_CHANNELS,
   type PracticeIpcContract
 } from "./practiceIpcContract.js";
+import { QUIZ_IPC_CHANNELS, type QuizIpcContract } from "./quizIpcContract.js";
 import {
   QUICK_NOTE_IPC_CHANNELS,
   QUICK_NOTE_ORGANIZE_PROGRESS_EVENT,
@@ -195,13 +201,16 @@ export const IPC_CHANNELS = {
   TRAY_HIDE: "tray:hide",
   UI_STATE_GET: "uiState:get",
   UI_STATE_SAVE: "uiState:save",
+  ...INTERVIEW_IPC_CHANNELS,
   ...PRACTICE_IPC_CHANNELS,
   ...QUICK_NOTE_IPC_CHANNELS,
+  ...QUIZ_IPC_CHANNELS,
   DIALOG_PICK_FILES: "dialog:pickFiles",
   DIALOG_PICK_DIRECTORY: "dialog:pickDirectory"
 } as const;
 
 export {
+  INTERVIEW_STREAM_PROGRESS_EVENT,
   PRACTICE_GEN_PROGRESS_EVENT,
   QUICK_NOTE_ORGANIZE_PROGRESS_EVENT,
   QUICK_NOTE_SAVED_EVENT,
@@ -288,7 +297,7 @@ export interface CreatedFolder {
   dirPath: string;
 }
 
-export interface IpcContract extends PracticeIpcContract, QuickNoteIpcContract {
+export interface IpcContract extends InterviewIpcContract, PracticeIpcContract, QuickNoteIpcContract, QuizIpcContract {
   [IPC_CHANNELS.STATUS_GET]: {
     args: [];
     result: WorkbenchStatus;

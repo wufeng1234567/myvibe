@@ -1,0 +1,500 @@
+/**
+ * QuizView 主控制器：题库与轮次状态、快照恢复、模拟考试计时与交卷、
+ * 主观题本轮重做与自评改评、背题/筛选/收藏/编辑/导入/错题导出与键盘快捷键。
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import type {
+  QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
+  QuizQuestion, QuizQuestionType, QuizSessionSnapshot, QuizSettings
+} from "@myvibe/core";
+import { toIpcPlain } from "../../utils/ipcPlain.js";
+import { shuffleOptionKeys } from "../quizViewHelpers.js";
+import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from "./quizBridge.js";
+import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
+import { openBankById, refreshBankProgress, removeBankById, runImportAction, submitQuestionPatch, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
+import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js";
+import {
+  buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
+  formatLastAnsweredAt, isQuestionAnswered, matchesKeyword
+} from "./quizRoundHelpers.js";
+import { useQuizKeyboard } from "./useQuizKeyboard.js";
+import { saveMistakesToPitfallNote } from "./quizMistakeNote.js";
+import type { QuizImportResult } from "@myvibe/core";
+
+type SettingsPatch = Partial<QuizSettings> & { selectedTypes?: string[] };
+type StartReq = Parameters<Window["myvibe"]["startQuizRound"]>[0] & {
+  types?: QuizQuestionType[]; tags?: string[]; favoriteOnly?: boolean; untouchedOnly?: boolean;
+};
+const VALID_TYPES = new Set(["single", "multiple", "judge", "fill", "short"]);
+
+export function useQuizController(notify: NotifyFn) {
+  const loading = ref(false);
+  const banks = ref<QuizBankSummary[]>([]);
+  const selectedBankId = ref<string | null>(null); const detail = ref<QuizBankDetail | null>(null);
+  const progress = ref<QuizBankProgressSummary | null>(null);
+  const settings = ref<QuizSettings>({
+    shuffleQuestions: true, shuffleOptions: true, answerMode: "practice",
+    viewMode: "waterfall", roundLimit: 0, lastBankId: "", selectedTypes: []
+  });
+  const roundLimit = ref(0);
+  const viewMode = ref<"waterfall" | "single">("waterfall");
+  const queue = ref<string[]>([]);
+  const optionKeys = ref<Record<string, string[]>>({});
+  const cursor = ref(0);
+  const answers = ref<Record<string, string[]>>({});
+  const fillAnswers = ref<Record<string, string>>({});
+  const outcomes = ref<Record<string, QuizAnswerOutcome>>({});
+  const roundSeed = ref(0);
+  const shortSubmittedIds = ref<string[]>([]); const examStartedAt = ref("");
+  const examSubmitted = ref(false);
+  const examElapsedSeconds = ref(0);
+  const examSubmitting = ref(false); const exportingNote = ref(false);
+  const savingEdit = ref(false);
+  const wrongOnlyActive = ref(false);
+  const tagFilter = ref(""); const keyword = ref("");
+  const untouchedOnly = ref(false); const favoriteOnly = ref(false);
+  const roundNotice = ref("");
+  const importModalOpen = ref(false);
+  const importBusy = ref(false);
+  const importReceipt = ref<QuizImportResult | null>(null); const importError = ref("");
+  const editingQuestion = ref<QuizQuestion | null>(null);
+  const submittingIds = new Set<string>();
+  let snapshotChain: Promise<unknown> = Promise.resolve();
+  let timerId: ReturnType<typeof setInterval> | null = null;
+
+  const questionById = computed(() => new Map((detail.value?.questions ?? []).map((q) => [q.id, q])));
+  const roundQuestions = computed(() => queue.value.map((id) => questionById.value.get(id)).filter((q): q is QuizQuestion => Boolean(q)));
+  const currentQuestion = computed(() => roundQuestions.value[cursor.value] ?? null);
+  const answerMode = computed<AnswerModeValue>(() => (["practice", "exam", "review"].includes(String(settings.value.answerMode)) ? String(settings.value.answerMode) : "practice") as AnswerModeValue);
+  const isExam = computed(() => answerMode.value === "exam");
+  const isReview = computed(() => answerMode.value === "review");
+  const selectedTypes = computed(() => selectedTypesOf(settings.value));
+  const favoriteIds = computed(() => favoriteIdsOf(progress.value));
+  const selectedTypesSet = computed(() => new Set(selectedTypes.value));
+  const displayKeysFor = (q: QuizQuestion) => optionKeys.value[q.id] ?? q.options.map((o) => o.key);
+  const isFavorite = (qid: string) => favoriteIds.value.includes(qid);
+
+  const visibleEntries = computed(() => {
+    const kw = keyword.value;
+    const entries = roundQuestions.value.map((q, i) => ({ q, i })).filter(({ q }) => matchesKeyword(q, kw));
+    if (viewMode.value === "waterfall") return entries;
+    const cur = entries.find((e) => e.i === cursor.value);
+    return cur ? [cur] : [];
+  });
+
+  const examAnsweredCount = computed(() =>
+    queue.value.filter((id) => {
+      const q = questionById.value.get(id);
+      return q ? isQuestionAnswered(q, answers.value, fillAnswers.value) : false;
+    }).length
+  );
+  const showSummary = computed(() => {
+    if (queue.value.length === 0) return false;
+    if (isExam.value) return examSubmitted.value;
+    if (viewMode.value === "single" && cursor.value >= queue.value.length) return true;
+    return queue.value.every((id) => Boolean(outcomes.value[id]));
+  });
+  const roundCorrect = computed(() => queue.value.filter((id) => outcomes.value[id]?.correct === true).length);
+  const roundWrong = computed(() => queue.value.filter((id) => outcomes.value[id]?.correct === false).length);
+  const roundAccuracy = computed(() => {
+    const graded = roundCorrect.value + roundWrong.value;
+    return graded > 0 ? Math.round((roundCorrect.value / graded) * 100) : 0;
+  });
+  const shortPendingAssess = computed(() => shortSubmittedIds.value.filter((id) => queue.value.includes(id) && !outcomes.value[id]).length);
+  const examElapsedText = computed(() => {
+    const s = Math.max(0, Math.floor(examElapsedSeconds.value));
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+  });
+  const availableTags = computed(() => {
+    const set = new Set<string>();
+    for (const q of detail.value?.questions ?? []) for (const t of q.tags) if (!["简答题", "计算题", "设计题"].includes(t)) set.add(t);
+    return [...set].sort();
+  });
+  const answerSheetGroups = computed(() => buildAnswerSheetGroups(queue.value, questionById.value));
+  const lastAnsweredText = computed(() => formatLastAnsweredAt(progress.value?.records ?? {}));
+
+  async function persistSettings(patch: SettingsPatch): Promise<void> {
+    settings.value = await window.myvibe.saveQuizSettings(toIpcPlain({ ...settings.value, ...patch }));
+  }
+
+  function resetSessionState(): void {
+    queue.value = []; optionKeys.value = {}; answers.value = {}; fillAnswers.value = {};
+    outcomes.value = {}; shortSubmittedIds.value = []; cursor.value = 0;
+    examSubmitted.value = false; examStartedAt.value = ""; examElapsedSeconds.value = 0; wrongOnlyActive.value = false; roundNotice.value = "";
+  }
+
+  function persistSnapshot(): void {
+    snapshotChain = saveSessionSnapshotChain(snapshotRefs(), snapshotChain);
+  }
+  const snapshotRefs = (): SnapshotRefs => ({
+    detail, settings, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, roundSeed,
+    shortSubmittedIds, examStartedAt, examSubmitted
+  });
+
+  function calcElapsedSeconds(): number {
+    const start = Date.parse(examStartedAt.value);
+    return Number.isFinite(start) ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0;
+  }
+
+  async function restoreSnapshot(bankId: string): Promise<boolean> {
+    try {
+      const snap = await window.myvibe.getQuizSession(bankId); roundNotice.value = "";
+      if (!snap || !applySessionSnapshot(snap, snapshotRefs())) return false;
+      examElapsedSeconds.value = examSubmitted.value && examStartedAt.value && snap.updatedAt
+        ? Math.max(0, Math.floor((Date.parse(snap.updatedAt) - Date.parse(examStartedAt.value)) / 1000))
+        : calcElapsedSeconds();
+      if (roundLimit.value > 0 && queue.value.length !== roundLimit.value) {
+        const clean = !examSubmitted.value && !Object.keys(answers.value).length && !Object.keys(fillAnswers.value).length && !Object.keys(outcomes.value).length && !shortSubmittedIds.value.length;
+        if (clean) return false;
+        roundNotice.value = `旧轮次 ${queue.value.length} 题`;
+      }
+      if (!optionKeys.value || Object.keys(optionKeys.value).length === 0) rebuildCurrentOptionOrder(false);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function beginRound(wrongOnly = false): Promise<void> {
+    if (!detail.value) return;
+    try {
+      const types = selectedTypes.value.filter((t): t is QuizQuestionType => VALID_TYPES.has(t));
+      const req: StartReq = {
+        bankId: detail.value.meta.id, mode: settings.value.shuffleQuestions ? "random" : "ordered",
+        limit: roundLimit.value > 0 ? roundLimit.value : undefined, wrongOnly,
+        shuffleOptions: settings.value.shuffleOptions,
+        ...(types.length > 0 ? { types } : {}),
+        ...(tagFilter.value ? { tags: [tagFilter.value] } : {}),
+        ...(favoriteOnly.value ? { favoriteOnly: true } : {}),
+        ...(untouchedOnly.value ? { untouchedOnly: true } : {})
+      };
+      const round = await window.myvibe.startQuizRound(toIpcPlain(req));
+      queue.value = round.questionIds;
+      optionKeys.value = round.optionKeys;
+      roundSeed.value = round.seed;
+      cursor.value = 0;
+      answers.value = {}; fillAnswers.value = {}; outcomes.value = {}; shortSubmittedIds.value = [];
+      wrongOnlyActive.value = wrongOnly; roundNotice.value = "";
+      examSubmitted.value = false;
+      examStartedAt.value = isExam.value ? new Date().toISOString() : "";
+      examElapsedSeconds.value = 0;
+      rebuildCurrentOptionOrder(false);
+      persistSnapshot();
+      if (round.questionIds.length === 0) notify(wrongOnly ? "目前没有符合条件的错题" : "当前筛选条件下没有题目");
+    } catch (err) {
+      notify(`抽题失败：${errText(err)}`, true);
+    }
+  }
+
+  function rebuildCurrentOptionOrder(save = true): void {
+    const next: Record<string, string[]> = {};
+    queue.value.forEach((id, idx) => {
+      const q = questionById.value.get(id);
+      if (!q) return;
+      const keys = q.options.map((o) => o.key);
+      next[id] = settings.value.shuffleOptions ? shuffleOptionKeys(keys, (roundSeed.value || 1) + idx * 7919) : keys;
+    });
+    optionKeys.value = next;
+    if (save) persistSnapshot();
+  }
+
+  async function selectBank(bankId: string): Promise<void> {
+    await openBankById(bankId, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify });
+  }
+
+  async function reloadBanks(): Promise<void> {
+    await loadBanksInto(loading, banks, notify);
+  }
+
+  async function refreshProgressOnly(bankId: string): Promise<void> {
+    await refreshBankProgress(bankId, progress, banks);
+  }
+
+  async function removeBank(b: QuizBankSummary): Promise<void> {
+    if (typeof window.confirm === "function" && !window.confirm(`确认删除题库「${b.name}」？`)) return;
+    await removeBankById(b.id, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify }, reloadBanks);
+    if (!detail.value) resetSessionState();
+  }
+
+  async function setAnswerMode(mode: AnswerModeValue): Promise<void> {
+    if (answerMode.value === mode) return;
+    try {
+      await persistSettings({ answerMode: mode } as SettingsPatch);
+      await beginRound(false);
+    } catch (err) {
+      notify(`保存答题模式失败：${errText(err)}`, true);
+    }
+  }
+
+  async function setViewMode(mode: "waterfall" | "single"): Promise<void> {
+    viewMode.value = mode;
+    try { await persistSettings({ viewMode: mode }); } catch (err) { notify(`保存显示方式失败：${errText(err)}`, true); }
+  }
+
+  async function saveRoundLimit(): Promise<void> {
+    try { await persistSettings({ roundLimit: roundLimit.value }); } catch (err) { notify(`保存题量设置失败：${errText(err)}`, true); }
+    await beginRound(false);
+  }
+
+  async function toggleTypeFilter(t: QuizQuestionType): Promise<void> {
+    const next = selectedTypes.value.includes(t) ? selectedTypes.value.filter((x) => x !== t) : [...selectedTypes.value, t];
+    await persistSettings({ selectedTypes: next } as SettingsPatch);
+    await beginRound(false);
+  }
+
+  async function toggleUntouchedFilter(): Promise<void> { untouchedOnly.value = !untouchedOnly.value; await beginRound(false); }
+  async function toggleFavoriteFilter(): Promise<void> { favoriteOnly.value = !favoriteOnly.value; await beginRound(false); }
+  async function setTagFilter(tag: string): Promise<void> { tagFilter.value = tag; await beginRound(false); }
+  async function onShuffleOptionsChange(): Promise<void> { await persistSettings({ shuffleOptions: settings.value.shuffleOptions }); rebuildCurrentOptionOrder(true); }
+  async function onShuffleQuestionsChange(): Promise<void> { await persistSettings({ shuffleQuestions: settings.value.shuffleQuestions }); await beginRound(false); }
+
+  function canSubmitFor(q: QuizQuestion): boolean {
+    if (outcomes.value[q.id] || (isExam.value && !examSubmitted.value)) return false;
+    if (q.type === "fill") return isQuestionAnswered(q, answers.value, fillAnswers.value);
+    return (answers.value[q.id] || []).length > 0;
+  }
+
+  function toggleOptionFor(q: QuizQuestion, key: string): void {
+    if (outcomes.value[q.id] || submittingIds.has(q.id) || examSubmitting.value) return;
+    if (isExam.value && examSubmitted.value) return;
+    const prev = answers.value[q.id] || [];
+    const next = q.type === "multiple" ? (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]) : [key];
+    answers.value = { ...answers.value, [q.id]: next };
+    persistSnapshot();
+    if (answerMode.value === "practice" && (q.type === "single" || q.type === "judge")) void submitAnswerFor(q);
+  }
+
+  function updateFill(qid: string, value: string): void {
+    fillAnswers.value = { ...fillAnswers.value, [qid]: value };
+    persistSnapshot();
+  }
+
+  function updateBlank(qid: string, blankIndex: number, value: string): void {
+    const q = questionById.value.get(qid);
+    if (!q) return;
+    const slot = fillSlotKey(qid, blankIndex, fillBlankCount(q));
+    fillAnswers.value = { ...fillAnswers.value, [slot]: value };
+    persistSnapshot();
+  }
+
+  async function submitAnswerFor(q: QuizQuestion): Promise<void> {
+    if (!detail.value || !canSubmitFor(q) || submittingIds.has(q.id)) return;
+    submittingIds.add(q.id);
+    try {
+      const response = q.type === "fill" ? fillPayloadFor(q, fillAnswers.value) : Array.from(answers.value[q.id] || []);
+      const outcome = await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId: detail.value.meta.id, questionId: q.id, response }));
+      outcomes.value = { ...outcomes.value, [q.id]: outcome };
+      await refreshProgressOnly(detail.value.meta.id);
+      persistSnapshot();
+    } catch (err) {
+      notify(`提交失败：${errText(err)}`, true);
+    } finally {
+      submittingIds.delete(q.id);
+    }
+  }
+
+  function hasShortSubmitted(qid: string): boolean {
+    return shortSubmittedIds.value.includes(qid);
+  }
+
+  async function submitShortAnswer(q: QuizQuestion): Promise<void> {
+    if (!detail.value || submittingIds.has(q.id)) return;
+    if (isExam.value && examSubmitted.value) return;
+    if (hasShortSubmitted(q.id)) return;
+    const text = (fillAnswers.value[q.id] || "").trim();
+    if (!text) return;
+    submittingIds.add(q.id);
+    try {
+      await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId: detail.value.meta.id, questionId: q.id, response: text }));
+      shortSubmittedIds.value = [...shortSubmittedIds.value, q.id];
+      const nextOut = { ...outcomes.value };
+      delete nextOut[q.id];
+      outcomes.value = nextOut;
+      await refreshProgressOnly(detail.value.meta.id);
+      persistSnapshot();
+    } catch (err) {
+      notify(`提交失败：${errText(err)}`, true);
+    } finally {
+      submittingIds.delete(q.id);
+    }
+  }
+
+  function redoShort(q: QuizQuestion): void {
+    shortSubmittedIds.value = shortSubmittedIds.value.filter((id) => id !== q.id);
+    const next = { ...outcomes.value };
+    delete next[q.id];
+    outcomes.value = next;
+    persistSnapshot();
+  }
+
+  async function selfAssessShort(q: QuizQuestion, correct: boolean): Promise<void> {
+    if (!detail.value || submittingIds.has(q.id)) return;
+    if (isExam.value && !examSubmitted.value) return;
+    submittingIds.add(q.id);
+    try {
+      const bankId = detail.value.meta.id;
+      if (!hasShortSubmitted(q.id) && (fillAnswers.value[q.id] || "").trim()) {
+        await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId, questionId: q.id, response: (fillAnswers.value[q.id] || "").trim() }));
+        shortSubmittedIds.value = [...shortSubmittedIds.value, q.id];
+      }
+      const outcome = await quizBridge().selfAssessQuizShort(toIpcPlain({ bankId, questionId: q.id, correct }));
+      outcomes.value = { ...outcomes.value, [q.id]: outcome };
+      await refreshProgressOnly(bankId);
+      persistSnapshot();
+    } catch (err) {
+      notify(`自评失败：${errText(err)}`, true);
+    } finally {
+      submittingIds.delete(q.id);
+    }
+  }
+
+  async function submitExam(): Promise<void> {
+    if (!detail.value || !isExam.value || examSubmitted.value || examSubmitting.value) return;
+    const unanswered = queue.value.length - examAnsweredCount.value;
+    if (unanswered > 0 && typeof window.confirm === "function" && !window.confirm(`还有 ${unanswered} 道题未作答，确认交卷？`)) return;
+    examSubmitting.value = true;
+    try {
+      const bankId = detail.value.meta.id;
+      for (const id of queue.value) {
+        if (outcomes.value[id]) continue;
+        const q = questionById.value.get(id);
+        if (!q) continue;
+        if (q.type === "short") {
+          const text = (fillAnswers.value[id] || "").trim();
+          if (text && !hasShortSubmitted(id)) {
+            await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId, questionId: id, response: text }));
+            shortSubmittedIds.value = [...shortSubmittedIds.value, id];
+          }
+          continue;
+        }
+        const response = q.type === "fill" ? fillPayloadFor(q, fillAnswers.value) : Array.from(answers.value[id] || []);
+        outcomes.value = { ...outcomes.value, [id]: await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId, questionId: id, response })) };
+      }
+      await refreshProgressOnly(bankId);
+      examElapsedSeconds.value = calcElapsedSeconds();
+      examSubmitted.value = true;
+      persistSnapshot();
+      notify("交卷完成，已生成成绩单");
+    } catch (err) {
+      notify(`交卷失败：${errText(err)}`, true);
+    } finally {
+      examSubmitting.value = false;
+    }
+  }
+
+  async function toggleFavorite(q: QuizQuestion): Promise<void> {
+    if (!detail.value) return;
+    try {
+      await quizBridge().toggleQuizFavorite(toIpcPlain({ bankId: detail.value.meta.id, questionId: q.id, favorite: !isFavorite(q.id) }));
+      await refreshProgressOnly(detail.value.meta.id);
+    } catch (err) {
+      notify(`收藏操作失败：${errText(err)}`, true);
+    }
+  }
+
+  async function saveEditedQuestion(patch: Record<string, unknown>): Promise<void> {
+    if (!detail.value || !editingQuestion.value || savingEdit.value) return;
+    savingEdit.value = true;
+    try {
+      const updated = await submitQuestionPatch(detail.value.meta.id, editingQuestion.value.id, patch);
+      detail.value = { ...detail.value, questions: detail.value.questions.map((q) => (q.id === updated.id ? updated : q)) };
+      editingQuestion.value = null;
+      notify("题目已更新");
+    } catch (err) {
+      notify(`保存题目失败：${errText(err)}`, true);
+    } finally {
+      savingEdit.value = false;
+    }
+  }
+
+  async function handleImportRequest(req: ImportModalRequest): Promise<void> {
+    await runImportAction(req, { importBusy, importReceipt, importError, selectedBankId, reloadBanks, openBank: selectBank, refreshProgressOnly, notify });
+  }
+
+  function mistakeItems(scopeIds?: string[]) {
+    return collectMistakeItems({
+      questions: detail.value?.questions ?? [], scopeIds, fallbackWrongIds: progress.value?.wrongQuestionIds ?? [],
+      outcomes: outcomes.value, answers: answers.value, fillAnswers: fillAnswers.value, optionKeys: optionKeys.value
+    });
+  }
+
+  async function exportMistakes(scope: "bank" | "round" = "bank"): Promise<void> {
+    if (!detail.value || exportingNote.value) return;
+    const scopeIds = scope === "round" ? queue.value : undefined;
+    const items = mistakeItems(scopeIds).filter((it) => scope !== "round" || it.q);
+    if (items.length === 0) { notify("没有可导出的错题"); return; }
+    exportingNote.value = true;
+    try {
+      const { noteId, count } = await saveMistakesToPitfallNote(detail.value.meta, items);
+      notify(`已导出 ${count} 道错题到经验笔记：${noteId}`);
+    } catch (err) {
+      notify(`导出失败：${errText(err)}`, true);
+    } finally {
+      exportingNote.value = false;
+    }
+  }
+
+  async function clearProgress(): Promise<void> {
+    if (!detail.value) return;
+    if (typeof window.confirm === "function" && !window.confirm("确认清除这个题库的作答进度？收藏会保留。")) return;
+    await window.myvibe.resetQuizProgress(toIpcPlain({ bankId: detail.value.meta.id }));
+    await refreshProgressOnly(detail.value.meta.id);
+    await beginRound(false);
+  }
+
+  function nextQuestion(): void { if (cursor.value < queue.value.length) cursor.value += 1; persistSnapshot(); }
+  function prevQuestion(): void { cursor.value = Math.max(0, cursor.value - 1); persistSnapshot(); }
+  function jumpToQuestion(index: number): void {
+    if (index < 0 || index >= queue.value.length) return;
+    cursor.value = index;
+    persistSnapshot();
+    if (viewMode.value === "waterfall" && typeof document !== "undefined") {
+      document.getElementById(`quiz-q-${queue.value[index]}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  useQuizKeyboard({
+    modalOpen: importModalOpen, editingOpen: computed(() => Boolean(editingQuestion.value)), currentQuestion, displayKeys: displayKeysFor,
+    canSubmitShort: (q) => !hasShortSubmitted(q.id) && Boolean((fillAnswers.value[q.id] || "").trim()) && !(isExam.value && examSubmitted.value),
+    canSubmitObjective: (q) => answerMode.value === "practice" && canSubmitFor(q),
+    prevQuestion, nextQuestion,
+    submitShort: (q) => void submitShortAnswer(q), submitObjective: (q) => void submitAnswerFor(q),
+    chooseOption: (q, key) => toggleOptionFor(q, key),
+    closeModals: () => { importModalOpen.value = false; editingQuestion.value = null; }
+  });
+
+  onMounted(() => {
+    timerId = setInterval(() => { if (isExam.value && !examSubmitted.value) examElapsedSeconds.value = calcElapsedSeconds(); }, 1000);
+  });
+  onBeforeUnmount(() => {
+    if (timerId !== null) clearInterval(timerId);
+  });
+
+  async function init(): Promise<void> {
+    try {
+      settings.value = await window.myvibe.getQuizSettings();
+      viewMode.value = settings.value.viewMode;
+      roundLimit.value = settings.value.roundLimit;
+    } catch { /* ignore */ }
+    await reloadBanks();
+    const preferred = banks.value.find((b) => b.id === settings.value.lastBankId);
+    if (preferred) await selectBank(preferred.id);
+    else if (banks.value[0]) await selectBank(banks.value[0].id);
+  }
+
+  return {
+    loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
+    queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
+    examSubmitting, examElapsedText, examAnsweredCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
+    tagFilter, keyword, untouchedOnly, favoriteOnly, importModalOpen, importBusy, importReceipt, importError, editingQuestion,
+    answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, roundQuestions, currentQuestion, visibleEntries,
+    showSummary, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
+    init, reloadBanks, selectBank, removeBank, beginRound, setAnswerMode, setViewMode, saveRoundLimit,
+    toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
+    displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
+    submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
+    saveEditedQuestion, handleImportRequest, exportMistakes, clearProgress, nextQuestion, prevQuestion, jumpToQuestion
+  };
+}

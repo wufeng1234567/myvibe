@@ -11,6 +11,8 @@ export type DesktopTabId =
   | "bricks"
   | "notes"
   | "practice"
+  | "interview"
+  | "quiz"
   | "persona"
   | "agents"
   | "ai"
@@ -19,7 +21,7 @@ export type DesktopTabId =
 export type DesktopThemeMode = "light" | "dark";
 
 const VALID_TABS: readonly DesktopTabId[] = [
-  "vault", "bricks", "notes", "practice", "persona", "agents", "ai", "export"
+  "vault", "bricks", "notes", "practice", "interview", "quiz", "persona", "agents", "ai", "export"
 ];
 
 export interface WindowBoundsState {

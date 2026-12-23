@@ -8,6 +8,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { protocol } from "electron";
 import {
+  getQuizAssetPath,
   getVaultAssetPath,
   getVaultRelativeImageAsset,
   resolvePersonaAttachmentFile
@@ -66,6 +67,13 @@ export function registerAssetProtocol(root: string): void {
           path.extname(att.resolvedPath).toLowerCase(),
           "private, max-age=86400"
         );
+      }
+
+      if (parsed.hostname === "quiz-asset") {
+        const rel = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+        const info = getQuizAssetPath(root, rel);
+        if (!info.exists) return new Response("Quiz asset missing", { status: 404 });
+        return buildControlledAssetResponse(info.resolvedPath, info.mimeType, info.ext, "private, max-age=86400");
       }
 
       if (parsed.hostname === "vault-rel") {
