@@ -9,18 +9,22 @@
       :persona-error="personaErrorActive"
       :agents-count="agentInstalledCount"
       :ai-count="gatewayModelCount"
+      :has-update="hasAppUpdate"
+      :update-phase="updatePhase"
       :overlay-open="globalSearchOpen"
       @select-tab="activeTab = $event"
       @open-search="globalSearchOpen = true"
+      @open-mcp="mcpConnectOpen = true"
       @reset-layout="handleResetLayout"
+      @check-update="onCheckUpdate"
       @notify="showToast"
     />
 
     <div class="app-shell">
       <main class="main-area">
         <section class="workspace-body" @click="bindMarkdownImageLightbox">
-          <!-- 8 个主页面常驻缓存：切页保留滚动/筛选/编辑态，跳转仍经 props 的 seq 驱动 -->
-          <KeepAlive :max="8">
+          <!-- 9 个主页面常驻缓存：切页保留滚动/筛选/编辑态，跳转仍经 props 的 seq 驱动 -->
+          <KeepAlive :max="9">
             <VaultView
               v-if="activeTab === 'vault'"
               key="vault"
@@ -62,6 +66,17 @@
               @jump-vault="onJumpVault"
               @jump-note="onJumpNote"
               @jump-ai="activeTab = 'ai'"
+            />
+            <InterviewView
+              v-else-if="activeTab === 'interview'"
+              key="interview"
+              @notify="showToast"
+              @jump-note="onJumpNote"
+            />
+            <QuizView
+              v-else-if="activeTab === 'quiz'"
+              key="quiz"
+              @notify="showToast"
             />
             <PersonaView
               v-else-if="activeTab === 'persona'"
@@ -122,6 +137,15 @@
 
     <ImageLightbox />
 
+    <AppUpdateBanner
+      :open-seq="updateOpenSeq"
+      @update-available="hasAppUpdate = $event"
+      @phase-change="updatePhase = $event"
+      @notify="showToast"
+    />
+
+    <McpConnectModal :visible="mcpConnectOpen" @close="mcpConnectOpen = false" @notify="showToast" />
+
     <div v-if="toast" class="toast" :class="{ 'is-error': toastIsError }">{{ toast }}</div>
   </div>
 </template>
@@ -138,12 +162,16 @@ import AiGatewayView from "./components/AiGatewayView.vue";
 import AgentRulesView from "./components/AgentRulesView.vue";
 import BricksView from "./components/BricksView.vue";
 import AppTopNav from "./components/common/AppTopNav.vue";
+import AppUpdateBanner from "./components/common/AppUpdateBanner.vue";
+import McpConnectModal from "./components/common/McpConnectModal.vue";
 import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ImageLightbox from "./components/common/ImageLightbox.vue";
 import ExportView from "./components/ExportView.vue";
+import InterviewView from "./components/InterviewView.vue";
 import NotesView from "./components/NotesView.vue";
 import PersonaView from "./components/PersonaView.vue";
 import PracticeView from "./components/PracticeView.vue";
+import QuizView from "./components/QuizView.vue";
 import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
 import { resetAllLayoutProportions } from "./components/common/useResizablePane.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
@@ -156,7 +184,7 @@ import {
   warmAllProjectRules, warmGatewayCatalog, warmPersonaOverview, warmWorkbenchStatus
 } from "./utils/workbenchSwrStore.js";
 
-type TabId = "vault" | "bricks" | "notes" | "practice" | "persona" | "agents" | "ai" | "export";
+type TabId = "vault" | "bricks" | "notes" | "practice" | "interview" | "quiz" | "persona" | "agents" | "ai" | "export";
 
 function gatewayCountOf(cat: GatewayCatalogResult | null): number | null {
   return cat?.ok ? cat.totalCount : null;
@@ -177,7 +205,7 @@ if (typeof document !== "undefined") {
   document.documentElement.classList.toggle("is-electron", isElectron);
 }
 const VALID_TAB_IDS = new Set<TabId>([
-  "vault", "bricks", "notes", "practice", "persona", "agents", "ai", "export"
+  "vault", "bricks", "notes", "practice", "interview", "quiz", "persona", "agents", "ai", "export"
 ]);
 const storedTab = getUiSessionState().activeTab;
 const activeTab = ref<TabId>(storedTab && VALID_TAB_IDS.has(storedTab) ? storedTab : "vault");
@@ -187,6 +215,10 @@ watch(activeTab, (nextTab) => {
 // 冷启动先读 SWR 缓存首帧直出（版本号/计数），避免假版本号与空徽标闪烁
 const initialCachedPersona = getCachedPersonaOverview();
 const status = ref<WorkbenchStatus | null>(getCachedStatus());
+const hasAppUpdate = ref(false);
+const updatePhase = ref("idle");
+const updateOpenSeq = ref(0);
+const mcpConnectOpen = ref(false);
 const toast = ref("");
 const toastIsError = ref(false);
 const globalSearchOpen = ref(false);
@@ -331,6 +363,23 @@ function onJumpPracticeFromVault(payload: { vaultId: string; vaultTitle: string 
 function handleResetLayout() {
   resetAllLayoutProportions();
   showToast("已恢复默认分栏比例");
+}
+
+function onCheckUpdate() {
+  if (hasAppUpdate.value || ["available", "downloading", "downloaded"].includes(updatePhase.value)) {
+    updateOpenSeq.value += 1;
+    return;
+  }
+  updateOpenSeq.value += 1;
+  void runWithErrorToast(showToast, async () => {
+    const res = await window.myvibe.checkForUpdates();
+    if (res?.phase === "dev") {
+      showToast("开发模式下不自动检测更新，打包安装后自动启用");
+    } else if (res?.phase === "not-available") {
+      showToast(`当前已是最新版本 (v${res.currentVersion})`);
+    }
+    return res;
+  });
 }
 
 function onGlobalKeyDown(e: KeyboardEvent) {

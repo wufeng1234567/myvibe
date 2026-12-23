@@ -1,0 +1,134 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-win:
+    name: Build & Publish Windows Installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build core, mcp and desktop
+        run: |
+          pnpm --filter @myvibe/core build
+          pnpm --filter @myvibe/mcp build
+          pnpm --filter @myvibe/desktop build
+
+      - name: Stage runtime dependencies and publish Windows installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node apps/desktop/scripts/pack-win.mjs --publish always
+
+      - name: Smoke test bundled MCP via ELECTRON_RUN_AS_NODE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path "apps/desktop/release/win-unpacked/MyVibe.exe").Path
+          $mcpEntry = (Resolve-Path "apps/desktop/release/win-unpacked/resources/mcp/dist/index.js").Path
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $exe
+          $psi.Arguments = "`"$mcpEntry`""
+          $psi.UseShellExecute = $false
+          $psi.CreateNoWindow = $true
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.Environment["ELECTRON_RUN_AS_NODE"] = "1"
+          $psi.Environment["MYVIBE_SKIP_STARTUP_PROBE"] = "1"
+          $psi.Environment["MYVIBE_HOME"] = Join-Path $env:RUNNER_TEMP "mcp-smoke-home"
+          $errLines = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+          $outLines = [System.Collections.ArrayList]::Synchronized((New-Object System.Collections.ArrayList))
+          $proc = New-Object System.Diagnostics.Process
+          $proc.StartInfo = $psi
+          $errEvt = Register-ObjectEvent -InputObject $proc -EventName ErrorDataReceived -MessageData $errLines -Action {
+            if ($EventArgs.Data) { [void]$Event.MessageData.Add($EventArgs.Data) }
+          }
+          $outEvt = Register-ObjectEvent -InputObject $proc -EventName OutputDataReceived -MessageData $outLines -Action {
+            if ($EventArgs.Data) { [void]$Event.MessageData.Add($EventArgs.Data) }
+          }
+          try {
+            [void]$proc.Start()
+            $proc.BeginErrorReadLine()
+            $proc.BeginOutputReadLine()
+            $req = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"1.0"}}}'
+            $proc.StandardInput.WriteLine($req)
+            $proc.StandardInput.Flush()
+            $deadline = (Get-Date).AddSeconds(25)
+            $ready = $false
+            while ((Get-Date) -lt $deadline) {
+              if ($proc.HasExited) { break }
+              if ((($errLines -join "`n") -match "running on stdio") -and (($outLines -join "`n") -match '"id"\s*:\s*1')) {
+                $ready = $true
+                break
+              }
+              Start-Sleep -Milliseconds 250
+            }
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              try { $proc.StandardInput.Close() } catch {}
+              $proc.WaitForExit(5000) | Out-Null
+              if (-not $proc.HasExited) { $proc.Kill() }
+            }
+            if ($errEvt) { Unregister-Event -SourceIdentifier $errEvt.Name -ErrorAction SilentlyContinue }
+            if ($outEvt) { Unregister-Event -SourceIdentifier $outEvt.Name -ErrorAction SilentlyContinue }
+          }
+          if (-not $ready) {
+            Write-Error "Bundled MCP smoke failed. stderr: $($errLines -join [Environment]::NewLine)"
+            exit 1
+          }
+          Write-Host "Bundled MCP smoke OK: resources/mcp/dist/index.js answered initialize via ELECTRON_RUN_AS_NODE."
+
+      - name: Write CHANGELOG section to GitHub Release notes
+        if: startsWith(github.ref_name, 'v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag -replace '^v', ''
+          $notes = ""
+          if (Test-Path CHANGELOG.md) {
+            $content = Get-Content -Raw -Encoding UTF8 CHANGELOG.md
+            $pattern = "(?ms)^##[ \t]+(?:\[v$([regex]::Escape($version))\]|v$([regex]::Escape($version)))(?=[ \t(\r\n]|$)[^\r\n]*\r?\n(.*?)(?=^##[ \t]|\z)"
+            $m = [regex]::Match($content, $pattern)
+            if ($m.Success) { $notes = $m.Groups[1].Value.Trim() }
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          if ($notes) {
+            Write-Host "Using CHANGELOG.md section for $tag."
+            Set-Content -Path $notesFile -Value $notes -Encoding UTF8
+          } else {
+            Write-Host "CHANGELOG section for $tag not found; falling back to GitHub auto-generated notes."
+            $gen = gh api -X POST "repos/${{ github.repository }}/releases/generate-notes" -f tag_name="$tag" --jq ".body"
+            if ($LASTEXITCODE -ne 0 -or -not $gen) {
+              Write-Warning "Auto-generated notes unavailable; keeping existing release body."
+              exit 0
+            }
+            $gen | Set-Content -Path $notesFile -Encoding UTF8
+          }
+          gh release edit "$tag" --repo "${{ github.repository }}" --notes-file "$notesFile"

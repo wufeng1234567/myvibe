@@ -1,0 +1,44 @@
+appId: com.myvibe.desktop
+productName: MyVibe
+copyright: Copyright © 2026 MyVibe
+
+directories:
+  output: release
+  buildResources: resources
+
+files:
+  - out/**/*
+  - resources/**/*
+  - package.json
+  - node_modules/**/*
+  - "!mcp-bundle/**/*"
+
+afterPack: scripts/after-pack.cjs
+
+asar: true
+asarUnpack:
+  - "**/*.node"
+
+publish:
+  provider: github
+  owner: wufeng1234567
+  repo: myvibe
+  releaseType: release
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: resources/myvibe-folio.ico
+  artifactName: MyVibe-Setup-${version}.${ext}
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 拾叶 MyVibe
+  deleteAppDataOnUninstall: false
+  uninstallDisplayName: 拾叶 · MyVibe

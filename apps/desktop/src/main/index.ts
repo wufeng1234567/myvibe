@@ -11,6 +11,7 @@ import * as core from "@myvibe/core";
 import type { PersonaReflectionTrace, VaultFolderWatcherHandle } from "@myvibe/core";
 import { createCoreIpcHandlers, type HandleIpcFn } from "../shared/coreIpcHandlers.js";
 import {
+  INTERVIEW_STREAM_PROGRESS_EVENT,
   PERSONA_REFLECT_PROGRESS_EVENT,
   PERSONA_UPDATED_EVENT,
   PRACTICE_GEN_PROGRESS_EVENT,
@@ -29,10 +30,13 @@ import {
 } from "../shared/uiSessionState.js";
 import { installChineseApplicationMenu, type AppMenuDeps } from "./appMenu.js";
 import { registerAssetProtocol, registerAssetSchemePrivileges } from "./assetProtocol.js";
+import { registerInterviewIpc } from "./ipc/interviewIpc.js";
 import { registerOpenersIpc } from "./ipc/openersIpc.js";
 import { registerPersonaIpc } from "./ipc/personaIpc.js";
 import { registerPracticeIpc } from "./ipc/practiceIpc.js";
-import { attachChineseContextMenu, registerQuickNoteIpc } from "./ipc/quickNoteIpc.js";
+import { registerMcpHelperIpc } from "./ipc/mcpHelperIpc.js";
+import { registerQuickNoteIpc, attachChineseContextMenu } from "./ipc/quickNoteIpc.js";
+import { registerUpdaterIpc, type UpdaterControllerHandle } from "./ipc/updaterIpc.js";
 import { registerWindowIpc } from "./ipc/windowIpc.js";
 import {
   createMainWindowController,
@@ -109,6 +113,7 @@ let quickNoteWindowManager: QuickNoteWindowManager | null = null;
 let vaultWatcher: VaultFolderWatcherHandle | null = null;
 let personaWatchers: PersonaWatchersHandle | null = null;
 let personaRecovery: PersonaRecoveryMonitorHandle | null = null;
+let updaterController: UpdaterControllerHandle | null = null;
 let isQuitting = false;
 let isPersonaReflectingMain = false;
 
@@ -144,6 +149,10 @@ function broadcastPersonaProgress(trace: PersonaReflectionTrace): void {
 
 function broadcastPracticeGenProgress(progress: core.GeneratePracticeProgress): void {
   broadcastToAllWindows(PRACTICE_GEN_PROGRESS_EVENT, progress);
+}
+
+function broadcastInterviewProgress(progress: core.InterviewStreamProgress): void {
+  broadcastToAllWindows(INTERVIEW_STREAM_PROGRESS_EVENT, progress);
 }
 
 function broadcastQuickNoteOrganizeProgress(progress: core.QuickNoteOrganizeProgress): void {
@@ -185,6 +194,8 @@ function registerAllIpcHandlers(): void {
   core.ensureRepoInitialized(MYVIBE_HOME);
   core.ensureNotesInitialized(MYVIBE_HOME);
   core.ensurePracticeInitialized(MYVIBE_HOME);
+  core.ensureInterviewInitialized(MYVIBE_HOME);
+  core.ensureQuizInitialized(MYVIBE_HOME);
   core.reconcileDiskAssetsToDb(MYVIBE_HOME);
 
   const coreHandlers = createCoreIpcHandlers(MYVIBE_HOME, core, {
@@ -222,6 +233,10 @@ function registerAllIpcHandlers(): void {
   registerPracticeIpc(handleIpc, {
     root: MYVIBE_HOME,
     broadcastPracticeGenProgress
+  });
+  registerInterviewIpc(handleIpc, {
+    root: MYVIBE_HOME,
+    broadcastInterviewProgress
   });
 
   registerWindowIpc(handleIpc, {
@@ -274,6 +289,13 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
       registerAssetProtocol(MYVIBE_HOME);
       installChineseApplicationMenu(menuDeps);
       registerAllIpcHandlers();
+      registerMcpHelperIpc({ dataDir: MYVIBE_HOME, repoRoot: resolveRepoRoot() });
+      if (!IS_SMOKE_MODE) {
+        updaterController = registerUpdaterIpc({
+          broadcast: broadcastToAllWindows,
+          log: appendMainCrashLog
+        });
+      }
 
       vaultWatcher = core.startVaultFolderWatcher(MYVIBE_HOME, (report) => {
         broadcastToAllWindows(VAULT_AUTO_SYNCED_EVENT, report);
@@ -370,6 +392,8 @@ app.on("before-quit", () => {
   isQuitting = true;
   personaRecovery?.stop();
   personaRecovery = null;
+  updaterController?.stop();
+  updaterController = null;
   quickNoteWindowManager?.destroy();
   quickNoteWindowManager = null;
   trayWindowManager?.destroy();

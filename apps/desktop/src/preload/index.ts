@@ -4,6 +4,7 @@
  */
 import type {
   GeneratePracticeProgress,
+  InterviewStreamProgress,
   PersonaReflectionTrace,
   QuickNoteOrganizeProgress,
   VaultHealthReport
@@ -11,6 +12,7 @@ import type {
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   type AppMenuKey,
+  INTERVIEW_STREAM_PROGRESS_EVENT,
   IPC_CHANNELS,
   type IpcChannel,
   type IpcContract,
@@ -29,6 +31,15 @@ import {
   type WindowActionKey
 } from "../shared/ipcContract.js";
 import type { DesktopTabId, DesktopUiSessionPatch, DesktopUiSessionState } from "../shared/uiSessionState.js";
+import {
+  MCP_GET_CONNECT_INFO_CHANNEL,
+  MCP_INSTALL_TO_DSH_CHANNEL,
+  UPDATER_IPC_CHANNELS,
+  UPDATER_STATUS_EVENT,
+  type AppUpdateState,
+  type McpConnectInfo,
+  type McpInstallToDshResult
+} from "../shared/updaterIpcContract.js";
 
 function invokeIpc<K extends IpcChannel>(
   channel: K,
@@ -52,6 +63,8 @@ const api = {
     `myvibe-asset://vault-rel/${encodeURIComponent(id)}?rel=${encodeURIComponent(relPath)}&v=${mtimeMs}`,
   getPersonaAttachmentUrl: (fileName: string): string =>
     `myvibe-asset://persona-attachment/${encodeURIComponent(fileName)}`,
+  getQuizAssetUrl: (relPath: string): string =>
+    `myvibe-asset://quiz-asset/${encodeURIComponent(relPath)}`,
   getStatus: () => invokeIpc(IPC_CHANNELS.STATUS_GET),
   checkOutboundSecurity: (includeVaultCompanionNotes = true) =>
     invokeIpc(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, includeVaultCompanionNotes),
@@ -327,6 +340,78 @@ const api = {
     };
   },
 
+  // AI Interview
+  listInterviewQuestions: (...args: IpcContract[typeof IPC_CHANNELS.INTERVIEW_LIST]["args"]) =>
+    invokeIpc(IPC_CHANNELS.INTERVIEW_LIST, ...args),
+  getInterviewDetail: (questionId: string) =>
+    invokeIpc(IPC_CHANNELS.INTERVIEW_GET_DETAIL, questionId),
+  submitInterviewTurn: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.INTERVIEW_SUBMIT_TURN>>[1]
+  ) => invokeIpc(IPC_CHANNELS.INTERVIEW_SUBMIT_TURN, payload),
+  evaluateInterviewSession: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.INTERVIEW_EVALUATE>>[1]
+  ) => invokeIpc(IPC_CHANNELS.INTERVIEW_EVALUATE, payload),
+  generateInterviewQuestion: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.INTERVIEW_GENERATE_QUESTION>>[1]
+  ) => invokeIpc(IPC_CHANNELS.INTERVIEW_GENERATE_QUESTION, payload),
+  deleteCustomInterviewQuestion: (questionId: string) =>
+    invokeIpc(IPC_CHANNELS.INTERVIEW_DELETE_CUSTOM, questionId),
+  deleteInterviewSession: (sessionId: string) =>
+    invokeIpc(IPC_CHANNELS.INTERVIEW_DELETE_SESSION, sessionId),
+  updateInterviewMastery: (
+    ...args: IpcContract[typeof IPC_CHANNELS.INTERVIEW_UPDATE_MASTERY]["args"]
+  ) => invokeIpc(IPC_CHANNELS.INTERVIEW_UPDATE_MASTERY, ...args),
+  exportInterviewPitfall: (
+    payload: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.INTERVIEW_EXPORT_PITFALL>>[1]
+  ) => invokeIpc(IPC_CHANNELS.INTERVIEW_EXPORT_PITFALL, payload),
+  getInterviewSettings: () => invokeIpc(IPC_CHANNELS.INTERVIEW_GET_SETTINGS),
+  saveInterviewSettings: (
+    patch: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS>>[1]
+  ) => invokeIpc(IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS, patch),
+  onInterviewStreamProgress: (
+    callback: (progress: InterviewStreamProgress) => void
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: InterviewStreamProgress) => {
+      callback(progress);
+    };
+    ipcRenderer.on(INTERVIEW_STREAM_PROGRESS_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(INTERVIEW_STREAM_PROGRESS_EVENT, listener);
+    };
+  },
+
+  // Quiz Drill
+  listQuizBanks: () => invokeIpc(IPC_CHANNELS.QUIZ_LIST),
+  getQuizBank: (bankId: string) => invokeIpc(IPC_CHANNELS.QUIZ_GET_BANK, bankId),
+  importQuizBank: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_IMPORT_BANK]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_IMPORT_BANK, payload),
+  appendQuizQuestions: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_APPEND_QUESTIONS]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_APPEND_QUESTIONS, payload),
+  updateQuizQuestion: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_UPDATE_QUESTION]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_UPDATE_QUESTION, payload),
+  startQuizRound: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_START_ROUND]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_START_ROUND, payload),
+  submitQuizAnswer: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_SUBMIT_ANSWER, payload),
+  submitQuizShortAnswer: (
+    payload: IpcContract[typeof IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER]["args"][0]
+  ) => invokeIpc(IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER, payload),
+  selfAssessQuizShort: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_SELF_ASSESS_SHORT]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_SELF_ASSESS_SHORT, payload),
+  toggleQuizFavorite: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_TOGGLE_FAVORITE]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_TOGGLE_FAVORITE, payload),
+  getQuizProgress: (bankId: string) => invokeIpc(IPC_CHANNELS.QUIZ_GET_PROGRESS, bankId),
+  resetQuizProgress: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_RESET_PROGRESS]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_RESET_PROGRESS, payload),
+  deleteQuizBank: (bankId: string) => invokeIpc(IPC_CHANNELS.QUIZ_DELETE_BANK, bankId),
+  getQuizSettings: () => invokeIpc(IPC_CHANNELS.QUIZ_GET_SETTINGS),
+  saveQuizSettings: (patch: IpcContract[typeof IPC_CHANNELS.QUIZ_SAVE_SETTINGS]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_SAVE_SETTINGS, patch),
+  getQuizSession: (bankId: string) => invokeIpc(IPC_CHANNELS.QUIZ_GET_SESSION, bankId),
+  saveQuizSession: (snapshot: IpcContract[typeof IPC_CHANNELS.QUIZ_SAVE_SESSION]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_SAVE_SESSION, snapshot),
+  clearQuizSession: (bankId: string) => invokeIpc(IPC_CHANNELS.QUIZ_CLEAR_SESSION, bankId),
+
   // Export & Native Shell
   exportBundle: (...args: IpcContract[typeof IPC_CHANNELS.BUNDLE_EXPORT]["args"]) =>
     invokeIpc(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
@@ -414,7 +499,29 @@ const api = {
   },
   getWinContextMenuStatus: () => invokeIpc(IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS),
   setWinContextMenuEnabled: (enabled: boolean) =>
-    invokeIpc(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, enabled)
+    invokeIpc(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, enabled),
+
+  // Auto Updater (GitHub Releases)
+  getUpdateState: () => ipcRenderer.invoke(UPDATER_IPC_CHANNELS.GET_STATE) as Promise<AppUpdateState>,
+  checkForUpdates: () => ipcRenderer.invoke(UPDATER_IPC_CHANNELS.CHECK) as Promise<AppUpdateState>,
+  downloadUpdate: () => ipcRenderer.invoke(UPDATER_IPC_CHANNELS.DOWNLOAD) as Promise<AppUpdateState>,
+  installUpdate: () => ipcRenderer.invoke(UPDATER_IPC_CHANNELS.INSTALL) as Promise<boolean>,
+  openReleasePage: () => ipcRenderer.invoke(UPDATER_IPC_CHANNELS.OPEN_RELEASES) as Promise<boolean>,
+  skipUpdateVersion: (version?: string) =>
+    ipcRenderer.invoke(UPDATER_IPC_CHANNELS.SKIP_VERSION, version) as Promise<AppUpdateState>,
+  getMcpConnectInfo: () =>
+    ipcRenderer.invoke(MCP_GET_CONNECT_INFO_CHANNEL) as Promise<McpConnectInfo>,
+  installMcpToDsh: () =>
+    ipcRenderer.invoke(MCP_INSTALL_TO_DSH_CHANNEL) as Promise<McpInstallToDshResult>,
+  onUpdateStatus: (callback: (state: AppUpdateState) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: AppUpdateState) => {
+      callback(state);
+    };
+    ipcRenderer.on(UPDATER_STATUS_EVENT, listener);
+    return () => {
+      ipcRenderer.removeListener(UPDATER_STATUS_EVENT, listener);
+    };
+  }
 };
 
 contextBridge.exposeInMainWorld("myvibe", api);

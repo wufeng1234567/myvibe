@@ -40,6 +40,7 @@ export function ensureBrowserBridge(): void {
       `/__myvibe_file/vault-rel/${encodeURIComponent(id)}?rel=${encodeURIComponent(relPath)}&v=${mtimeMs}`,
     getPersonaAttachmentUrl: (fileName: string) =>
       `/__myvibe_file/persona-attachment/${encodeURIComponent(fileName)}`,
+    getQuizAssetUrl: (relPath: string) => `/__myvibe_file/quiz-asset/${encodeURIComponent(relPath)}`,
     getStatus: () => postBridge(IPC_CHANNELS.STATUS_GET),
     checkOutboundSecurity: (includeVaultCompanionNotes = true) =>
       postBridge(IPC_CHANNELS.SECURITY_CHECK_OUTBOUND, includeVaultCompanionNotes),
@@ -196,6 +197,42 @@ export function ensureBrowserBridge(): void {
     runPracticeScratchpad: (input) => postBridge(IPC_CHANNELS.PRACTICE_RUN_SCRATCHPAD, input),
     onPracticeGenProgress: () => () => {},
 
+    listInterviewQuestions: (...args) => postBridge(IPC_CHANNELS.INTERVIEW_LIST, ...args),
+    getInterviewDetail: (questionId) => postBridge(IPC_CHANNELS.INTERVIEW_GET_DETAIL, questionId),
+    submitInterviewTurn: (payload) => postBridge(IPC_CHANNELS.INTERVIEW_SUBMIT_TURN, payload),
+    evaluateInterviewSession: (payload) => postBridge(IPC_CHANNELS.INTERVIEW_EVALUATE, payload),
+    generateInterviewQuestion: (payload) =>
+      postBridge(IPC_CHANNELS.INTERVIEW_GENERATE_QUESTION, payload),
+    deleteCustomInterviewQuestion: (questionId) =>
+      postBridge(IPC_CHANNELS.INTERVIEW_DELETE_CUSTOM, questionId),
+    deleteInterviewSession: (sessionId) =>
+      postBridge(IPC_CHANNELS.INTERVIEW_DELETE_SESSION, sessionId),
+    updateInterviewMastery: (...args) =>
+      postBridge(IPC_CHANNELS.INTERVIEW_UPDATE_MASTERY, ...args),
+    exportInterviewPitfall: (payload) => postBridge(IPC_CHANNELS.INTERVIEW_EXPORT_PITFALL, payload),
+    getInterviewSettings: () => postBridge(IPC_CHANNELS.INTERVIEW_GET_SETTINGS),
+    saveInterviewSettings: (patch) => postBridge(IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS, patch),
+    onInterviewStreamProgress: () => () => {},
+
+    listQuizBanks: () => postBridge(IPC_CHANNELS.QUIZ_LIST),
+    getQuizBank: (bankId) => postBridge(IPC_CHANNELS.QUIZ_GET_BANK, bankId),
+    importQuizBank: (payload) => postBridge(IPC_CHANNELS.QUIZ_IMPORT_BANK, payload),
+    appendQuizQuestions: (payload) => postBridge(IPC_CHANNELS.QUIZ_APPEND_QUESTIONS, payload),
+    updateQuizQuestion: (payload) => postBridge(IPC_CHANNELS.QUIZ_UPDATE_QUESTION, payload),
+    startQuizRound: (payload) => postBridge(IPC_CHANNELS.QUIZ_START_ROUND, payload),
+    submitQuizAnswer: (payload) => postBridge(IPC_CHANNELS.QUIZ_SUBMIT_ANSWER, payload),
+    submitQuizShortAnswer: (payload) => postBridge(IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER, payload),
+    selfAssessQuizShort: (payload) => postBridge(IPC_CHANNELS.QUIZ_SELF_ASSESS_SHORT, payload),
+    toggleQuizFavorite: (payload) => postBridge(IPC_CHANNELS.QUIZ_TOGGLE_FAVORITE, payload),
+    getQuizProgress: (bankId) => postBridge(IPC_CHANNELS.QUIZ_GET_PROGRESS, bankId),
+    resetQuizProgress: (payload) => postBridge(IPC_CHANNELS.QUIZ_RESET_PROGRESS, payload),
+    deleteQuizBank: (bankId) => postBridge(IPC_CHANNELS.QUIZ_DELETE_BANK, bankId),
+    getQuizSettings: () => postBridge(IPC_CHANNELS.QUIZ_GET_SETTINGS),
+    saveQuizSettings: (patch) => postBridge(IPC_CHANNELS.QUIZ_SAVE_SETTINGS, patch),
+    getQuizSession: (bankId) => postBridge(IPC_CHANNELS.QUIZ_GET_SESSION, bankId),
+    saveQuizSession: (snapshot) => postBridge(IPC_CHANNELS.QUIZ_SAVE_SESSION, snapshot),
+    clearQuizSession: (bankId) => postBridge(IPC_CHANNELS.QUIZ_CLEAR_SESSION, bankId),
+
     exportBundle: (...args) => postBridge(IPC_CHANNELS.BUNDLE_EXPORT, ...args),
     importBundle: (srcDir) => postBridge(IPC_CHANNELS.BUNDLE_IMPORT, srcDir),
     getDataRepoGitStatus: () => postBridge(IPC_CHANNELS.DATA_REPO_GIT_STATUS),
@@ -241,7 +278,55 @@ export function ensureBrowserBridge(): void {
     onQuickNoteSaved: () => () => {},
     onQuickNoteOrganizeProgress: () => () => {},
     getWinContextMenuStatus: () => postBridge(IPC_CHANNELS.WIN_CONTEXT_MENU_STATUS),
-    setWinContextMenuEnabled: (enabled) => postBridge(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, enabled)
+    setWinContextMenuEnabled: (enabled) => postBridge(IPC_CHANNELS.WIN_CONTEXT_MENU_TOGGLE, enabled),
+    getUpdateState: async () => ({
+      phase: "dev",
+      currentVersion: "",
+      releaseUrl: "https://github.com/wufeng1234567/myvibe/releases"
+    }),
+    checkForUpdates: async () => ({
+      phase: "dev",
+      currentVersion: "",
+      manual: true,
+      releaseUrl: "https://github.com/wufeng1234567/myvibe/releases"
+    }),
+    downloadUpdate: async () => ({
+      phase: "dev",
+      currentVersion: "",
+      releaseUrl: "https://github.com/wufeng1234567/myvibe/releases"
+    }),
+    installUpdate: async () => false,
+    openReleasePage: async () => {
+      if (typeof window !== "undefined") {
+        window.open("https://github.com/wufeng1234567/myvibe/releases", "_blank", "noopener");
+      }
+      return true;
+    },
+    skipUpdateVersion: async () => ({
+      phase: "dev",
+      currentVersion: "",
+      releaseUrl: "https://github.com/wufeng1234567/myvibe/releases"
+    }),
+    getMcpConnectInfo: async () => ({
+      name: "myvibe",
+      bundled: false,
+      available: false,
+      entryPath: "resources/mcp/dist/index.js",
+      dataDir: "",
+      command: "node",
+      args: [],
+      argsText: "",
+      env: {},
+      envText: "",
+      jsonSnippet: ""
+    }),
+    installMcpToDsh: async () => ({
+      ok: false,
+      action: "inserted",
+      configPath: "",
+      error: "浏览器模式不支持写入本地 DSH 配置，请在桌面客户端中操作"
+    }),
+    onUpdateStatus: () => () => {}
   };
 
   window.myvibe = browserApi;

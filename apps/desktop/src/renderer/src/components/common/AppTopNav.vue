@@ -150,6 +150,25 @@
           <button type="button" role="menuitem" class="topbar-menu-item" @click="triggerOpenDataDir">
             <span class="topbar-menu-label">打开本地数据目录</span>
           </button>
+          <button
+            v-if="isElectron"
+            type="button"
+            role="menuitem"
+            class="topbar-menu-item"
+            @click="triggerOpenMcpConnect"
+          >
+            <span class="topbar-menu-label">接入 DSH（MCP）</span>
+          </button>
+          <button
+            v-if="isElectron"
+            type="button"
+            role="menuitem"
+            class="topbar-menu-item"
+            @click="triggerCheckUpdate"
+          >
+            <span class="topbar-menu-label">{{ updateMenuLabel }}</span>
+            <span v-if="updateMenuBadge" class="topbar-menu-alert">{{ updateMenuBadge }}</span>
+          </button>
 
           <div v-if="isElectron" class="topbar-zoom-row" @mousedown.stop>
             <span class="topbar-zoom-label">界面缩放</span>
@@ -244,13 +263,17 @@ const props = defineProps<{
   personaError: boolean;
   agentsCount: number | null;
   aiCount: number | null;
+  hasUpdate?: boolean;
+  updatePhase?: string;
   overlayOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "select-tab", tab: DesktopTabId): void;
   (e: "open-search"): void;
+  (e: "open-mcp"): void;
   (e: "reset-layout"): void;
+  (e: "check-update"): void;
   (e: "notify", msg: string, isError?: boolean): void;
 }>();
 
@@ -266,7 +289,9 @@ const primaryTabs: ReadonlyArray<{ id: DesktopTabId; label: string }> = [
   { id: "vault", label: "文件台" },
   { id: "bricks", label: "代码轮子" },
   { id: "notes", label: "经验笔记" },
-  { id: "practice", label: "古法编程" }
+  { id: "practice", label: "古法编程" },
+  { id: "interview", label: "模拟面试" },
+  { id: "quiz", label: "刷题" }
 ];
 
 const secondaryTabs = computed<
@@ -281,6 +306,16 @@ const secondaryTabs = computed<
 const activeSecondaryTab = computed(
   () => secondaryTabs.value.find((item) => item.id === props.activeTab) ?? null
 );
+
+const updateMenuLabel = computed(() =>
+  props.updatePhase === "checking" ? "检查中…" : "检查更新"
+);
+const updateMenuBadge = computed(() => {
+  if (props.updatePhase === "checking") return "";
+  if (props.updatePhase === "downloaded") return "待重启安装";
+  if (props.hasUpdate || props.updatePhase === "available") return "有新版";
+  return "";
+});
 
 async function syncZoomPercent(): Promise<void> {
   if (!props.isElectron) return;
@@ -360,6 +395,16 @@ function triggerResetLayout(): void {
 function triggerOpenDataDir(): void {
   openMenu.value = null;
   void runWithErrorToast((msg, isErr) => emit("notify", msg, isErr), () => window.myvibe.openDataDir());
+}
+
+function triggerOpenMcpConnect(): void {
+  openMenu.value = null;
+  emit("open-mcp");
+}
+
+function triggerCheckUpdate(): void {
+  openMenu.value = null;
+  emit("check-update");
 }
 
 function triggerReload(): void {

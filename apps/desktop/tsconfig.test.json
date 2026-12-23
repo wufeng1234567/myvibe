@@ -9,6 +9,9 @@
   "include": [
     "src/shared/ipcContract.ts",
     "src/shared/quickNoteIpcContract.ts",
+    "src/shared/updaterIpcContract.ts",
+    "src/main/ipc/dshMcpInstaller.ts",
+    "src/main/ipc/updaterNotesHelper.ts",
     "src/main/winContextMenu.ts",
     "src/shared/agentIcons.ts",
     "src/shared/trayBounds.ts",

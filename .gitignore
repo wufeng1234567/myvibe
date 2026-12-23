@@ -16,3 +16,5 @@ desktop.ini
 .idea/
 fixtures/samples/
 fixtures/test-report.json
+apps/desktop/release/
+apps/desktop/.release-stage/
