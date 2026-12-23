@@ -207,16 +207,18 @@ const emit = defineEmits<{
 }>();
 
 const blankCount = computed(() => fillBlankCount(props.q));
-const graded = computed(() => Boolean(props.outcome) && !(props.mode === "exam" && !props.examSubmitted));
-const optionsLocked = computed(() => (props.mode === "exam" ? props.examSubmitted : Boolean(props.outcome)));
+const missingAnswer = computed(() => props.q.answer.length === 0);
+const graded = computed(() => Boolean(props.outcome) && !props.outcome?.pendingAnswer && !(props.mode === "exam" && !props.examSubmitted));
+const optionsLocked = computed(() =>
+  missingAnswer.value || props.mode === "review" || (props.mode === "exam" ? props.examSubmitted : Boolean(props.outcome))
+);
 const needsManualSubmit = computed(() => props.q.type === "multiple" || props.q.type === "fill");
 const shortInputDisabled = computed(() =>
-  props.mode === "practice" ? props.shortSubmitted || Boolean(props.outcome) : props.mode === "exam" && props.examSubmitted
+  missingAnswer.value || props.mode === "review" || (props.mode === "practice" ? props.shortSubmitted || Boolean(props.outcome) : props.mode === "exam" && props.examSubmitted)
 );
 const showShortRef = computed(() =>
   props.mode === "review" || (props.mode === "exam" ? props.examSubmitted : props.shortSubmitted || Boolean(props.outcome))
 );
-const missingAnswer = computed(() => props.q.answer.length === 0);
 const canSubmitObj = computed(() =>
   !missingAnswer.value && (props.q.type === "fill"
     ? props.fillValues.every((v) => Boolean(v.trim()))
@@ -237,7 +239,7 @@ function optionByKey(key: string): QuizOption | undefined {
 }
 
 function optionClass(key: string): string {
-  return optionStateClass(props.q, key, props.selectedKeys, props.outcome, graded.value);
+  return optionStateClass(props.q, key, props.selectedKeys, props.outcome, graded.value, props.mode === "review");
 }
 
 function openImages(clickedRel: string): void {
@@ -256,8 +258,8 @@ function openImages(clickedRel: string): void {
 
 <style scoped>
 .quiz-missing-badge {
-  background: rgba(245, 158, 11, 0.16);
-  color: #d97706;
+  background: var(--warn-bg);
+  color: var(--warn-text);
   border-radius: 4px;
   padding: 1px 6px;
   font-size: 12px;

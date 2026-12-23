@@ -165,6 +165,7 @@
 .quiz-sheet-dot.is-correct { background: var(--ok-bg); border: 1px solid var(--ok-text); }
 .quiz-sheet-dot.is-wrong { background: var(--danger-bg); border: 1px solid var(--danger-text); }
 .quiz-sheet-dot.is-submitted { background: var(--bg-active); border: 1px solid var(--btn-ink); }
+.quiz-sheet-dot.is-pending { background: var(--warn-bg); border: 1px solid var(--warn-border); }
 .quiz-sheet-dot.is-todo { background: var(--bg-canvas); border: 1px solid var(--border-strong); }
 .quiz-sheet-groups { display: flex; flex-direction: column; gap: 10px; }
 .quiz-sheet-group-head { display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--text-1); margin: 0 0 4px; }
@@ -176,6 +177,7 @@
 .quiz-sheet-cell.is-correct { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
 .quiz-sheet-cell.is-wrong { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
 .quiz-sheet-cell.is-submitted { background: var(--bg-active); border-color: var(--btn-ink); }
+.quiz-sheet-cell.is-pending { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
 .quiz-sheet-cell.is-current { box-shadow: 0 0 0 2px var(--btn-ink); font-weight: 700; }
 .quiz-sheet-help { margin-top: 10px; line-height: 1.6; }
 

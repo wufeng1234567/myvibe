@@ -49,6 +49,7 @@
           :exam-submitting="examSubmitting"
           :exam-elapsed-text="examElapsedText"
           :exam-answered-count="examAnsweredCount"
+          :exam-gradable-count="examGradableCount"
           :queue-count="queue.length"
           :wrong-count="progress?.wrongQuestionIds.length ?? 0"
           :wrong-only-active="wrongOnlyActive"
@@ -90,7 +91,7 @@
           :elapsed-text="examElapsedText"
           :exporting="exportingNote"
           @retry="beginRound(false)"
-          @wrong-only="beginRound(true)"
+          @wrong-only="retryRoundWrong"
           @export-wrong="exportMistakes('round')"
         />
 
@@ -210,12 +211,12 @@ import "./quizView.css";
 const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();
 const {
   loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
-  queue, cursor, answers, fillAnswers, outcomes, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount,
+  queue, cursor, answers, fillAnswers, outcomes, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
   exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly,
   importModalOpen, importBusy, importReceipt, importError, editingQuestion,
   answerMode, isExam, selectedTypes, favoriteIds, visibleEntries, showSummary, roundNotice,
   roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-  init, reloadBanks, selectBank, removeBank, beginRound, setAnswerMode, setViewMode, saveRoundLimit,
+  init, reloadBanks, selectBank, removeBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,
@@ -229,11 +230,12 @@ function onShuffleOptionsModel(val: boolean): void { settings.value.shuffleOptio
 function onRoundLimitModel(val: number): void { roundLimit.value = val; void saveRoundLimit(); }
 
 function statusOf(qid: string): string {
+  const q = detail.value?.questions.find((item) => item.id === qid);
+  if (q && q.answer.length === 0) return "pending";
   const out = outcomes.value[qid];
-  if (out) return out.correct ? "correct" : "wrong";
+  if (out && !out.pendingAnswer) return out.correct ? "correct" : "wrong";
   if (shortSubmittedIdsHas(qid)) return "submitted";
   if (isExam.value && !examSubmitted.value) {
-    const q = detail.value?.questions.find((item) => item.id === qid);
     if (q && isQuestionAnswered(q, answers.value, fillAnswers.value)) return "submitted";
   }
   const rec = progress.value?.records?.[qid];

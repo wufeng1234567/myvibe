@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { QuizAnswerOutcome, QuizQuestion } from "@myvibe/core";
+import {
+  buildMistakesMarkdown,
+  formatElapsed,
+  isQuestionAnswered,
+  matchesKeyword,
+  optionStateClass
+} from "../src/renderer/src/components/quiz/quizRoundHelpers.js";
+import { collectMistakeItems } from "../src/renderer/src/components/quiz/quizIOActions.js";
+
+function makeQuestion(overrides: Partial<QuizQuestion> = {}): QuizQuestion {
+  return {
+    id: "q1",
+    type: "single",
+    stem: "测试题干",
+    options: [
+      { key: "A", text: "甲" },
+      { key: "B", text: "乙" },
+      { key: "C", text: "丙" }
+    ],
+    answer: ["B"],
+    explanation: "解析说明",
+    images: [],
+    source: "示例来源",
+    tags: ["章节1"],
+    order: 0,
+    ...overrides
+  };
+}
+
+function makeOutcome(overrides: Partial<QuizAnswerOutcome> = {}): QuizAnswerOutcome {
+  return {
+    bankId: "b1",
+    questionId: "q1",
+    correct: false,
+    expected: ["B"],
+    normalizedResponse: ["A"],
+    explanation: "解析说明",
+    progress: {
+      questionId: "q1",
+      attempts: 1,
+      correctCount: 0,
+      lastCorrect: false
+    },
+    ...overrides
+  };
+}
+
+describe("quizRoundHelpers", () => {
+  it("formats elapsed seconds properly for both under and over one hour", () => {
+    assert.equal(formatElapsed(0), "00:00");
+    assert.equal(formatElapsed(65), "01:05");
+    assert.equal(formatElapsed(3661), "1:01:01");
+  });
+
+  it("highlights correct answers directly in review mode and ignores missing-answer questions", () => {
+    const single = makeQuestion({ type: "single", answer: ["B"] });
+    assert.equal(optionStateClass(single, "B", [], undefined, false, true), "right");
+    assert.equal(optionStateClass(single, "A", ["A"], undefined, false, true), "");
+
+    const multi = makeQuestion({ type: "multiple", answer: ["A", "C"] });
+    assert.equal(optionStateClass(multi, "A", [], undefined, false, true), "selected-right");
+    assert.equal(optionStateClass(multi, "B", [], undefined, false, true), "");
+    assert.equal(
+      optionStateClass(multi, "C", ["A"], makeOutcome({ expected: ["A", "C"], normalizedResponse: ["A"] }), true),
+      "missed"
+    );
+
+    const pending = makeQuestion({ answer: [] });
+    assert.equal(optionStateClass(pending, "A", [], undefined, false, true), "");
+    assert.equal(optionStateClass(pending, "A", ["A"], makeOutcome({ pendingAnswer: true }), true), "selected");
+  });
+
+  it("checks answered state for single, multi-blank fill, and short questions", () => {
+    const fill = makeQuestion({ type: "fill", fillBlanks: 2, answer: ["x", "y"] });
+    assert.equal(isQuestionAnswered(fill, {}, { "q1#0": "x" }), false);
+    assert.equal(isQuestionAnswered(fill, {}, { "q1#0": "x", "q1#1": "y" }), true);
+
+    const short = makeQuestion({ type: "short", answer: ["参考"] });
+    assert.equal(isQuestionAnswered(short, {}, { q1: "   " }), false);
+    assert.equal(isQuestionAnswered(short, {}, { q1: "回答" }), true);
+  });
+
+  it("matches multi-term keyword queries across stem, options, tags, and explanation", () => {
+    const q = makeQuestion({ stem: "边界值分析法", tags: ["黑盒"], explanation: "关注 0 和 101" });
+    assert.equal(matchesKeyword(q, "边界 101"), true);
+    assert.equal(matchesKeyword(q, "边界 999"), false);
+  });
+
+  it("excludes pending-answer questions from exported mistake notes and builds markdown", () => {
+    const qWrong = makeQuestion({ id: "q1", answer: ["B"] });
+    const qPending = makeQuestion({ id: "q2", answer: [] });
+    const items = collectMistakeItems({
+      questions: [qWrong, qPending],
+      fallbackWrongIds: ["q1", "q2"],
+      outcomes: {
+        q1: makeOutcome({ questionId: "q1", correct: false }),
+        q2: makeOutcome({ questionId: "q2", correct: false, pendingAnswer: true })
+      },
+      answers: { q1: ["A"], q2: ["A"] },
+      fillAnswers: {},
+      optionKeys: { q1: ["A", "B", "C"], q2: ["A", "B", "C"] }
+    });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].q.id, "q1");
+
+    const md = buildMistakesMarkdown("软测", "test.docx", items);
+    assert.match(md, /# 刷题错题复盘：软测/);
+    assert.match(md, /正确答案 \/ 参考答案.*B/);
+  });
+});

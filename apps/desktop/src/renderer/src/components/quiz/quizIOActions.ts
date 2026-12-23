@@ -57,7 +57,7 @@ export function collectMistakeItems(params: {
   questions: QuizQuestion[];
   scopeIds?: string[];
   fallbackWrongIds: string[];
-  outcomes: Record<string, { correct: boolean; explanation?: string; normalizedResponse?: string[] } | undefined>;
+  outcomes: Record<string, { correct: boolean; pendingAnswer?: boolean; explanation?: string; normalizedResponse?: string[] } | undefined>;
   answers: Record<string, string[]>;
   fillAnswers: Record<string, string>;
   optionKeys: Record<string, string[]>;
@@ -67,7 +67,9 @@ export function collectMistakeItems(params: {
   const items: MistakeExportItem[] = [];
   for (const q of questions) {
     if (idFilter && !idFilter.has(q.id)) continue;
+    if (q.answer.length === 0) continue;
     const outcome = outcomes[q.id];
+    if (outcome?.pendingAnswer) continue;
     const isWrong = outcome ? outcome.correct === false : fallbackWrongIds.includes(q.id);
     if (!isWrong) continue;
     const displayKeys = optionKeys[q.id] ?? q.options.map((o) => o.key);

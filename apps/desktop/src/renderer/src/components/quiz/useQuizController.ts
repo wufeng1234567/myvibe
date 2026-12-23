@@ -16,7 +16,7 @@ import { downloadQuizJson } from "./quizTemplates.js";
 import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js";
 import {
   buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
-  formatLastAnsweredAt, isQuestionAnswered, matchesKeyword
+  formatElapsed, formatLastAnsweredAt, isQuestionAnswered, matchesKeyword
 } from "./quizRoundHelpers.js";
 import { useQuizKeyboard } from "./useQuizKeyboard.js";
 import { saveMistakesToPitfallNote } from "./quizMistakeNote.js";
@@ -83,31 +83,29 @@ export function useQuizController(notify: NotifyFn) {
     return cur ? [cur] : [];
   });
 
+  const isPendingQuestion = (id: string) => (questionById.value.get(id)?.answer.length ?? 0) === 0;
+  const examGradableCount = computed(() => queue.value.filter((id) => !isPendingQuestion(id)).length);
   const examAnsweredCount = computed(() =>
     queue.value.filter((id) => {
       const q = questionById.value.get(id);
-      return q ? isQuestionAnswered(q, answers.value, fillAnswers.value) : false;
+      return q && q.answer.length > 0 ? isQuestionAnswered(q, answers.value, fillAnswers.value) : false;
     }).length
   );
   const showSummary = computed(() => {
     if (queue.value.length === 0) return false;
     if (isExam.value) return examSubmitted.value;
     if (viewMode.value === "single" && cursor.value >= queue.value.length) return true;
-    return queue.value.every((id) => Boolean(outcomes.value[id]));
+    const gradable = queue.value.filter((id) => !isPendingQuestion(id));
+    return gradable.length > 0 && gradable.every((id) => Boolean(outcomes.value[id]) && !outcomes.value[id]?.pendingAnswer);
   });
-  const roundCorrect = computed(() => queue.value.filter((id) => outcomes.value[id]?.correct === true).length);
-  const roundWrong = computed(() => queue.value.filter((id) => outcomes.value[id]?.correct === false).length);
+  const roundCorrect = computed(() => queue.value.filter((id) => !outcomes.value[id]?.pendingAnswer && outcomes.value[id]?.correct === true).length);
+  const roundWrong = computed(() => queue.value.filter((id) => !isPendingQuestion(id) && !outcomes.value[id]?.pendingAnswer && outcomes.value[id]?.correct === false).length);
   const roundAccuracy = computed(() => {
     const graded = roundCorrect.value + roundWrong.value;
     return graded > 0 ? Math.round((roundCorrect.value / graded) * 100) : 0;
   });
-  const shortPendingAssess = computed(() => shortSubmittedIds.value.filter((id) => queue.value.includes(id) && !outcomes.value[id]).length);
-  const examElapsedText = computed(() => {
-    const s = Math.max(0, Math.floor(examElapsedSeconds.value));
-    const m = Math.floor(s / 60);
-    const sec = s % 60;
-    return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
-  });
+  const shortPendingAssess = computed(() => shortSubmittedIds.value.filter((id) => queue.value.includes(id) && !isPendingQuestion(id) && !outcomes.value[id]).length);
+  const examElapsedText = computed(() => formatElapsed(examElapsedSeconds.value));
   const availableTags = computed(() => {
     const set = new Set<string>();
     for (const q of detail.value?.questions ?? []) for (const t of q.tags) if (!["简答题", "计算题", "设计题"].includes(t)) set.add(t);
@@ -210,7 +208,23 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   async function refreshProgressOnly(bankId: string): Promise<void> {
+    if (detail.value?.meta.id !== bankId) return;
     await refreshBankProgress(bankId, progress, banks);
+  }
+
+  async function retryRoundWrong(): Promise<void> {
+    const wrongIds = queue.value.filter((id) => !isPendingQuestion(id) && !outcomes.value[id]?.pendingAnswer && outcomes.value[id]?.correct === false);
+    if (wrongIds.length === 0) { notify("本轮没有错题"); return; }
+    queue.value = wrongIds;
+    roundSeed.value = (Date.now() & 0x7fffffff) || 1;
+    cursor.value = 0;
+    answers.value = {}; fillAnswers.value = {}; outcomes.value = {}; shortSubmittedIds.value = [];
+    wrongOnlyActive.value = true; roundNotice.value = "";
+    examSubmitted.value = false;
+    examStartedAt.value = isExam.value ? new Date().toISOString() : "";
+    examElapsedSeconds.value = 0;
+    rebuildCurrentOptionOrder(false);
+    persistSnapshot();
   }
 
   async function removeBank(b: QuizBankSummary): Promise<void> {
@@ -220,10 +234,18 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   async function setAnswerMode(mode: AnswerModeValue): Promise<void> {
-    if (answerMode.value === mode) return;
+    const prev = answerMode.value;
+    if (prev === mode) return;
+    const involvesExam = prev === "exam" || mode === "exam";
+    const hasActiveWork = Object.keys(answers.value).length > 0 || Object.keys(fillAnswers.value).length > 0 || Object.keys(outcomes.value).length > 0 || shortSubmittedIds.value.length > 0;
+    if (involvesExam && hasActiveWork && !examSubmitted.value && typeof window.confirm === "function") {
+      if (!window.confirm("切换模拟考试模式将重新抽题并清空当前作答，确认继续？")) return;
+    }
     try {
       await persistSettings({ answerMode: mode } as SettingsPatch);
-      await beginRound(false);
+      // 刷题 ↔ 背题 保留当前轮次与作答进度，仅切入/切出模拟考试才重抽
+      if (involvesExam) await beginRound(false);
+      else persistSnapshot();
     } catch (err) {
       notify(`保存答题模式失败：${errText(err)}`, true);
     }
@@ -252,13 +274,13 @@ export function useQuizController(notify: NotifyFn) {
   async function onShuffleQuestionsChange(): Promise<void> { await persistSettings({ shuffleQuestions: settings.value.shuffleQuestions }); await beginRound(false); }
 
   function canSubmitFor(q: QuizQuestion): boolean {
-    if (outcomes.value[q.id] || (isExam.value && !examSubmitted.value)) return false;
+    if (q.answer.length === 0 || outcomes.value[q.id] || (isExam.value && !examSubmitted.value)) return false;
     if (q.type === "fill") return isQuestionAnswered(q, answers.value, fillAnswers.value);
     return (answers.value[q.id] || []).length > 0;
   }
 
   function toggleOptionFor(q: QuizQuestion, key: string): void {
-    if (outcomes.value[q.id] || submittingIds.has(q.id) || examSubmitting.value) return;
+    if (q.answer.length === 0 || isReview.value || outcomes.value[q.id] || submittingIds.has(q.id) || examSubmitting.value) return;
     if (isExam.value && examSubmitted.value) return;
     const prev = answers.value[q.id] || [];
     const next = q.type === "multiple" ? (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]) : [key];
@@ -282,12 +304,14 @@ export function useQuizController(notify: NotifyFn) {
 
   async function submitAnswerFor(q: QuizQuestion): Promise<void> {
     if (!detail.value || !canSubmitFor(q) || submittingIds.has(q.id)) return;
+    const bankId = detail.value.meta.id;
     submittingIds.add(q.id);
     try {
       const response = q.type === "fill" ? fillPayloadFor(q, fillAnswers.value) : Array.from(answers.value[q.id] || []);
-      const outcome = await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId: detail.value.meta.id, questionId: q.id, response }));
-      outcomes.value = { ...outcomes.value, [q.id]: outcome };
-      await refreshProgressOnly(detail.value.meta.id);
+      const outcome = await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId, questionId: q.id, response }));
+      if (detail.value?.meta.id !== bankId) return;
+      if (!outcome.pendingAnswer) outcomes.value = { ...outcomes.value, [q.id]: outcome };
+      await refreshProgressOnly(bankId);
       persistSnapshot();
     } catch (err) {
       notify(`提交失败：${errText(err)}`, true);
@@ -301,19 +325,21 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   async function submitShortAnswer(q: QuizQuestion): Promise<void> {
-    if (!detail.value || submittingIds.has(q.id)) return;
+    if (!detail.value || q.answer.length === 0 || submittingIds.has(q.id)) return;
     if (isExam.value && examSubmitted.value) return;
     if (hasShortSubmitted(q.id)) return;
     const text = (fillAnswers.value[q.id] || "").trim();
     if (!text) return;
+    const bankId = detail.value.meta.id;
     submittingIds.add(q.id);
     try {
-      await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId: detail.value.meta.id, questionId: q.id, response: text }));
+      await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId, questionId: q.id, response: text }));
+      if (detail.value?.meta.id !== bankId) return;
       shortSubmittedIds.value = [...shortSubmittedIds.value, q.id];
       const nextOut = { ...outcomes.value };
       delete nextOut[q.id];
       outcomes.value = nextOut;
-      await refreshProgressOnly(detail.value.meta.id);
+      await refreshProgressOnly(bankId);
       persistSnapshot();
     } catch (err) {
       notify(`提交失败：${errText(err)}`, true);
@@ -341,6 +367,7 @@ export function useQuizController(notify: NotifyFn) {
         shortSubmittedIds.value = [...shortSubmittedIds.value, q.id];
       }
       const outcome = await quizBridge().selfAssessQuizShort(toIpcPlain({ bankId, questionId: q.id, correct }));
+      if (detail.value?.meta.id !== bankId) return;
       outcomes.value = { ...outcomes.value, [q.id]: outcome };
       await refreshProgressOnly(bankId);
       persistSnapshot();
@@ -353,25 +380,29 @@ export function useQuizController(notify: NotifyFn) {
 
   async function submitExam(): Promise<void> {
     if (!detail.value || !isExam.value || examSubmitted.value || examSubmitting.value) return;
-    const unanswered = queue.value.length - examAnsweredCount.value;
-    if (unanswered > 0 && typeof window.confirm === "function" && !window.confirm(`还有 ${unanswered} 道题未作答，确认交卷？`)) return;
+    const unanswered = examGradableCount.value - examAnsweredCount.value;
+    if (unanswered > 0 && typeof window.confirm === "function" && !window.confirm(`还有 ${unanswered} 道可判分题未作答，确认交卷？`)) return;
     examSubmitting.value = true;
+    const bankId = detail.value.meta.id;
     try {
-      const bankId = detail.value.meta.id;
       for (const id of queue.value) {
+        if (detail.value?.meta.id !== bankId) return;
         if (outcomes.value[id]) continue;
         const q = questionById.value.get(id);
-        if (!q) continue;
+        if (!q || q.answer.length === 0) continue;
         if (q.type === "short") {
           const text = (fillAnswers.value[id] || "").trim();
           if (text && !hasShortSubmitted(id)) {
             await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId, questionId: id, response: text }));
+            if (detail.value?.meta.id !== bankId) return;
             shortSubmittedIds.value = [...shortSubmittedIds.value, id];
           }
           continue;
         }
         const response = q.type === "fill" ? fillPayloadFor(q, fillAnswers.value) : Array.from(answers.value[id] || []);
-        outcomes.value = { ...outcomes.value, [id]: await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId, questionId: id, response })) };
+        const outcome = await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId, questionId: id, response }));
+        if (detail.value?.meta.id !== bankId) return;
+        if (!outcome.pendingAnswer) outcomes.value = { ...outcomes.value, [id]: outcome };
       }
       await refreshProgressOnly(bankId);
       examElapsedSeconds.value = calcElapsedSeconds();
@@ -387,9 +418,10 @@ export function useQuizController(notify: NotifyFn) {
 
   async function toggleFavorite(q: QuizQuestion): Promise<void> {
     if (!detail.value) return;
+    const bankId = detail.value.meta.id;
     try {
-      await quizBridge().toggleQuizFavorite(toIpcPlain({ bankId: detail.value.meta.id, questionId: q.id, favorite: !isFavorite(q.id) }));
-      await refreshProgressOnly(detail.value.meta.id);
+      await quizBridge().toggleQuizFavorite(toIpcPlain({ bankId, questionId: q.id, favorite: !isFavorite(q.id) }));
+      await refreshProgressOnly(bankId);
     } catch (err) {
       notify(`收藏操作失败：${errText(err)}`, true);
     }
@@ -550,11 +582,11 @@ export function useQuizController(notify: NotifyFn) {
   return {
     loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
-    examSubmitting, examElapsedText, examAnsweredCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
+    examSubmitting, examElapsedText, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
     tagFilter, keyword, untouchedOnly, favoriteOnly, importModalOpen, importBusy, importReceipt, importError, editingQuestion,
     answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, roundQuestions, currentQuestion, visibleEntries,
     showSummary, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-    init, reloadBanks, selectBank, removeBank, beginRound, setAnswerMode, setViewMode, saveRoundLimit,
+    init, reloadBanks, selectBank, removeBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, selfAssessShort, submitExam, toggleFavorite,

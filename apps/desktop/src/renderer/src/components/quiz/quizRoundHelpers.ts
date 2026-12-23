@@ -79,20 +79,26 @@ export function expectedDisplayLabels(q: QuizQuestion, displayKeys: string[], ex
 }
 
 export function isExpectedOption(q: QuizQuestion, outcome: QuizAnswerOutcome | undefined, key: string): boolean {
-  if (!outcome) return false;
-  return outcome.expected.some((e) => e === key || e.toUpperCase() === key.toUpperCase());
+  const expected = outcome ? outcome.expected : q.answer;
+  return expected.some((e) => e === key || e.toUpperCase() === key.toUpperCase());
 }
 
-/** 选项 CSS 状态：多选细分 selected-right / selected-wrong / missed；单选判断沿用 right/wrong */
+/** 选项 CSS 状态：多选细分 selected-right / selected-wrong / missed；单选判断沿用 right/wrong；背题模式直接高亮正确项 */
 export function optionStateClass(
   q: QuizQuestion,
   key: string,
   selectedKeys: string[],
   outcome: QuizAnswerOutcome | undefined,
-  graded: boolean
+  graded: boolean,
+  reviewMode = false
 ): string {
+  if (reviewMode) {
+    if (q.answer.length === 0) return "";
+    const exp = isExpectedOption(q, undefined, key);
+    return exp ? (q.type === "multiple" ? "selected-right" : "right") : "";
+  }
   const chosen = selectedKeys.includes(key);
-  if (!graded || !outcome) return chosen ? "selected" : "";
+  if (!graded || !outcome || outcome.pendingAnswer) return chosen ? "selected" : "";
   const exp = isExpectedOption(q, outcome, key);
   if (q.type === "multiple") {
     if (chosen && exp) return "selected-right";

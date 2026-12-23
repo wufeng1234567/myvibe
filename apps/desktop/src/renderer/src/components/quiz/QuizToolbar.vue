@@ -43,8 +43,8 @@
       <div class="quiz-toolbar-group quiz-toolbar-right">
         <template v-if="isExam">
           <span class="quiz-exam-timer" title="考试计时">⏱ {{ examElapsedText }}</span>
-          <button v-if="!examSubmitted" type="button" class="btn btn-primary btn-sm" :disabled="examSubmitting || queueCount === 0" @click="emit('submit-exam')">
-            {{ examSubmitting ? "交卷中…" : `交卷 (已答 ${examAnsweredCount}/${queueCount})` }}
+          <button v-if="!examSubmitted" type="button" class="btn btn-primary btn-sm" :disabled="examSubmitting || (examGradableCount ?? queueCount) === 0" @click="emit('submit-exam')">
+            {{ examSubmitting ? "交卷中…" : `交卷 (已答 ${examAnsweredCount}/${examGradableCount ?? queueCount})` }}
           </button>
           <span v-else class="quiz-tag">已交卷</span>
         </template>
@@ -106,6 +106,7 @@ const props = defineProps<{
   examSubmitting: boolean;
   examElapsedText: string;
   examAnsweredCount: number;
+  examGradableCount?: number;
   queueCount: number;
   wrongCount: number;
   wrongOnlyActive: boolean;

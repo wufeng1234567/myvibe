@@ -13,6 +13,7 @@
       <span><i class="quiz-sheet-dot is-correct" />答对</span>
       <span><i class="quiz-sheet-dot is-wrong" />答错</span>
       <span><i class="quiz-sheet-dot is-submitted" />已提交</span>
+      <span v-if="hasPending"><i class="quiz-sheet-dot is-pending" />待补</span>
       <span><i class="quiz-sheet-dot is-todo" />未答</span>
     </div>
     <div class="quiz-sheet-groups">
@@ -42,9 +43,10 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
 import type { QuizBankProgressSummary } from "@myvibe/core";
 
-defineProps<{
+const props = defineProps<{
   groups: Array<{ label: string; kind: string; items: Array<{ i: number; qid: string }> }>;
   totalBankCount: number;
   cursor: number;
@@ -53,6 +55,10 @@ defineProps<{
   lastAnsweredText: string;
   statusOf: (qid: string) => string;
 }>();
+
+const hasPending = computed(() =>
+  props.groups.some((g) => g.items.some((it) => props.statusOf(it.qid) === "pending"))
+);
 
 const emit = defineEmits<{ (e: "jump", index: number): void }>();
 

@@ -35,6 +35,13 @@
     "src/renderer/src/components/practice/practiceAsyncGuard.ts",
     "src/renderer/src/components/practice/practiceErrorHelpers.ts",
     "src/renderer/src/components/practice/practiceGenerateHelpers.ts",
+    "src/renderer/src/env.d.ts",
+    "src/renderer/src/components/quizViewHelpers.ts",
+    "src/renderer/src/components/quiz/quizRichText.ts",
+    "src/renderer/src/components/quiz/quizRoundHelpers.ts",
+    "src/renderer/src/components/quiz/quizBridge.ts",
+    "src/renderer/src/components/quiz/quizTemplates.ts",
+    "src/renderer/src/components/quiz/quizIOActions.ts",
     "test/**/*.ts"
   ]
 }
