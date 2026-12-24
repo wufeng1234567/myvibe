@@ -16,6 +16,15 @@
           @click="filtersOpen = !filtersOpen"
         >筛选<span v-if="activeFilterCount > 0"> · {{ activeFilterCount }}</span></button>
 
+        <button
+          type="button"
+          class="btn btn-sm quiz-wrong-btn"
+          :class="{ 'is-wrong-active': wrongOnlyActive }"
+          :disabled="!wrongOnlyActive && wrongCount === 0"
+          :title="wrongOnlyActive ? '点击退出错题专练并回到正常抽题' : wrongCount > 0 ? '只抽本库最近一次答错的题目' : '暂无错题'"
+          @click="onBeginRound(!wrongOnlyActive)"
+        >{{ wrongOnlyActive ? `错题专练 (${queueCount}) ×` : `刷错题 (${wrongCount})` }}</button>
+
         <div ref="settingsWrapRef" class="quiz-menu-wrap">
           <button type="button" class="btn btn-sm" :class="{ 'is-active-btn': openMenu === 'settings' }" :aria-expanded="openMenu === 'settings'" @click="toggleMenu('settings')">出题设置 ▾</button>
           <div v-if="openMenu === 'settings'" class="quiz-popover quiz-settings-popover">
@@ -34,14 +43,9 @@
                 <option :value="0">全部</option><option :value="10">10</option><option :value="20">20</option><option :value="50">50</option>
               </select>
             </div>
-            <button type="button" class="btn btn-sm quiz-pop-full" :class="{ 'is-active-btn': wrongOnlyActive }" :disabled="wrongCount === 0" @click="onBeginRound(true)">只刷错题 ({{ wrongCount }})</button>
             <button type="button" class="btn btn-sm quiz-pop-full" @click="onBeginRound(false)">重新抽题</button>
           </div>
         </div>
-        <span v-if="wrongOnlyActive" class="quiz-wrong-pill">
-          错题专练
-          <button type="button" class="quiz-wrong-pill-exit" title="退出错题专练并重新抽题" @click="onBeginRound(false)">×</button>
-        </span>
         <button
           v-if="roundNotice"
           type="button"

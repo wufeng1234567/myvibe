@@ -15,6 +15,7 @@
 .quiz-bank-rename-input { width: 100%; box-sizing: border-box; font-size: 13px; padding: 5px 8px; }
 .quiz-bank-name { display: block; font-size: 13px; font-weight: 600; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quiz-bank-meta, .quiz-bank-file { display: block; font-size: 11px; color: var(--text-2); margin-top: 3px; }
+.quiz-bank-wrong { color: var(--danger-text); font-weight: 600; }
 .quiz-bank-file { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quiz-bank-bar { display: block; height: 3px; border-radius: 2px; background: var(--border); margin-top: 6px; overflow: hidden; }
 .quiz-bank-bar i { display: block; height: 100%; background: var(--btn-ink); }
@@ -54,8 +55,8 @@
 .quiz-stale-hint { font-size: 11px; color: var(--text-2); background: var(--bg-subtle); border-radius: 4px; padding: 3px 7px; white-space: nowrap; }
 .quiz-stale-btn { border: 1px solid var(--border); cursor: pointer; }
 .quiz-stale-btn:hover { color: var(--text-1); border-color: var(--btn-ink); }
-.quiz-wrong-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--danger-text); background: var(--danger-bg); border: 1px solid var(--danger-border); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
-.quiz-wrong-pill-exit { border: none; background: transparent; color: inherit; font-size: 13px; line-height: 1; cursor: pointer; padding: 0 2px; }
+.quiz-wrong-btn:not(:disabled) { color: var(--danger-text); border-color: var(--danger-border); }
+.quiz-wrong-btn.is-wrong-active { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); font-weight: 600; }
 .quiz-filter-clear { margin-left: auto; }
 .quiz-view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg-subtle); flex-shrink: 0; }
 .quiz-view-btn { border: none; background: transparent; font-size: 12px; padding: 4px 9px; cursor: pointer; color: var(--text-2); white-space: nowrap; }

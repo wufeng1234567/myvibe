@@ -230,11 +230,30 @@ export function useQuizController(notify: NotifyFn) {
         shortSubmittedIds.value.length > 0);
     if (hasProgress && typeof window.confirm === "function") {
       const msg = wrongOnly
-        ? "切换「只刷错题」将清空本轮未交卷的作答记录，确认继续？"
+        ? "切换「刷错题」将清空本轮未交卷的作答记录，确认继续？"
         : "重新抽题将清空本轮当前的作答记录，确认继续？";
       if (!window.confirm(msg)) return;
     }
-    await beginRound(wrongOnly);
+    if (wrongOnly) {
+      // 错题必定已作答且有标准答案：先清掉冲突的「仅未答 / 仅待补」避免抽成 0 题
+      const clearedConflict = untouchedOnly.value || missingAnswerOnly.value;
+      untouchedOnly.value = false;
+      missingAnswerOnly.value = false;
+      await beginRound(true);
+      const totalWrong = progress.value?.wrongQuestionIds.length ?? 0;
+      if (queue.value.length === 0 && totalWrong > 0) {
+        keyword.value = "";
+        tagFilter.value = "";
+        favoriteOnly.value = false;
+        await persistSettings({ selectedTypes: [] } as SettingsPatch);
+        await beginRound(true);
+        notify(`原筛选下无错题，已切为全部 ${queue.value.length} 道错题`);
+      } else if (clearedConflict && queue.value.length > 0) {
+        notify(`已自动取消冲突筛选，载入 ${queue.value.length} 道错题`);
+      }
+      return;
+    }
+    await beginRound(false);
   }
 
   async function retryRoundWrong(): Promise<void> {

@@ -40,7 +40,9 @@
           @click="emit('select', b.id)"
         >
           <span class="quiz-bank-name">{{ b.name }}</span>
-          <span class="quiz-bank-meta">{{ b.questionCount }} 题 · 已答 {{ b.answered }} · 正确率 {{ b.accuracy }}%</span>
+          <span class="quiz-bank-meta">
+            {{ b.questionCount }} 题 · 已答 {{ b.answered }}<template v-if="b.wrong > 0"> · <strong class="quiz-bank-wrong">错 {{ b.wrong }}</strong></template> · 正确率 {{ b.accuracy }}%
+          </span>
           <span v-if="b.sourceFile" class="quiz-bank-file" :title="b.sourceFile">{{ sourceBaseName(b.sourceFile) }}</span>
           <span class="quiz-bank-bar"><i :style="{ width: `${b.questionCount ? (b.answered / b.questionCount) * 100 : 0}%` }" /></span>
         </button>
