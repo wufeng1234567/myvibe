@@ -154,7 +154,7 @@ defineEmits<{
   padding: 0 6px 0 8px;
   border: none;
   border-radius: 7px;
-  background: rgba(252, 252, 253, 0.94);
+  background: color-mix(in srgb, var(--bg-list, #fcfcfd) 94%, transparent);
   backdrop-filter: blur(8px);
   color: var(--text-1, #121721);
   font-size: 12px;
