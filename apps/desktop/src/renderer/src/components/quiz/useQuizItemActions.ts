@@ -30,6 +30,7 @@ export interface QuizItemActionsCtx {
   editingQuestion: Ref<QuizQuestion | null>;
   refreshProgressOnly: (bankId: string) => Promise<void>;
   persistSnapshot: () => void;
+  onQuestionMutated?: (questionId: string) => void;
   notify: NotifyFn;
 }
 
@@ -113,6 +114,7 @@ export function createQuizItemActions(ctx: QuizItemActionsCtx) {
       if (ctx.detail.value?.meta.id !== bankId) return;
       clearQuestionEntries(ctx, q.id);
       ctx.shortSubmittedIds.value = ctx.shortSubmittedIds.value.filter((id) => id !== q.id);
+      ctx.onQuestionMutated?.(q.id);
       await ctx.refreshProgressOnly(bankId);
       ctx.persistSnapshot();
     } catch (err) {

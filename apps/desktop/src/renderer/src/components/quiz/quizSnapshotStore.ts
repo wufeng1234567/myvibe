@@ -21,6 +21,7 @@ export interface SnapshotRefs {
   shortSubmittedIds: Ref<string[]>;
   examStartedAt: Ref<string>;
   examSubmitted: Ref<boolean>;
+  wrongOnlyActive: Ref<boolean>;
 }
 
 export function buildSessionSnapshot(s: SnapshotRefs): QuizSessionSnapshot | null {
@@ -39,7 +40,8 @@ export function buildSessionSnapshot(s: SnapshotRefs): QuizSessionSnapshot | nul
   }, {
     shortSubmittedIds: [...s.shortSubmittedIds.value],
     examStartedAt: s.examStartedAt.value,
-    examSubmitted: s.examSubmitted.value
+    examSubmitted: s.examSubmitted.value,
+    wrongOnly: s.wrongOnlyActive.value
   });
 }
 
@@ -60,6 +62,7 @@ export function applySessionSnapshot(snap: QuizSessionSnapshot, s: SnapshotRefs)
   s.shortSubmittedIds.value = Array.isArray(extra.shortSubmittedIds) ? [...extra.shortSubmittedIds] : [];
   s.examStartedAt.value = extra.examStartedAt ?? "";
   s.examSubmitted.value = Boolean(extra.examSubmitted);
+  s.wrongOnlyActive.value = Boolean(extra.wrongOnly);
   return true;
 }
 

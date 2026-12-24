@@ -172,6 +172,9 @@
       v-if="detail && queue.length > 0"
       :groups="answerSheetGroups"
       :total-bank-count="detail.meta.questionCount"
+      :round-answered-count="roundAnsweredCount"
+      :round-total-count="queue.length"
+      :wrong-only-active="wrongOnlyActive"
       :cursor="cursor"
       :progress="progress"
       :favorite-count="favoriteIds.length"
@@ -215,7 +218,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from "vue";
-import { readFillValues, isQuestionAnswered } from "./quiz/quizRoundHelpers.js";
+import { computeSheetStatus, readFillValues } from "./quiz/quizRoundHelpers.js";
 import { useQuizController } from "./quiz/useQuizController.js";
 import QuizSidebar from "./quiz/QuizSidebar.vue";
 import QuizToolbar from "./quiz/QuizToolbar.vue";
@@ -231,11 +234,11 @@ import "./quizView.css";
 const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();
 const {
   loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
-  queue, cursor, answers, fillAnswers, outcomes, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
+  queue, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
   exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
   importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
-  answerMode, isExam, selectedTypes, favoriteIds, visibleEntries, showSummary, roundNotice,
-  roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
+  answerMode, isExam, selectedTypes, favoriteIds, questionById, visibleEntries, showSummary, roundNotice,
+  roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
   init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
@@ -251,21 +254,16 @@ function onShuffleOptionsModel(val: boolean): void { settings.value.shuffleOptio
 function onRoundLimitModel(val: number): void { roundLimit.value = val; void saveRoundLimit(); }
 
 function statusOf(qid: string): string {
-  const q = detail.value?.questions.find((item) => item.id === qid);
-  if (q && q.answer.length === 0) return "pending";
-  const out = outcomes.value[qid];
-  if (out && !out.pendingAnswer) return out.correct ? "correct" : "wrong";
-  if (shortSubmittedIdsHas(qid)) return "submitted";
-  if (isExam.value && !examSubmitted.value) {
-    if (q && isQuestionAnswered(q, answers.value, fillAnswers.value)) return "submitted";
-  }
-  const rec = progress.value?.records?.[qid];
-  if (rec && rec.attempts > 0) return rec.lastCorrect === true ? "correct" : rec.lastCorrect === false ? "wrong" : "submitted";
-  return "todo";
-}
-
-function shortSubmittedIdsHas(qid: string): boolean {
-  return hasShortSubmitted(qid);
+  return computeSheetStatus({
+    q: questionById.value.get(qid),
+    qid,
+    outcomes: outcomes.value,
+    shortSubmittedIds: shortSubmittedIds.value,
+    isExam: isExam.value,
+    examSubmitted: examSubmitted.value,
+    answers: answers.value,
+    fillAnswers: fillAnswers.value
+  });
 }
 
 async function resetFiltersAndDraw(): Promise<void> {

@@ -13,6 +13,7 @@ import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
 import { openBankById, refreshBankProgress, removeBankById, runImportAction, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
 import { createQuizItemActions } from "./useQuizItemActions.js";
+import { createQuizWrongDrill } from "./useQuizWrongDrill.js";
 import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js";
 import {
   buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
@@ -106,6 +107,17 @@ export function useQuizController(notify: NotifyFn) {
     const gradable = queue.value.filter((id) => !isPendingQuestion(id));
     return gradable.length > 0 && gradable.every((id) => Boolean(outcomes.value[id]) && !outcomes.value[id]?.pendingAnswer);
   });
+  const roundAnsweredCount = computed(() =>
+    queue.value.filter((id) => {
+      const q = questionById.value.get(id);
+      if (!q || q.answer.length === 0) return false;
+      const out = outcomes.value[id];
+      if (out && !out.pendingAnswer) return true;
+      if (shortSubmittedIds.value.includes(id)) return true;
+      if (isExam.value && !examSubmitted.value) return isQuestionAnswered(q, answers.value, fillAnswers.value);
+      return false;
+    }).length
+  );
   const roundCorrect = computed(() => queue.value.filter((id) => !outcomes.value[id]?.pendingAnswer && outcomes.value[id]?.correct === true).length);
   const roundWrong = computed(() => queue.value.filter((id) => !isPendingQuestion(id) && !outcomes.value[id]?.pendingAnswer && outcomes.value[id]?.correct === false).length);
   const roundAccuracy = computed(() => {
@@ -126,10 +138,19 @@ export function useQuizController(notify: NotifyFn) {
     settings.value = await window.myvibe.saveQuizSettings(toIpcPlain({ ...settings.value, ...patch }));
   }
 
+  const wrongDrill = createQuizWrongDrill({
+    detail, progress, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds,
+    roundSeed, wrongOnlyActive, roundNotice, isExam, examSubmitted, examStartedAt, examElapsedSeconds,
+    untouchedOnly, missingAnswerOnly, hasActiveRoundProgress, isPendingQuestion, beginRound,
+    rebuildCurrentOptionOrder, persistSnapshot, notify
+  });
+  const { redrawRound, retryRoundWrong } = wrongDrill;
+
   function resetSessionState(): void {
     queue.value = []; optionKeys.value = {}; answers.value = {}; fillAnswers.value = {};
     outcomes.value = {}; shortSubmittedIds.value = []; cursor.value = 0;
     examSubmitted.value = false; examStartedAt.value = ""; examElapsedSeconds.value = 0; wrongOnlyActive.value = false; roundNotice.value = "";
+    wrongDrill.clearSaved();
   }
 
   function persistSnapshot(): void {
@@ -137,7 +158,7 @@ export function useQuizController(notify: NotifyFn) {
   }
   const snapshotRefs = (): SnapshotRefs => ({
     detail, settings, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, roundSeed,
-    shortSubmittedIds, examStartedAt, examSubmitted
+    shortSubmittedIds, examStartedAt, examSubmitted, wrongOnlyActive
   });
 
   function calcElapsedSeconds(): number {
@@ -164,22 +185,22 @@ export function useQuizController(notify: NotifyFn) {
     }
   }
 
-  async function beginRound(wrongOnly = false, opts: { preserveState?: boolean } = {}): Promise<void> {
+  async function beginRound(wrongOnly = false, opts: { preserveState?: boolean; ignoreFilters?: boolean } = {}): Promise<void> {
     if (!detail.value) return;
     try {
       const bankId = detail.value.meta.id;
       const preserveState = Boolean(opts.preserveState) && !isExam.value;
-      const types = selectedTypes.value.filter((t): t is QuizQuestionType => VALID_TYPES.has(t));
+      const types = opts.ignoreFilters ? [] : selectedTypes.value.filter((t): t is QuizQuestionType => VALID_TYPES.has(t));
       const req: StartReq = {
         bankId, mode: settings.value.shuffleQuestions ? "random" : "ordered",
         limit: roundLimit.value > 0 ? roundLimit.value : undefined, wrongOnly,
         shuffleOptions: settings.value.shuffleOptions,
         ...(preserveState && roundSeed.value > 0 ? { seed: roundSeed.value } : {}),
         ...(types.length > 0 ? { types } : {}),
-        ...(tagFilter.value ? { tags: [tagFilter.value] } : {}),
-        ...(favoriteOnly.value ? { favoriteOnly: true } : {}),
-        ...(untouchedOnly.value ? { untouchedOnly: true } : {}),
-        ...(missingAnswerOnly.value ? { missingAnswerOnly: true } : {})
+        ...(!opts.ignoreFilters && tagFilter.value ? { tags: [tagFilter.value] } : {}),
+        ...(!opts.ignoreFilters && favoriteOnly.value ? { favoriteOnly: true } : {}),
+        ...(!opts.ignoreFilters && untouchedOnly.value ? { untouchedOnly: true } : {}),
+        ...(!opts.ignoreFilters && missingAnswerOnly.value ? { missingAnswerOnly: true } : {})
       };
       const round = await window.myvibe.startQuizRound(toIpcPlain(req));
       if (detail.value?.meta.id !== bankId) return;
@@ -240,6 +261,7 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   async function selectBank(bankId: string): Promise<void> {
+    if (selectedBankId.value !== bankId) wrongDrill.clearSaved();
     await openBankById(bankId, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify });
   }
 
@@ -250,56 +272,6 @@ export function useQuizController(notify: NotifyFn) {
   async function refreshProgressOnly(bankId: string): Promise<void> {
     if (detail.value?.meta.id !== bankId) return;
     await refreshBankProgress(bankId, progress, banks);
-  }
-
-  async function redrawRound(wrongOnly = false): Promise<void> {
-    const hasProgress =
-      !examSubmitted.value &&
-      (Object.keys(answers.value).length > 0 ||
-        Object.keys(fillAnswers.value).length > 0 ||
-        Object.keys(outcomes.value).length > 0 ||
-        shortSubmittedIds.value.length > 0);
-    if (hasProgress && typeof window.confirm === "function") {
-      const msg = wrongOnly
-        ? "切换「刷错题」将清空本轮未交卷的作答记录，确认继续？"
-        : "重新抽题将清空本轮当前的作答记录，确认继续？";
-      if (!window.confirm(msg)) return;
-    }
-    if (wrongOnly) {
-      // 错题必定已作答且有标准答案：先清掉冲突的「仅未答 / 仅待补」避免抽成 0 题
-      const clearedConflict = untouchedOnly.value || missingAnswerOnly.value;
-      untouchedOnly.value = false;
-      missingAnswerOnly.value = false;
-      await beginRound(true);
-      const totalWrong = progress.value?.wrongQuestionIds.length ?? 0;
-      if (queue.value.length === 0 && totalWrong > 0) {
-        keyword.value = "";
-        tagFilter.value = "";
-        favoriteOnly.value = false;
-        await persistSettings({ selectedTypes: [] } as SettingsPatch);
-        await beginRound(true);
-        notify(`原筛选下无错题，已切为全部 ${queue.value.length} 道错题`);
-      } else if (clearedConflict && queue.value.length > 0) {
-        notify(`已自动取消冲突筛选，载入 ${queue.value.length} 道错题`);
-      }
-      return;
-    }
-    await beginRound(false);
-  }
-
-  async function retryRoundWrong(): Promise<void> {
-    const wrongIds = queue.value.filter((id) => !isPendingQuestion(id) && !outcomes.value[id]?.pendingAnswer && outcomes.value[id]?.correct === false);
-    if (wrongIds.length === 0) { notify("本轮没有错题"); return; }
-    queue.value = wrongIds;
-    roundSeed.value = (Date.now() & 0x7fffffff) || 1;
-    cursor.value = 0;
-    answers.value = {}; fillAnswers.value = {}; outcomes.value = {}; shortSubmittedIds.value = [];
-    wrongOnlyActive.value = true; roundNotice.value = "";
-    examSubmitted.value = false;
-    examStartedAt.value = isExam.value ? new Date().toISOString() : "";
-    examElapsedSeconds.value = 0;
-    rebuildCurrentOptionOrder(false);
-    persistSnapshot();
   }
 
   async function removeBank(b: QuizBankSummary): Promise<void> {
@@ -319,8 +291,12 @@ export function useQuizController(notify: NotifyFn) {
     try {
       await persistSettings({ answerMode: mode } as SettingsPatch);
       // 刷题 ↔ 背题 保留当前轮次与作答进度，仅切入/切出模拟考试才重抽
-      if (involvesExam) await beginRound(false);
-      else persistSnapshot();
+      if (involvesExam) {
+        wrongDrill.clearSaved();
+        await beginRound(false);
+      } else {
+        persistSnapshot();
+      }
     } catch (err) {
       notify(`保存答题模式失败：${errText(err)}`, true);
     }
@@ -402,7 +378,10 @@ export function useQuizController(notify: NotifyFn) {
       const response = q.type === "fill" ? fillPayloadFor(q, fillAnswers.value) : Array.from(answers.value[q.id] || []);
       const outcome = await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId, questionId: q.id, response }));
       if (detail.value?.meta.id !== bankId) return;
-      if (!outcome.pendingAnswer) outcomes.value = { ...outcomes.value, [q.id]: outcome };
+      if (!outcome.pendingAnswer) {
+        outcomes.value = { ...outcomes.value, [q.id]: outcome };
+        wrongDrill.markTouched(q.id);
+      }
       await refreshProgressOnly(bankId);
       persistSnapshot();
     } catch (err) {
@@ -428,6 +407,7 @@ export function useQuizController(notify: NotifyFn) {
       await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId, questionId: q.id, response: text }));
       if (detail.value?.meta.id !== bankId) return;
       shortSubmittedIds.value = [...shortSubmittedIds.value, q.id];
+      wrongDrill.markTouched(q.id);
       const nextOut = { ...outcomes.value };
       delete nextOut[q.id];
       outcomes.value = nextOut;
@@ -441,6 +421,7 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   function redoShort(q: QuizQuestion): void {
+    wrongDrill.markTouched(q.id);
     shortSubmittedIds.value = shortSubmittedIds.value.filter((id) => id !== q.id);
     const next = { ...outcomes.value };
     delete next[q.id];
@@ -461,6 +442,7 @@ export function useQuizController(notify: NotifyFn) {
       const outcome = await quizBridge().selfAssessQuizShort(toIpcPlain({ bankId, questionId: q.id, correct }));
       if (detail.value?.meta.id !== bankId) return;
       outcomes.value = { ...outcomes.value, [q.id]: outcome };
+      wrongDrill.markTouched(q.id);
       await refreshProgressOnly(bankId);
       persistSnapshot();
     } catch (err) {
@@ -521,7 +503,9 @@ export function useQuizController(notify: NotifyFn) {
 
   const { saveEditedQuestion, deleteQuestion, redoQuestion, renameBank, exportBankJson } = createQuizItemActions({
     banks, detail, queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds,
-    savingEdit, editingQuestion, refreshProgressOnly, persistSnapshot, notify
+    savingEdit, editingQuestion, refreshProgressOnly, persistSnapshot,
+    onQuestionMutated: (qid) => wrongDrill.markTouched(qid),
+    notify
   });
 
   function clearImportFeedback(): void {
@@ -601,6 +585,7 @@ export function useQuizController(notify: NotifyFn) {
   async function clearProgress(): Promise<void> {
     if (!detail.value) return;
     if (typeof window.confirm === "function" && !window.confirm("确认清除这个题库的作答进度？收藏会保留。")) return;
+    wrongDrill.clearSaved();
     await window.myvibe.resetQuizProgress(toIpcPlain({ bankId: detail.value.meta.id }));
     await refreshProgressOnly(detail.value.meta.id);
     await beginRound(false);
@@ -688,8 +673,8 @@ export function useQuizController(notify: NotifyFn) {
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
     examSubmitting, examElapsedText, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
     tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
-    answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, roundQuestions, currentQuestion, visibleEntries,
-    showSummary, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
+    answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, questionById, roundQuestions, currentQuestion, visibleEntries,
+    showSummary, roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
     init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,

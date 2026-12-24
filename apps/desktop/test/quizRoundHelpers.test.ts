@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { QuizAnswerOutcome, QuizQuestion } from "@myvibe/core";
 import {
   buildMistakesMarkdown,
+  computeSheetStatus,
   findNextUnansweredIndex,
   formatElapsed,
   isQuestionAnswered,
@@ -176,5 +177,90 @@ describe("quizRoundHelpers", () => {
     assert.equal(merged.outcomes.q2.correct, true);
     assert.equal(merged.fillAnswers.q3, "第一行\n第二行");
     assert.deepEqual(merged.shortSubmittedIds, ["q3"]);
+  });
+
+  it("computes answer sheet status strictly from current round state and syncs overrides on wrong-drill exit", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single", answer: ["B"] });
+    const q2 = makeQuestion({ id: "q2", type: "single", answer: [] });
+    // 未作答的新轮次/错题专练必须是 todo，绝不回退题库旧错题标红
+    assert.equal(
+      computeSheetStatus({
+        q: q1,
+        qid: "q1",
+        outcomes: {},
+        shortSubmittedIds: [],
+        isExam: false,
+        examSubmitted: false,
+        answers: {},
+        fillAnswers: {}
+      }),
+      "todo"
+    );
+    assert.equal(
+      computeSheetStatus({
+        q: q2,
+        qid: "q2",
+        outcomes: {},
+        shortSubmittedIds: [],
+        isExam: false,
+        examSubmitted: false,
+        answers: {},
+        fillAnswers: {}
+      }),
+      "pending"
+    );
+    assert.equal(
+      computeSheetStatus({
+        q: q1,
+        qid: "q1",
+        outcomes: { q1: makeOutcome({ questionId: "q1", correct: true }) },
+        shortSubmittedIds: [],
+        isExam: false,
+        examSubmitted: false,
+        answers: { q1: ["B"] },
+        fillAnswers: {}
+      }),
+      "correct"
+    );
+    assert.equal(
+      computeSheetStatus({
+        q: q1,
+        qid: "q1",
+        outcomes: {},
+        shortSubmittedIds: [],
+        isExam: true,
+        examSubmitted: false,
+        answers: { q1: ["A"] },
+        fillAnswers: {}
+      }),
+      "submitted"
+    );
+
+    const byId = new Map<string, QuizQuestion>([["q1", q1]]);
+    const exited = mergePreservedRoundState({
+      bankId: "b1",
+      nextQueue: ["q1"],
+      prevQueue: ["q1"],
+      prevCursor: 0,
+      nextOptionKeys: { q1: ["A", "B", "C"] },
+      prevOptionKeys: { q1: ["A", "B", "C"] },
+      prevAnswers: { q1: ["A"] },
+      prevFillAnswers: {},
+      prevOutcomes: { q1: makeOutcome({ questionId: "q1", correct: false }) },
+      prevShortSubmittedIds: [],
+      questionById: byId,
+      overrideIds: new Set(["q1"]),
+      progressRecords: {
+        q1: {
+          attempts: 2,
+          correctCount: 1,
+          lastCorrect: true,
+          lastResponse: ["B"],
+          lastOutcome: { correct: true, expected: ["B"], normalizedResponse: ["B"], explanation: "已订正" }
+        }
+      }
+    });
+    assert.deepEqual(exited.answers.q1, ["B"]);
+    assert.equal(exited.outcomes.q1.correct, true);
   });
 });

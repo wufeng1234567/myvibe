@@ -146,6 +146,8 @@ export const QuizSessionSnapshotSchema = z.object({
   examStartedAt: z.string().optional(),
   /** 模拟考试是否已交卷 */
   examSubmitted: z.boolean().optional(),
+  /** 当前轮次是否为错题专练（重启后保留错题专练状态与答题卡语义） */
+  wrongOnly: z.boolean().optional(),
   cursor: z.number().int().min(0).default(0),
   seed: z.number().int().default(0),
   mode: z.enum(["random", "ordered"]).default("random"),

@@ -1,14 +1,14 @@
 <template>
   <aside class="quiz-answer-sheet" aria-label="答题卡">
     <div class="quiz-sheet-head">
-      <span class="quiz-sheet-title">答题卡</span>
+      <span class="quiz-sheet-title">{{ wrongOnlyActive ? "错题答题卡" : "答题卡" }}</span>
       <div class="quiz-sheet-head-right">
         <button v-if="hasUnanswered" type="button" class="quiz-sheet-jump-btn" title="跳到下一道未作答题" @click="emit('next-unanswered')">下一未答 →</button>
-        <span class="quiz-sheet-count">{{ progress?.answered ?? 0 }}/{{ totalBankCount }}</span>
+        <span class="quiz-sheet-count">{{ roundAnsweredCount }}/{{ roundTotalCount }}</span>
       </div>
     </div>
     <div class="quiz-sheet-record">
-      <div>已刷 {{ progress?.answered ?? 0 }} · 未刷 {{ progress?.untouched ?? 0 }}</div>
+      <div>题库累计：已刷 {{ progress?.answered ?? 0 }}/{{ totalBankCount }} · 未刷 {{ progress?.untouched ?? 0 }}</div>
       <div>答对 {{ progress?.correct ?? 0 }} · 答错 {{ progress?.wrong ?? 0 }} · 收藏 {{ favoriteCount }}</div>
       <div>最近 {{ lastAnsweredText }}</div>
     </div>
@@ -52,6 +52,9 @@ import type { QuizBankProgressSummary } from "@myvibe/core";
 const props = defineProps<{
   groups: Array<{ label: string; kind: string; items: Array<{ i: number; qid: string }> }>;
   totalBankCount: number;
+  roundAnsweredCount: number;
+  roundTotalCount: number;
+  wrongOnlyActive?: boolean;
   cursor: number;
   progress: QuizBankProgressSummary | null;
   favoriteCount: number;

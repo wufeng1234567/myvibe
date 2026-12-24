@@ -247,6 +247,31 @@ export interface ProgressOutcomeLike {
  * 调整题量/筛选/排序后保留本轮作答现场，并用题库进度补齐新纳入题目的历史答题状态，
  * 避免出现「答题卡仍显示已答对/错，但中间题目卡片全变成未作答」的割裂。
  */
+/**
+ * 计算右侧答题卡单格状态（严格与当前轮次卡片 1:1 同步，绝不回退旧题库历史造成「错题专练全红 / 模拟考剧透」）。
+ */
+export function computeSheetStatus(params: {
+  q: QuizQuestion | undefined;
+  qid: string;
+  outcomes: Record<string, QuizAnswerOutcome | undefined>;
+  shortSubmittedIds: ReadonlySet<string> | readonly string[];
+  isExam: boolean;
+  examSubmitted: boolean;
+  answers: Record<string, string[]>;
+  fillAnswers: Record<string, string>;
+}): "pending" | "correct" | "wrong" | "submitted" | "todo" {
+  const { q, qid, outcomes, shortSubmittedIds, isExam, examSubmitted, answers, fillAnswers } = params;
+  if (q && q.answer.length === 0) return "pending";
+  const out = outcomes[qid];
+  if (out && !out.pendingAnswer) return out.correct ? "correct" : "wrong";
+  const hasShort = Array.isArray(shortSubmittedIds)
+    ? shortSubmittedIds.includes(qid)
+    : (shortSubmittedIds as ReadonlySet<string>).has(qid);
+  if (hasShort) return "submitted";
+  if (isExam && !examSubmitted && q && isQuestionAnswered(q, answers, fillAnswers)) return "submitted";
+  return "todo";
+}
+
 export function mergePreservedRoundState(params: {
   bankId: string;
   nextQueue: readonly string[];
@@ -260,6 +285,8 @@ export function mergePreservedRoundState(params: {
   prevShortSubmittedIds: readonly string[];
   questionById: Map<string, QuizQuestion>;
   progressRecords: Record<string, ProgressOutcomeLike | undefined>;
+  /** 退出错题专练时传入在错题专练中重练过的题号，这些题强制以最新 progressRecords 为准 */
+  overrideIds?: ReadonlySet<string>;
 }): {
   cursor: number;
   optionKeys: Record<string, string[]>;
@@ -271,7 +298,7 @@ export function mergePreservedRoundState(params: {
   const {
     bankId, nextQueue, prevQueue, prevCursor, nextOptionKeys, prevOptionKeys,
     prevAnswers, prevFillAnswers, prevOutcomes, prevShortSubmittedIds,
-    questionById, progressRecords
+    questionById, progressRecords, overrideIds
   } = params;
   const prevCurId = prevQueue[prevCursor];
   const cursorIdx = prevCurId ? nextQueue.indexOf(prevCurId) : -1;
@@ -289,16 +316,18 @@ export function mergePreservedRoundState(params: {
     // 保留已有题目当前的选项展示顺序，防止改题量时选项字母突然跳变
     optionKeys[id] = prevOptionKeys[id]?.length ? [...prevOptionKeys[id]] : (nextOptionKeys[id] ? [...nextOptionKeys[id]] : q.options.map((o) => o.key));
 
-    const hasLocalAnswer = Boolean(prevAnswers[id]?.length);
-    const hasLocalOutcome = Boolean(prevOutcomes[id]);
-    const hasLocalShort = shortSet.has(id);
+    const forceFresh = Boolean(overrideIds?.has(id));
     const fillCount = q.type === "fill" ? fillBlankCount(q) : 0;
+    const hasLocalAnswer = !forceFresh && Boolean(prevAnswers[id]?.length);
+    const hasLocalOutcome = !forceFresh && Boolean(prevOutcomes[id]);
+    const hasLocalShort = !forceFresh && shortSet.has(id);
     const hasLocalFill =
-      q.type === "short"
+      !forceFresh &&
+      (q.type === "short"
         ? Boolean(prevFillAnswers[id])
         : fillCount > 1
           ? Array.from({ length: fillCount }, (_, i) => prevFillAnswers[fillSlotKey(id, i, fillCount)]).some(Boolean)
-          : Boolean(prevFillAnswers[id]);
+          : Boolean(prevFillAnswers[id]));
 
     if (hasLocalAnswer) answers[id] = [...prevAnswers[id]];
     if (hasLocalOutcome) outcomes[id] = prevOutcomes[id];

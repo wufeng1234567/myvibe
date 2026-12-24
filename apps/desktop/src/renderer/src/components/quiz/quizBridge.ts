@@ -60,6 +60,7 @@ export type SnapshotExtras = {
   shortSubmittedIds?: string[];
   examStartedAt?: string;
   examSubmitted?: boolean;
+  wrongOnly?: boolean;
 };
 
 export type AnswerModeValue = "practice" | "exam" | "review";
