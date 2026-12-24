@@ -250,3 +250,35 @@ export interface QuizExportBankResult {
   imageCount: number;
   warnings: string[];
 }
+
+/** Word / PDF 试卷导出格式与版本 */
+export type QuizExportFormat = "docx" | "pdf";
+export type QuizExportVariant = "blank" | "with-answers" | "answer-only";
+
+export interface QuizExportDocumentOptions {
+  bankId: string;
+  format: QuizExportFormat;
+  variant: QuizExportVariant;
+  /** 指定题号顺序（传入当前轮次 queue 即与界面打乱/筛选顺序一致） */
+  questionIds?: string[];
+  /** 指定每题选项顺序（传入当前轮次 optionKeys，导出答案字母自动重映射为展示字母） */
+  optionKeys?: Record<string, string[]>;
+  /** 副标题中展示的顺序说明（如「当前轮次 · 随机顺序 · 选项乱序」） */
+  orderLabel?: string;
+}
+
+export interface QuizExportBatchPayload {
+  bankId: string;
+  formats: QuizExportFormat[];
+  variants: QuizExportVariant[];
+  questionIds?: string[];
+  optionKeys?: Record<string, string[]>;
+  orderLabel?: string;
+}
+
+export interface QuizExportBatchResult {
+  canceled: boolean;
+  files: string[];
+  dir?: string;
+  warnings: string[];
+}

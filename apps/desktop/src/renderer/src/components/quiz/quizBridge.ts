@@ -8,6 +8,8 @@ import type {
   QuizBankProgressSummary,
   QuizDeleteQuestionResult,
   QuizExportBankResult,
+  QuizExportBatchPayload,
+  QuizExportBatchResult,
   QuizImportResult,
   QuizQuestion,
   QuizSessionSnapshot,
@@ -50,6 +52,7 @@ export interface QuizBridgeExtras {
   }): Promise<QuizQuestion>;
   deleteQuizQuestion(payload: { bankId: string; questionId: string }): Promise<QuizDeleteQuestionResult>;
   exportQuizBank(payload: { bankId: string; embedImages?: boolean }): Promise<QuizExportBankResult>;
+  exportQuizDocuments(payload: QuizExportBatchPayload): Promise<QuizExportBatchResult>;
   updateQuizBankMeta(payload: { bankId: string; name?: string; description?: string; tags?: string[] }): Promise<QuizBankMeta>;
 }
 

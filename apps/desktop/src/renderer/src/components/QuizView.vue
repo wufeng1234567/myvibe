@@ -80,6 +80,7 @@
           @begin-round="redrawRound"
           @submit-exam="submitExam"
           @export-mistakes="exportMistakes('bank')"
+          @export-docs="exportModalOpen = true"
           @export-bank="exportBankJson"
           @open-import="importModalOpen = true"
           @clear-progress="clearProgress"
@@ -191,6 +192,17 @@
       @clear-feedback="clearImportFeedback"
       @submit="handleImportRequest"
     />
+    <QuizExportModal
+      :visible="exportModalOpen"
+      :round-count="queue.length"
+      :bank-count="detail?.meta.questionCount ?? 0"
+      :shuffle-questions="settings.shuffleQuestions"
+      :shuffle-options="settings.shuffleOptions"
+      :wrong-only-active="wrongOnlyActive"
+      :busy="exportDocsBusy"
+      @close="exportModalOpen = false"
+      @export="handleExportDocuments"
+    />
     <QuizEditQuestionModal
       :question="editingQuestion"
       :busy="savingEdit"
@@ -210,6 +222,7 @@ import QuizToolbar from "./quiz/QuizToolbar.vue";
 import QuizCard from "./quiz/QuizCard.vue";
 import QuizAnswerSheet from "./quiz/QuizAnswerSheet.vue";
 import QuizImportModal from "./quiz/QuizImportModal.vue";
+import QuizExportModal from "./quiz/QuizExportModal.vue";
 import QuizSummaryPanel from "./quiz/QuizSummaryPanel.vue";
 import QuizEditQuestionModal from "./quiz/QuizEditQuestionModal.vue";
 import PaneResizer from "./common/PaneResizer.vue";
@@ -220,14 +233,14 @@ const {
   loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
   queue, cursor, answers, fillAnswers, outcomes, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
   exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
-  importModalOpen, importBusy, importReceipt, importError, editingQuestion,
+  importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
   answerMode, isExam, selectedTypes, favoriteIds, visibleEntries, showSummary, roundNotice,
   roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
   init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
-  saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
+  saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
   nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
 } = useQuizController((msg, isError) => emit("notify", msg, isError));
 

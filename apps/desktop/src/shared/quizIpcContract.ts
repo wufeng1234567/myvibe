@@ -10,6 +10,8 @@ import type {
   QuizBankSummary,
   QuizDeleteQuestionResult,
   QuizExportBankResult,
+  QuizExportBatchPayload,
+  QuizExportBatchResult,
   QuizFavoriteToggleResult,
   QuizImportResult,
   QuizQuestion,
@@ -29,6 +31,7 @@ export const QUIZ_IPC_CHANNELS = {
   QUIZ_UPDATE_QUESTION: "quiz:updateQuestion",
   QUIZ_DELETE_QUESTION: "quiz:deleteQuestion",
   QUIZ_EXPORT_BANK: "quiz:exportBank",
+  QUIZ_EXPORT_DOCUMENTS: "quiz:exportDocuments",
   QUIZ_UPDATE_BANK_META: "quiz:updateBankMeta",
   QUIZ_START_ROUND: "quiz:startRound",
   QUIZ_SUBMIT_ANSWER: "quiz:submitAnswer",
@@ -93,6 +96,10 @@ export interface QuizIpcContract {
   [QUIZ_IPC_CHANNELS.QUIZ_EXPORT_BANK]: {
     args: [payload: { bankId: string; embedImages?: boolean }];
     result: QuizExportBankResult;
+  };
+  [QUIZ_IPC_CHANNELS.QUIZ_EXPORT_DOCUMENTS]: {
+    args: [payload: QuizExportBatchPayload];
+    result: QuizExportBatchResult;
   };
   [QUIZ_IPC_CHANNELS.QUIZ_UPDATE_BANK_META]: {
     args: [payload: { bankId: string; name?: string; description?: string; tags?: string[] }];

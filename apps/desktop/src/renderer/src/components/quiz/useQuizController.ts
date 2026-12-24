@@ -5,7 +5,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type {
   QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
-  QuizQuestion, QuizQuestionType, QuizSessionSnapshot, QuizSettings
+  QuizExportFormat, QuizExportVariant, QuizQuestion, QuizQuestionType, QuizSessionSnapshot, QuizSettings
 } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { shuffleOptionKeys } from "../quizViewHelpers.js";
@@ -57,6 +57,8 @@ export function useQuizController(notify: NotifyFn) {
   const untouchedOnly = ref(false); const favoriteOnly = ref(false); const missingAnswerOnly = ref(false);
   const roundNotice = ref("");
   const importModalOpen = ref(false);
+  const exportModalOpen = ref(false);
+  const exportDocsBusy = ref(false);
   const importBusy = ref(false);
   const importReceipt = ref<QuizImportResult | null>(null); const importError = ref("");
   const editingQuestion = ref<QuizQuestion | null>(null);
@@ -461,6 +463,48 @@ export function useQuizController(notify: NotifyFn) {
     importError.value = "";
   }
 
+  async function handleExportDocuments(req: {
+    scope: "round" | "bank";
+    formats: QuizExportFormat[];
+    variants: QuizExportVariant[];
+  }): Promise<void> {
+    if (!detail.value || exportDocsBusy.value) return;
+    exportDocsBusy.value = true;
+    try {
+      const useRound = req.scope === "round" && queue.value.length > 0;
+      const parts: string[] = [];
+      if (useRound) {
+        if (wrongOnlyActive.value) parts.push("错题专练");
+        parts.push(settings.value.shuffleQuestions ? "随机顺序" : "原序");
+        if (settings.value.shuffleOptions) parts.push("选项乱序");
+      } else {
+        parts.push("完整题库原序");
+      }
+      const res = await quizBridge().exportQuizDocuments(
+        toIpcPlain({
+          bankId: detail.value.meta.id,
+          formats: req.formats,
+          variants: req.variants,
+          ...(useRound
+            ? {
+                questionIds: [...queue.value],
+                optionKeys: { ...optionKeys.value }
+              }
+            : {}),
+          orderLabel: parts.join(" · ")
+        })
+      );
+      if (res.canceled) return;
+      exportModalOpen.value = false;
+      const warnHint = res.warnings.length > 0 ? `（${res.warnings.length} 条提示）` : "";
+      notify(`已导出 ${res.files.length} 个文件${warnHint}`);
+    } catch (err) {
+      notify(`导出失败：${errText(err)}`, true);
+    } finally {
+      exportDocsBusy.value = false;
+    }
+  }
+
   async function handleImportRequest(req: ImportModalRequest): Promise<void> {
     await runImportAction(req, { importBusy, importReceipt, importError, selectedBankId, reloadBanks, openBank: selectBank, refreshProgressOnly, notify });
   }
@@ -545,13 +589,13 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   useQuizKeyboard({
-    modalOpen: importModalOpen, editingOpen: computed(() => Boolean(editingQuestion.value)), currentQuestion, displayKeys: displayKeysFor,
+    modalOpen: importModalOpen, editingOpen: computed(() => Boolean(editingQuestion.value) || exportModalOpen.value), currentQuestion, displayKeys: displayKeysFor,
     canSubmitShort: (q) => !hasShortSubmitted(q.id) && Boolean((fillAnswers.value[q.id] || "").trim()) && !(isExam.value && examSubmitted.value),
     canSubmitObjective: (q) => answerMode.value === "practice" && canSubmitFor(q),
     prevQuestion, nextQuestion,
     submitShort: (q) => void submitShortAnswer(q), submitObjective: (q) => void submitAnswerFor(q),
     chooseOption: (q, key) => toggleOptionFor(q, key),
-    closeModals: () => { importModalOpen.value = false; editingQuestion.value = null; }
+    closeModals: () => { importModalOpen.value = false; exportModalOpen.value = false; editingQuestion.value = null; }
   });
 
   onMounted(() => {
@@ -577,14 +621,14 @@ export function useQuizController(notify: NotifyFn) {
     loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
     examSubmitting, examElapsedText, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
-    tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, importBusy, importReceipt, importError, editingQuestion,
+    tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
     answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, roundQuestions, currentQuestion, visibleEntries,
     showSummary, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
     init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
-    saveEditedQuestion, deleteQuestion, exportBankJson, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
+    saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
     nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
   };
 }

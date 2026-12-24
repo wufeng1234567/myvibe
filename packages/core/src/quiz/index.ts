@@ -47,3 +47,10 @@ export {
   updateQuizBankMeta,
   updateQuizQuestion
 } from "./quizStoreOps.js";
+export {
+  buildQuizDocxBuffer,
+  buildQuizPdfBuffer,
+  exportQuizDocument,
+  prepareQuizPaper,
+  quizExportVariantLabel
+} from "./quizDocExport.js";

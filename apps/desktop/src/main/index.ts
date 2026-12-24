@@ -35,6 +35,7 @@ import { registerOpenersIpc } from "./ipc/openersIpc.js";
 import { registerPersonaIpc } from "./ipc/personaIpc.js";
 import { registerPracticeIpc } from "./ipc/practiceIpc.js";
 import { registerMcpHelperIpc } from "./ipc/mcpHelperIpc.js";
+import { registerQuizExportIpc } from "./ipc/quizExportIpc.js";
 import { registerQuickNoteIpc, attachChineseContextMenu } from "./ipc/quickNoteIpc.js";
 import { registerUpdaterIpc, type UpdaterControllerHandle } from "./ipc/updaterIpc.js";
 import { registerWindowIpc } from "./ipc/windowIpc.js";
@@ -237,6 +238,10 @@ function registerAllIpcHandlers(): void {
   registerInterviewIpc(handleIpc, {
     root: MYVIBE_HOME,
     broadcastInterviewProgress
+  });
+  registerQuizExportIpc(handleIpc, {
+    root: MYVIBE_HOME,
+    getMainWindow: mainWinCtrl.getMainWindow
   });
 
   registerWindowIpc(handleIpc, {
