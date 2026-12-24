@@ -151,7 +151,7 @@ if (stdinText.includes("SLOW_SLEEP")) {
   return scriptPath;
 }
 
-afterEach(() => {
+afterEach(async () => {
   shutdownAllDshJobs();
   clearDshStatusCache();
   closeAllDatabases();
@@ -162,7 +162,20 @@ afterEach(() => {
 
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (!dir) continue;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      try {
+        await fs.promises.rm(dir, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if ((code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY") && attempt < 24) {
+          await new Promise((r) => setTimeout(r, 150));
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 });
 
