@@ -254,7 +254,11 @@ export function normalizeQuizAnswers(
       if (groups.length > blanks) issues.push(`多空填空只声明了 ${blanks} 个空，多余的答案已忽略`);
       return { answers: groups.slice(0, blanks).map((g) => g.slice(0, 500)), issues };
     }
-    const answers = [...new Set(rawTokens.map((t) => cleanQuizText(t)).filter(Boolean))].slice(0, 16);
+    // 单空填空仅按 `|` 拆分同义备选答案，避免把英文逗号/中文顿号误拆成多个答案
+    const rawSingle = Array.isArray(raw)
+      ? raw.map((x) => cleanQuizText(x))
+      : cleanQuizText(raw).split(/\s*[|｜]\s*/);
+    const answers = [...new Set(rawSingle.map((t) => t.trim()).filter(Boolean))].slice(0, 16);
     if (answers.length === 0) issues.push("缺少答案");
     return { answers, issues };
   }
