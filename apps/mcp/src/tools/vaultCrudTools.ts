@@ -139,10 +139,17 @@ export function registerVaultCrudTools(server: McpServer, root: string): void {
           .max(80000)
           .optional()
           .default(24000)
-          .describe("Maximum character slice of inlineContent to return")
+          .describe("Maximum character slice of inlineContent to return"),
+        charOffset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .default(0)
+          .describe("Starting character offset inside inlineContent for paging long text files")
       }
     },
-    async ({ id, includeContent, maxChars }) => {
+    async ({ id, includeContent, maxChars, charOffset }) => {
       try {
         const detail = await getVaultFileDetail(root, id);
         const a = detail.asset;
@@ -173,19 +180,23 @@ export function registerVaultCrudTools(server: McpServer, root: string): void {
         let truncated = false;
         let readHint: string | undefined;
 
+        let nextOffset: number | null = null;
         if (!isInline) {
           readHint = "Heavy document is read-only; call read_file_chunk(id, chunkIndex) to inspect slices.";
         } else if (includeContent && detail.inlineContent !== undefined) {
           totalChars = detail.inlineContent.length;
-          truncated = totalChars > maxChars;
-          content = truncated ? detail.inlineContent.slice(0, maxChars) : detail.inlineContent;
+          const safeOffset = Math.min(Math.max(0, charOffset), totalChars);
+          const endOffset = Math.min(totalChars, safeOffset + maxChars);
+          content = detail.inlineContent.slice(safeOffset, endOffset);
+          truncated = endOffset < totalChars;
+          if (truncated) nextOffset = endOffset;
         }
 
         return okJson({
           asset: leanAsset,
           companionMarkdown: detail.companionMarkdown,
           chunks: detail.chunks,
-          ...(includeContent || !isInline ? { content, totalChars, truncated } : {}),
+          ...(includeContent || !isInline ? { content, totalChars, truncated, charOffset, nextOffset } : {}),
           ...(readHint ? { readHint } : {})
         });
       } catch (err) {
