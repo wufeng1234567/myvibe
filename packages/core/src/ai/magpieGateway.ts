@@ -25,6 +25,29 @@ const CATALOG_CACHE_TTL_MS = 60_000;
 const catalogCache = new Map<string, { ts: number; result: GatewayCatalogResult }>();
 
 const VALID_INPUT_MODALITIES = new Set<ModelInputModality>(["text", "image", "video", "pdf", "audio"]);
+const REASONING_LEVEL_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function resolveClosestReasoningLevel(
+  desired: string | undefined,
+  supported: string[]
+): string | undefined {
+  if (!desired || supported.length === 0) return undefined;
+  if (supported.includes(desired)) return desired;
+  const targetIdx = REASONING_LEVEL_ORDER.indexOf(desired.toLowerCase());
+  if (targetIdx < 0) return supported[0];
+
+  let best = supported[0];
+  let bestDist = Infinity;
+  for (const lv of supported) {
+    const idx = REASONING_LEVEL_ORDER.indexOf(lv.toLowerCase());
+    const dist = idx < 0 ? REASONING_LEVEL_ORDER.length : Math.abs(idx - targetIdx);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = lv;
+    }
+  }
+  return best;
+}
 
 /** 判断是否为高性价比轻量 Flash/Lite/Mini 档模型（排除 Pro/Opus/GLM-5.4 等高价旗舰） */
 export function isFlashTierModel(m: Pick<GatewayModelInfo, "id" | "displayName">): boolean {
@@ -403,30 +426,6 @@ export async function invokeGatewayChat(
     }
   }
 
-const REASONING_LEVEL_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-function resolveClosestReasoningLevel(
-  desired: string | undefined,
-  supported: string[]
-): string | undefined {
-  if (!desired || supported.length === 0) return undefined;
-  if (supported.includes(desired)) return desired;
-  const targetIdx = REASONING_LEVEL_ORDER.indexOf(desired.toLowerCase());
-  if (targetIdx < 0) return supported[0];
-
-  let best = supported[0];
-  let bestDist = Infinity;
-  for (const lv of supported) {
-    const idx = REASONING_LEVEL_ORDER.indexOf(lv.toLowerCase());
-    const dist = idx < 0 ? REASONING_LEVEL_ORDER.length : Math.abs(idx - targetIdx);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = lv;
-    }
-  }
-  return best;
-}
-
   let effectiveReasoningEffort: string | undefined;
   const explicitEffort = req.reasoningEffort?.trim() || "";
   if (explicitEffort) {
@@ -471,6 +470,24 @@ function resolveClosestReasoningLevel(
   };
 
   const start = performance.now();
+  const controller = new AbortController();
+  const idleTimeoutMs = Math.max(5_000, cfg.timeoutMs);
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      controller.abort(new Error(`模型网关空闲超时（超过 ${Math.round(idleTimeoutMs / 1000)}s 无新数据）`));
+    }, idleTimeoutMs);
+    idleTimer.unref?.();
+  };
+  const clearIdleTimer = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+  resetIdleTimer();
+
   let resp: Response;
   try {
     resp = await fetch(`${cfg.baseUrl}/chat/completions`, {
@@ -480,21 +497,24 @@ function resolveClosestReasoningLevel(
         Authorization: `Bearer ${cfg.apiKey || DEFAULT_MAGPIE_API_KEY}`
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(cfg.timeoutMs)
+      signal: controller.signal
     });
   } catch (err) {
+    clearIdleTimer();
     // 网关重启或断连时立即失效旧目录缓存，避免后续探活复用过期快照
     clearGatewayCatalogCache();
     throw err;
   }
 
   if (!resp.ok) {
+    clearIdleTimer();
     const errText = (await resp.text().catch(() => "")).slice(0, 400);
     throw new Error(`模型网关调用失败 (HTTP ${resp.status})${errText ? `：${errText}` : ""}`);
   }
 
   const contentType = (resp.headers.get("content-type") || "").toLowerCase();
   if (contentType.includes("text/event-stream") && resp.body) {
+    resetIdleTimer();
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let sseBuf = "";
@@ -561,17 +581,22 @@ function resolveClosestReasoningLevel(
       }
     };
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      sseBuf += decoder.decode(value, { stream: true });
-      const lines = sseBuf.split(/\r?\n/);
-      sseBuf = lines.pop() || "";
-      for (const line of lines) consumeLine(line);
-    }
-    sseBuf += decoder.decode();
-    if (sseBuf.trim()) {
-      for (const line of sseBuf.split(/\r?\n/)) consumeLine(line);
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        resetIdleTimer();
+        sseBuf += decoder.decode(value, { stream: true });
+        const lines = sseBuf.split(/\r?\n/);
+        sseBuf = lines.pop() || "";
+        for (const line of lines) consumeLine(line);
+      }
+      sseBuf += decoder.decode();
+      if (sseBuf.trim()) {
+        for (const line of sseBuf.split(/\r?\n/)) consumeLine(line);
+      }
+    } finally {
+      clearIdleTimer();
     }
 
     // 兼容将 <think>...</think> 内联在正文首部的网关模型，并严禁把纯思考草稿冒充正式回复
@@ -596,12 +621,17 @@ function resolveClosestReasoningLevel(
     };
   }
 
-  const latencyMs = Math.max(1, Math.round(performance.now() - start));
-  const data = (await resp.json()) as {
+  let data: {
     model?: string;
     choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   };
+  try {
+    data = (await resp.json()) as typeof data;
+  } finally {
+    clearIdleTimer();
+  }
+  const latencyMs = Math.max(1, Math.round(performance.now() - start));
 
   const choice0 = data.choices?.[0];
   const finishReason = typeof choice0?.finish_reason === "string" ? choice0.finish_reason : "";
