@@ -199,6 +199,8 @@ function resolveModelSelection(
   return { provider, model, reasoningEffort };
 }
 
+const pendingSlotsByRoot = new Map<string, number>();
+
 /**
  * 将独立或可并行子任务委派给空闲 `dsh`（默认 `magpie` / `workbuddy/deepseek-v4.1-flash`）：
  * 支持同步等结果、`background: true` 立即返回供主智能体并行干活，以及 `sessionId` 续跑返工。
@@ -236,49 +238,77 @@ export async function delegateToDsh(root: string, req: DelegateToDshRequest): Pr
     throw new Error(`Invalid dsh profile name "${profile}".`);
   }
 
-  if (countRunningJobs(root) >= cfg.maxConcurrency) {
+  const rootKey = normalizePathKey(root);
+  const reserved = pendingSlotsByRoot.get(rootKey) || 0;
+  if (countRunningJobs(root) + reserved >= cfg.maxConcurrency) {
     throw new Error(
       `DSH concurrency limit reached (${cfg.maxConcurrency} running jobs). Inspect or wait for active tasks via get_dsh_task.`
     );
   }
+  pendingSlotsByRoot.set(rootKey, reserved + 1);
+  let slotReleased = false;
+  const releaseSlot = () => {
+    if (slotReleased) return;
+    slotReleased = true;
+    const cur = pendingSlotsByRoot.get(rootKey) || 0;
+    if (cur <= 1) pendingSlotsByRoot.delete(rootKey);
+    else pendingSlotsByRoot.set(rootKey, cur - 1);
+  };
 
-  const runtime = resolveDshRuntime();
-  if (!runtime) {
-    throw new Error("DeepSeek Harness (`dsh`) CLI was not found on PATH or MYVIBE_DSH_BIN.");
-  }
-
+  let runtime: ReturnType<typeof resolveDshRuntime> = null;
   let dumpState: CachedDumpState | null = null;
   try {
-    dumpState = await loadDshConfigSnapshot(runtime, profile, false);
-  } catch {
-    // 配置预检异常不阻断显式参数执行（继续按已有参数直呼 dsh）
+    runtime = resolveDshRuntime();
+    if (!runtime) {
+      throw new Error("DeepSeek Harness (`dsh`) CLI was not found on PATH or MYVIBE_DSH_BIN.");
+    }
+    try {
+      dumpState = await loadDshConfigSnapshot(runtime, profile, false);
+    } catch {
+      // 配置预检异常不阻断显式参数执行（继续按已有参数直呼 dsh）
+    }
+  } catch (err) {
+    releaseSlot();
+    throw err;
   }
 
-  const selection = resolveModelSelection(cfg, dumpState?.parsed.providers || [], req);
-  const timeoutMs = clampInt(req.timeoutMs, cfg.defaultTimeoutMs, 500, 600_000);
-  const jobId = `dsh_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
-  const label = truncateText(String(req.label || task.replace(/\s+/g, " ")).trim(), 72) || jobId;
-  const sessionIdArg = req.sessionId?.trim() || "";
-  const includeTrace = req.includeTrace !== false;
+  let selection: ReturnType<typeof resolveModelSelection>;
+  let timeoutMs: number;
+  let jobId: string;
+  let label: string;
+  let sessionIdArg: string;
+  let includeTrace: boolean;
+  let patchPath: string;
+  try {
+    selection = resolveModelSelection(cfg, dumpState?.parsed.providers || [], req);
+    timeoutMs = clampInt(req.timeoutMs, cfg.defaultTimeoutMs, 500, 600_000);
+    jobId = `dsh_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
+    label = truncateText(String(req.label || task.replace(/\s+/g, " ")).trim(), 72) || jobId;
+    sessionIdArg = req.sessionId?.trim() || "";
+    includeTrace = req.includeTrace !== false;
 
-  const winSandboxDisableIds =
-    process.platform === "win32" && permissionMode !== "danger-full-access"
-      ? dumpState
-        ? dumpState.parsed.winSandboxEntryIds
-        : ["tool-pwsh", "pwsh-sandbox"]
-      : [];
-  const disableEntryIds = [
-    ...new Set([...(dumpState?.parsed.myvibeMcpEntryIds || []), ...winSandboxDisableIds])
-  ];
+    const winSandboxDisableIds =
+      process.platform === "win32" && permissionMode !== "danger-full-access"
+        ? dumpState
+          ? dumpState.parsed.winSandboxEntryIds
+          : ["tool-pwsh", "pwsh-sandbox"]
+        : [];
+    const disableEntryIds = [
+      ...new Set([...(dumpState?.parsed.myvibeMcpEntryIds || []), ...winSandboxDisableIds])
+    ];
 
-  const patchPath = path.join(os.tmpdir(), `myvibe-dsh-patch-${jobId}.yml`);
-  const patchYaml = buildDshPatchYaml({
-    provider: selection.provider,
-    model: selection.model,
-    reasoningEffort: selection.reasoningEffort,
-    disableEntryIds
-  });
-  fs.writeFileSync(patchPath, patchYaml, "utf8");
+    patchPath = path.join(os.tmpdir(), `myvibe-dsh-patch-${jobId}.yml`);
+    const patchYaml = buildDshPatchYaml({
+      provider: selection.provider,
+      model: selection.model,
+      reasoningEffort: selection.reasoningEffort,
+      disableEntryIds
+    });
+    fs.writeFileSync(patchPath, patchYaml, "utf8");
+  } catch (err) {
+    releaseSlot();
+    throw err;
+  }
 
   const args = [
     ...runtime.argsPrefix,
@@ -317,7 +347,7 @@ export async function delegateToDsh(root: string, req: DelegateToDshRequest): Pr
   });
 
   const job: LiveDshJob = {
-    rootKey: normalizePathKey(root),
+    rootKey,
     snapshot,
     child: null,
     patchPath,
@@ -329,6 +359,7 @@ export async function delegateToDsh(root: string, req: DelegateToDshRequest): Pr
     resolveDone
   };
   liveJobs.set(jobId, job);
+  releaseSlot();
 
   let settled = false;
   const finalizeJob = (status: DshJobStatus, exitCode: number | null, errMsg?: string) => {
