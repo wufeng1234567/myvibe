@@ -136,9 +136,11 @@ export function selectL0CharterBuckets(
   const sortedAll = [...allEntries].sort(
     (a, b) => computeProfileImportance(b) - computeProfileImportance(a)
   );
-  const l0Candidates = sortedAll
-    .filter((e) => e.pinned || !e.scope || e.scope === "global")
-    .slice(0, MAX_CORE_PROFILE_BULLETS);
+  const eligible = sortedAll.filter((e) => e.pinned || !e.scope || e.scope === "global");
+  const pinnedItems = eligible.filter((e) => e.pinned);
+  const redLineItems = eligible.filter((e) => !e.pinned && e.dimension === "anti_patterns");
+  const otherItems = eligible.filter((e) => !e.pinned && e.dimension !== "anti_patterns");
+  const l0Candidates = [...pinnedItems, ...redLineItems, ...otherItems].slice(0, MAX_CORE_PROFILE_BULLETS);
 
   const headerLine = "[Developer Persona — Core Charter]";
   const bucketLines: string[] = [];
