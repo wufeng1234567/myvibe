@@ -35,13 +35,20 @@
               </select>
             </div>
             <button type="button" class="btn btn-sm quiz-pop-full" :class="{ 'is-active-btn': wrongOnlyActive }" :disabled="wrongCount === 0" @click="onBeginRound(true)">只刷错题 ({{ wrongCount }})</button>
+            <button type="button" class="btn btn-sm quiz-pop-full" @click="onBeginRound(false)">重新抽题</button>
           </div>
         </div>
         <span v-if="wrongOnlyActive" class="quiz-wrong-pill">
           错题专练
           <button type="button" class="quiz-wrong-pill-exit" title="退出错题专练并重新抽题" @click="onBeginRound(false)">×</button>
         </span>
-        <span v-if="roundNotice" class="quiz-stale-hint" title="旧快照题量与当前设置不同，重新抽题可应用新题量">{{ roundNotice }}</span>
+        <button
+          v-if="roundNotice"
+          type="button"
+          class="quiz-stale-hint quiz-stale-btn"
+          title="旧快照题量与当前设置不同，点击按新设置重抽"
+          @click="onBeginRound(false)"
+        >{{ roundNotice }} · 重抽</button>
       </div>
 
       <div class="quiz-toolbar-group quiz-toolbar-right">
@@ -52,8 +59,6 @@
           </button>
           <span v-else class="quiz-tag">已交卷</span>
         </template>
-
-        <button type="button" class="btn btn-sm" @click="onBeginRound(false)">重新抽题</button>
 
         <div ref="moreWrapRef" class="quiz-menu-wrap">
           <button type="button" class="btn btn-sm" :class="{ 'is-active-btn': openMenu === 'more' }" :aria-expanded="openMenu === 'more'" @click="toggleMenu('more')">更多 ▾</button>

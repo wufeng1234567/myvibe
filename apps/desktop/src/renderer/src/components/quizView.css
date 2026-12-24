@@ -52,6 +52,8 @@
 .quiz-menu-item.is-danger:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger-text); }
 .quiz-menu-divider { height: 1px; background: var(--border); margin: 4px 2px; }
 .quiz-stale-hint { font-size: 11px; color: var(--text-2); background: var(--bg-subtle); border-radius: 4px; padding: 3px 7px; white-space: nowrap; }
+.quiz-stale-btn { border: 1px solid var(--border); cursor: pointer; }
+.quiz-stale-btn:hover { color: var(--text-1); border-color: var(--btn-ink); }
 .quiz-wrong-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; color: var(--danger-text); background: var(--danger-bg); border: 1px solid var(--danger-border); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
 .quiz-wrong-pill-exit { border: none; background: transparent; color: inherit; font-size: 13px; line-height: 1; cursor: pointer; padding: 0 2px; }
 .quiz-filter-clear { margin-left: auto; }

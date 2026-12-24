@@ -77,7 +77,7 @@
           @shuffle-questions-change="onShuffleQuestionsModel"
           @shuffle-options-change="onShuffleOptionsModel"
           @save-round-limit="onRoundLimitModel"
-          @begin-round="beginRound"
+          @begin-round="redrawRound"
           @submit-exam="submitExam"
           @export-mistakes="exportMistakes('bank')"
           @export-bank="exportBankJson"
@@ -137,10 +137,9 @@
 
         <div v-else class="quiz-empty quiz-main-empty">
           <p v-if="keyword.trim() && queue.length > 0">当前关键词在本轮没有匹配题目。</p>
-          <p v-else>当前没有可显示的题目，可重新抽题或调整筛选条件。</p>
+          <p v-else>当前没有可显示的题目，可清空筛选条件或导入新题目。</p>
           <div class="quiz-empty-btns">
-            <button type="button" class="btn btn-primary btn-sm" @click="beginRound(false)">重新抽题</button>
-            <button type="button" class="btn btn-sm" @click="resetFiltersAndDraw">清空筛选并抽题</button>
+            <button type="button" class="btn btn-primary btn-sm" @click="resetFiltersAndDraw">清空筛选并抽题</button>
             <button type="button" class="btn btn-sm" @click="importModalOpen = true">导入 / 模板</button>
           </div>
         </div>
@@ -224,7 +223,7 @@ const {
   importModalOpen, importBusy, importReceipt, importError, editingQuestion,
   answerMode, isExam, selectedTypes, favoriteIds, visibleEntries, showSummary, roundNotice,
   roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-  init, reloadBanks, selectBank, removeBank, renameBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
+  init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,

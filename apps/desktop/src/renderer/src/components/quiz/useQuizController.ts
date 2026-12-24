@@ -219,6 +219,22 @@ export function useQuizController(notify: NotifyFn) {
     await refreshBankProgress(bankId, progress, banks);
   }
 
+  async function redrawRound(wrongOnly = false): Promise<void> {
+    const hasProgress =
+      !examSubmitted.value &&
+      (Object.keys(answers.value).length > 0 ||
+        Object.keys(fillAnswers.value).length > 0 ||
+        Object.keys(outcomes.value).length > 0 ||
+        shortSubmittedIds.value.length > 0);
+    if (hasProgress && typeof window.confirm === "function") {
+      const msg = wrongOnly
+        ? "切换「只刷错题」将清空本轮未交卷的作答记录，确认继续？"
+        : "重新抽题将清空本轮当前的作答记录，确认继续？";
+      if (!window.confirm(msg)) return;
+    }
+    await beginRound(wrongOnly);
+  }
+
   async function retryRoundWrong(): Promise<void> {
     const wrongIds = queue.value.filter((id) => !isPendingQuestion(id) && !outcomes.value[id]?.pendingAnswer && outcomes.value[id]?.correct === false);
     if (wrongIds.length === 0) { notify("本轮没有错题"); return; }
@@ -564,7 +580,7 @@ export function useQuizController(notify: NotifyFn) {
     tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, importBusy, importReceipt, importError, editingQuestion,
     answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, roundQuestions, currentQuestion, visibleEntries,
     showSummary, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-    init, reloadBanks, selectBank, removeBank, renameBank, beginRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
+    init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
