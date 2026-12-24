@@ -586,10 +586,18 @@ async function runSearch() {
   }
 }
 
+function cancelPendingSearch() {
+  if (debounceTimer !== undefined) {
+    window.clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+  }
+}
+
 function scheduleSearch() {
   paintFromCache(query.value.trim());
-  if (debounceTimer) window.clearTimeout(debounceTimer);
+  cancelPendingSearch();
   debounceTimer = window.setTimeout(() => {
+    debounceTimer = undefined;
     void runSearch();
   }, 120);
 }
@@ -602,12 +610,15 @@ function onInput(val: string) {
 }
 
 function onCompositionEnd(val: string) {
+  cancelPendingSearch();
   composing.value = false;
   query.value = val;
   scheduleSearch();
 }
 
 function clearInput() {
+  cancelPendingSearch();
+  composing.value = false;
   query.value = "";
   paintFromCache("");
   void runSearch();
