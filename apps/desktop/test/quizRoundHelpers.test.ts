@@ -7,6 +7,7 @@ import {
   formatElapsed,
   isQuestionAnswered,
   matchesKeyword,
+  mergePreservedRoundState,
   optionStateClass,
   stepMatchingIndex
 } from "../src/renderer/src/components/quiz/quizRoundHelpers.js";
@@ -129,5 +130,51 @@ describe("quizRoundHelpers", () => {
     assert.equal(findNextUnansweredIndex(queue, 0, (id) => status[id] ?? "todo"), 2);
     assert.equal(findNextUnansweredIndex(queue, 2, (id) => status[id] ?? "todo"), -1);
     assert.equal(findNextUnansweredIndex(["todo-0", "done-1"], 2, (id) => (id.startsWith("todo") ? "todo" : "correct")), 0);
+  });
+
+  it("preserves local state and hydrates progress records when changing round limit", () => {
+    const q1 = makeQuestion({ id: "q1", type: "single", answer: ["B"] });
+    const q2 = makeQuestion({ id: "q2", type: "fill", fillBlanks: 2, answer: ["x", "y"] });
+    const q3 = makeQuestion({ id: "q3", type: "short", answer: ["参考"] });
+    const byId = new Map<string, QuizQuestion>([["q1", q1], ["q2", q2], ["q3", q3]]);
+
+    const merged = mergePreservedRoundState({
+      bankId: "b1",
+      nextQueue: ["q1", "q2", "q3"],
+      prevQueue: ["q1"],
+      prevCursor: 0,
+      nextOptionKeys: { q1: ["C", "B", "A"] },
+      prevOptionKeys: { q1: ["B", "A", "C"] },
+      prevAnswers: { q1: ["A"] },
+      prevFillAnswers: {},
+      prevOutcomes: { q1: makeOutcome({ questionId: "q1", correct: false }) },
+      prevShortSubmittedIds: [],
+      questionById: byId,
+      progressRecords: {
+        q2: {
+          attempts: 1,
+          correctCount: 1,
+          lastCorrect: true,
+          lastResponse: ["x", "y"],
+          lastOutcome: { correct: true, expected: ["x", "y"], normalizedResponse: ["x", "y"], explanation: "填空解析" }
+        },
+        q3: {
+          attempts: 1,
+          correctCount: 0,
+          lastCorrect: null,
+          lastResponse: ["第一行", "第二行"]
+        }
+      }
+    });
+
+    assert.equal(merged.cursor, 0);
+    assert.deepEqual(merged.optionKeys.q1, ["B", "A", "C"]);
+    assert.deepEqual(merged.answers.q1, ["A"]);
+    assert.equal(merged.outcomes.q1.correct, false);
+    assert.equal(merged.fillAnswers["q2#0"], "x");
+    assert.equal(merged.fillAnswers["q2#1"], "y");
+    assert.equal(merged.outcomes.q2.correct, true);
+    assert.equal(merged.fillAnswers.q3, "第一行\n第二行");
+    assert.deepEqual(merged.shortSubmittedIds, ["q3"]);
   });
 });

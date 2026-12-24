@@ -228,3 +228,149 @@ export function findNextUnansweredIndex(
   }
   return -1;
 }
+
+export interface ProgressOutcomeLike {
+  attempts: number;
+  correctCount: number;
+  lastCorrect: boolean | null;
+  lastResponse?: string[];
+  selfAssessedCorrect?: boolean;
+  lastOutcome?: {
+    correct: boolean;
+    expected: string[];
+    normalizedResponse: string[];
+    explanation: string;
+  };
+}
+
+/**
+ * 调整题量/筛选/排序后保留本轮作答现场，并用题库进度补齐新纳入题目的历史答题状态，
+ * 避免出现「答题卡仍显示已答对/错，但中间题目卡片全变成未作答」的割裂。
+ */
+export function mergePreservedRoundState(params: {
+  bankId: string;
+  nextQueue: readonly string[];
+  prevQueue: readonly string[];
+  prevCursor: number;
+  nextOptionKeys: Record<string, string[]>;
+  prevOptionKeys: Record<string, string[]>;
+  prevAnswers: Record<string, string[]>;
+  prevFillAnswers: Record<string, string>;
+  prevOutcomes: Record<string, QuizAnswerOutcome>;
+  prevShortSubmittedIds: readonly string[];
+  questionById: Map<string, QuizQuestion>;
+  progressRecords: Record<string, ProgressOutcomeLike | undefined>;
+}): {
+  cursor: number;
+  optionKeys: Record<string, string[]>;
+  answers: Record<string, string[]>;
+  fillAnswers: Record<string, string>;
+  outcomes: Record<string, QuizAnswerOutcome>;
+  shortSubmittedIds: string[];
+} {
+  const {
+    bankId, nextQueue, prevQueue, prevCursor, nextOptionKeys, prevOptionKeys,
+    prevAnswers, prevFillAnswers, prevOutcomes, prevShortSubmittedIds,
+    questionById, progressRecords
+  } = params;
+  const prevCurId = prevQueue[prevCursor];
+  const cursorIdx = prevCurId ? nextQueue.indexOf(prevCurId) : -1;
+  const shortSet = new Set(prevShortSubmittedIds);
+  const optionKeys: Record<string, string[]> = {};
+  const answers: Record<string, string[]> = {};
+  const fillAnswers: Record<string, string> = {};
+  const outcomes: Record<string, QuizAnswerOutcome> = {};
+  const shortSubmittedIds: string[] = [];
+
+  for (const id of nextQueue) {
+    const q = questionById.get(id);
+    if (!q) continue;
+
+    // 保留已有题目当前的选项展示顺序，防止改题量时选项字母突然跳变
+    optionKeys[id] = prevOptionKeys[id]?.length ? [...prevOptionKeys[id]] : (nextOptionKeys[id] ? [...nextOptionKeys[id]] : q.options.map((o) => o.key));
+
+    const hasLocalAnswer = Boolean(prevAnswers[id]?.length);
+    const hasLocalOutcome = Boolean(prevOutcomes[id]);
+    const hasLocalShort = shortSet.has(id);
+    const fillCount = q.type === "fill" ? fillBlankCount(q) : 0;
+    const hasLocalFill =
+      q.type === "short"
+        ? Boolean(prevFillAnswers[id])
+        : fillCount > 1
+          ? Array.from({ length: fillCount }, (_, i) => prevFillAnswers[fillSlotKey(id, i, fillCount)]).some(Boolean)
+          : Boolean(prevFillAnswers[id]);
+
+    if (hasLocalAnswer) answers[id] = [...prevAnswers[id]];
+    if (hasLocalOutcome) outcomes[id] = prevOutcomes[id];
+    if (hasLocalShort) shortSubmittedIds.push(id);
+    if (q.type === "short" && hasLocalFill) {
+      fillAnswers[id] = prevFillAnswers[id];
+    } else if (q.type === "fill" && hasLocalFill) {
+      for (let i = 0; i < fillCount; i += 1) {
+        const slot = fillSlotKey(id, i, fillCount);
+        if (prevFillAnswers[slot] !== undefined) fillAnswers[slot] = prevFillAnswers[slot];
+      }
+    }
+
+    if (hasLocalOutcome || hasLocalAnswer || hasLocalFill || hasLocalShort) continue;
+
+    // 新纳入的题目若题库进度里已有作答记录，直接还原卡片答题状态以与答题卡保持一致
+    const rec = progressRecords[id];
+    if (!rec || rec.attempts <= 0 || q.answer.length === 0) continue;
+    const resp = rec.lastResponse ?? [];
+    if (q.type === "short") {
+      if (resp.length > 0) {
+        fillAnswers[id] = resp.join("\n");
+        shortSubmittedIds.push(id);
+      }
+      if (rec.lastOutcome && (rec.lastCorrect !== null || rec.selfAssessedCorrect !== undefined)) {
+        outcomes[id] = {
+          bankId,
+          questionId: id,
+          correct: rec.lastOutcome.correct,
+          expected: [...rec.lastOutcome.expected],
+          normalizedResponse: [...rec.lastOutcome.normalizedResponse],
+          explanation: rec.lastOutcome.explanation,
+          progress: rec as QuizAnswerOutcome["progress"]
+        };
+      }
+    } else if (q.type === "fill") {
+      for (let i = 0; i < fillCount; i += 1) {
+        if (resp[i] !== undefined) fillAnswers[fillSlotKey(id, i, fillCount)] = resp[i];
+      }
+      if (rec.lastOutcome) {
+        outcomes[id] = {
+          bankId,
+          questionId: id,
+          correct: rec.lastOutcome.correct,
+          expected: [...rec.lastOutcome.expected],
+          normalizedResponse: [...rec.lastOutcome.normalizedResponse],
+          explanation: rec.lastOutcome.explanation,
+          progress: rec as QuizAnswerOutcome["progress"]
+        };
+      }
+    } else {
+      if (resp.length > 0) answers[id] = [...resp];
+      if (rec.lastOutcome) {
+        outcomes[id] = {
+          bankId,
+          questionId: id,
+          correct: rec.lastOutcome.correct,
+          expected: [...rec.lastOutcome.expected],
+          normalizedResponse: [...rec.lastOutcome.normalizedResponse],
+          explanation: rec.lastOutcome.explanation,
+          progress: rec as QuizAnswerOutcome["progress"]
+        };
+      }
+    }
+  }
+
+  return {
+    cursor: cursorIdx >= 0 ? cursorIdx : 0,
+    optionKeys,
+    answers,
+    fillAnswers,
+    outcomes,
+    shortSubmittedIds
+  };
+}

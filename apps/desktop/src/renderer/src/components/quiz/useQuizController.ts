@@ -17,7 +17,7 @@ import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js
 import {
   buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
   findNextUnansweredIndex, formatElapsed, formatLastAnsweredAt, isQuestionAnswered,
-  matchesKeyword, stepMatchingIndex
+  matchesKeyword, mergePreservedRoundState, stepMatchingIndex
 } from "./quizRoundHelpers.js";
 import { useQuizKeyboard } from "./useQuizKeyboard.js";
 import { saveMistakesToPitfallNote } from "./quizMistakeNote.js";
@@ -164,14 +164,17 @@ export function useQuizController(notify: NotifyFn) {
     }
   }
 
-  async function beginRound(wrongOnly = false): Promise<void> {
+  async function beginRound(wrongOnly = false, opts: { preserveState?: boolean } = {}): Promise<void> {
     if (!detail.value) return;
     try {
+      const bankId = detail.value.meta.id;
+      const preserveState = Boolean(opts.preserveState) && !isExam.value;
       const types = selectedTypes.value.filter((t): t is QuizQuestionType => VALID_TYPES.has(t));
       const req: StartReq = {
-        bankId: detail.value.meta.id, mode: settings.value.shuffleQuestions ? "random" : "ordered",
+        bankId, mode: settings.value.shuffleQuestions ? "random" : "ordered",
         limit: roundLimit.value > 0 ? roundLimit.value : undefined, wrongOnly,
         shuffleOptions: settings.value.shuffleOptions,
+        ...(preserveState && roundSeed.value > 0 ? { seed: roundSeed.value } : {}),
         ...(types.length > 0 ? { types } : {}),
         ...(tagFilter.value ? { tags: [tagFilter.value] } : {}),
         ...(favoriteOnly.value ? { favoriteOnly: true } : {}),
@@ -179,16 +182,44 @@ export function useQuizController(notify: NotifyFn) {
         ...(missingAnswerOnly.value ? { missingAnswerOnly: true } : {})
       };
       const round = await window.myvibe.startQuizRound(toIpcPlain(req));
-      queue.value = round.questionIds;
-      optionKeys.value = round.optionKeys;
-      roundSeed.value = round.seed;
-      cursor.value = 0;
-      answers.value = {}; fillAnswers.value = {}; outcomes.value = {}; shortSubmittedIds.value = [];
-      wrongOnlyActive.value = wrongOnly; roundNotice.value = "";
-      examSubmitted.value = false;
-      examStartedAt.value = isExam.value ? new Date().toISOString() : "";
-      examElapsedSeconds.value = 0;
-      rebuildCurrentOptionOrder(false);
+      if (detail.value?.meta.id !== bankId) return;
+      if (preserveState) {
+        const merged = mergePreservedRoundState({
+          bankId,
+          nextQueue: round.questionIds,
+          prevQueue: queue.value,
+          prevCursor: cursor.value,
+          nextOptionKeys: round.optionKeys,
+          prevOptionKeys: optionKeys.value,
+          prevAnswers: answers.value,
+          prevFillAnswers: fillAnswers.value,
+          prevOutcomes: outcomes.value,
+          prevShortSubmittedIds: shortSubmittedIds.value,
+          questionById: questionById.value,
+          progressRecords: progress.value?.records ?? {}
+        });
+        queue.value = round.questionIds;
+        optionKeys.value = merged.optionKeys;
+        roundSeed.value = round.seed;
+        cursor.value = merged.cursor;
+        answers.value = merged.answers;
+        fillAnswers.value = merged.fillAnswers;
+        outcomes.value = merged.outcomes;
+        shortSubmittedIds.value = merged.shortSubmittedIds;
+        wrongOnlyActive.value = wrongOnly;
+        roundNotice.value = "";
+      } else {
+        queue.value = round.questionIds;
+        optionKeys.value = round.optionKeys;
+        roundSeed.value = round.seed;
+        cursor.value = 0;
+        answers.value = {}; fillAnswers.value = {}; outcomes.value = {}; shortSubmittedIds.value = [];
+        wrongOnlyActive.value = wrongOnly; roundNotice.value = "";
+        examSubmitted.value = false;
+        examStartedAt.value = isExam.value ? new Date().toISOString() : "";
+        examElapsedSeconds.value = 0;
+        rebuildCurrentOptionOrder(false);
+      }
       persistSnapshot();
       if (round.questionIds.length === 0) notify(wrongOnly ? "目前没有符合条件的错题" : "当前筛选条件下没有题目");
     } catch (err) {
@@ -300,23 +331,39 @@ export function useQuizController(notify: NotifyFn) {
     try { await persistSettings({ viewMode: mode }); } catch (err) { notify(`保存显示方式失败：${errText(err)}`, true); }
   }
 
+  function hasActiveRoundProgress(): boolean {
+    return (
+      !examSubmitted.value &&
+      (Object.keys(answers.value).length > 0 ||
+        Object.keys(fillAnswers.value).length > 0 ||
+        Object.keys(outcomes.value).length > 0 ||
+        shortSubmittedIds.value.length > 0)
+    );
+  }
+
   async function saveRoundLimit(): Promise<void> {
+    if (isExam.value && hasActiveRoundProgress() && typeof window.confirm === "function") {
+      if (!window.confirm("模拟考试中修改题量将重新抽题并清空当前作答，确认继续？")) {
+        roundLimit.value = settings.value.roundLimit;
+        return;
+      }
+    }
     try { await persistSettings({ roundLimit: roundLimit.value }); } catch (err) { notify(`保存题量设置失败：${errText(err)}`, true); }
-    await beginRound(false);
+    await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value });
   }
 
   async function toggleTypeFilter(t: QuizQuestionType): Promise<void> {
     const next = selectedTypes.value.includes(t) ? selectedTypes.value.filter((x) => x !== t) : [...selectedTypes.value, t];
     await persistSettings({ selectedTypes: next } as SettingsPatch);
-    await beginRound(false);
+    await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value });
   }
 
-  async function toggleUntouchedFilter(): Promise<void> { untouchedOnly.value = !untouchedOnly.value; await beginRound(false); }
-  async function toggleFavoriteFilter(): Promise<void> { favoriteOnly.value = !favoriteOnly.value; await beginRound(false); }
-  async function toggleMissingFilter(): Promise<void> { missingAnswerOnly.value = !missingAnswerOnly.value; await beginRound(false); }
-  async function setTagFilter(tag: string): Promise<void> { tagFilter.value = tag; await beginRound(false); }
+  async function toggleUntouchedFilter(): Promise<void> { untouchedOnly.value = !untouchedOnly.value; await beginRound(false, { preserveState: !isExam.value }); }
+  async function toggleFavoriteFilter(): Promise<void> { favoriteOnly.value = !favoriteOnly.value; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
+  async function toggleMissingFilter(): Promise<void> { missingAnswerOnly.value = !missingAnswerOnly.value; await beginRound(false, { preserveState: !isExam.value }); }
+  async function setTagFilter(tag: string): Promise<void> { tagFilter.value = tag; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
   async function onShuffleOptionsChange(): Promise<void> { await persistSettings({ shuffleOptions: settings.value.shuffleOptions }); rebuildCurrentOptionOrder(true); }
-  async function onShuffleQuestionsChange(): Promise<void> { await persistSettings({ shuffleQuestions: settings.value.shuffleQuestions }); await beginRound(false); }
+  async function onShuffleQuestionsChange(): Promise<void> { await persistSettings({ shuffleQuestions: settings.value.shuffleQuestions }); await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
 
   function canSubmitFor(q: QuizQuestion): boolean {
     if (isReview.value || q.answer.length === 0 || outcomes.value[q.id] || (isExam.value && !examSubmitted.value)) return false;
