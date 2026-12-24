@@ -678,7 +678,7 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   useQuizKeyboard({
-    modalOpen: importModalOpen, editingOpen: computed(() => Boolean(editingQuestion.value) || exportModalOpen.value), currentQuestion, displayKeys: displayKeysFor,
+    modalOpen: importModalOpen, editingOpen: computed(() => Boolean(editingQuestion.value) || exportModalOpen.value), viewMode, currentQuestion, displayKeys: displayKeysFor,
     canSubmitShort: (q) => !hasShortSubmitted(q.id) && Boolean((fillAnswers.value[q.id] || "").trim()) && !(isExam.value && examSubmitted.value),
     canSubmitObjective: (q) => answerMode.value === "practice" && canSubmitFor(q),
     prevQuestion, nextQuestion,

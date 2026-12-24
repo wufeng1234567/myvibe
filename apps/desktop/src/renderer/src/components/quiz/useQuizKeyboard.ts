@@ -9,6 +9,7 @@ import { useGlobalLightboxState } from "../../utils/lightboxBus.js";
 export interface QuizKeyboardContext {
   modalOpen: Ref<boolean>;
   editingOpen: Ref<boolean>;
+  viewMode?: Ref<"waterfall" | "single">;
   currentQuestion: Ref<QuizQuestion | null>;
   displayKeys: (q: QuizQuestion) => string[];
   canSubmitShort: (q: QuizQuestion) => boolean;
@@ -30,19 +31,25 @@ export function useQuizKeyboard(ctx: QuizKeyboardContext): void {
       return;
     }
     if (ctx.modalOpen.value || ctx.editingOpen.value || lightbox.visible) return;
+    const target = e.target as HTMLElement | null;
+    const isWaterfall = ctx.viewMode?.value === "waterfall";
     if (e.ctrlKey && e.key === "Enter") {
       const q = ctx.currentQuestion.value;
-      if (q?.type === "short" && ctx.canSubmitShort(q)) {
+      // 瀑布流下仅允许在当前题卡片内触发 Ctrl+Enter，避免误提交其他卡片的简答
+      const insideOtherCard =
+        isWaterfall && q && target?.closest?.('[id^="quiz-q-"]')?.id !== `quiz-q-${q.id}`;
+      if (!insideOtherCard && q?.type === "short" && ctx.canSubmitShort(q)) {
         e.preventDefault();
         ctx.submitShort(q);
       }
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const target = e.target as HTMLElement | null;
     if (target && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
     if (e.key === "ArrowLeft") { e.preventDefault(); ctx.prevQuestion(); return; }
     if (e.key === "ArrowRight") { e.preventDefault(); ctx.nextQuestion(); return; }
+    // 瀑布流模式下屏幕同时展示多题，禁用作用于 cursor 的选选项/回车提交热键防止误答
+    if (isWaterfall) return;
     const q = ctx.currentQuestion.value;
     if (!q) return;
     if (e.key === "Enter" && q.type !== "short" && ctx.canSubmitObjective(q)) {
