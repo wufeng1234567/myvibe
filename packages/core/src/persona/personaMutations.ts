@@ -27,6 +27,8 @@ import {
   getPersonaObservationsPath,
   getPersonaProfilePath,
   makeProfileRuleId,
+  normalizeProfileDont,
+  normalizeProfileWhen,
   parseObservationsMarkdown,
   parseProfileEntries,
   readPersonaInbox,
@@ -225,8 +227,8 @@ export function upsertPersonaProfileRule(
     ? payload.dimension
     : "workflow";
   const scope = String(payload.scope || "global").trim() || "global";
-  const cleanWhen = payload.when ? String(payload.when).replace(/\s+/g, " ").trim().slice(0, 40) : "";
-  const cleanDont = payload.dont ? String(payload.dont).replace(/\s+/g, " ").trim().slice(0, 48) : "";
+  const cleanWhen = (normalizeProfileWhen(payload.when) || "").slice(0, 40);
+  const cleanDont = (normalizeProfileDont(payload.dont) || "").slice(0, 48);
   const cleanNoteRef = payload.noteRef ? String(payload.noteRef).trim() : "";
 
   const isEdit = withPersonaLock(root, () => {

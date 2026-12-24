@@ -226,6 +226,30 @@ function stringifyHtmlCommentJson(payload: unknown): string {
 
 const PROFILE_RULE_META_RE = /^<!--\s*persona-rule:(\{.*\})\s*-->$/;
 
+/** 规范化画像规则的 `when` 条件，剥离外层或重复包裹的 `【...】` 避免往返序列化堆叠括号 */
+export function normalizeProfileWhen(raw: string | undefined): string | undefined {
+  let s = String(raw || "").replace(/\s+/g, " ").trim();
+  while (s.startsWith("【") && s.endsWith("】") && s.length >= 2) {
+    const inner = s.slice(1, -1).trim();
+    if (!inner) return undefined;
+    s = inner;
+  }
+  s = s.replace(/^[【】\s]+|[【】\s]+$/g, "").trim();
+  return s || undefined;
+}
+
+/** 规范化画像规则的 `dont` 禁忌项，剥离重复包裹的 `（禁：...）` 外壳 */
+export function normalizeProfileDont(raw: string | undefined): string | undefined {
+  let s = String(raw || "").replace(/\s+/g, " ").trim();
+  const outerDontRe = /^（\s*禁[:：]\s*(.*?)\s*）$/;
+  while (outerDontRe.test(s)) {
+    const m = s.match(outerDontRe);
+    if (!m) break;
+    s = m[1].trim();
+  }
+  return s || undefined;
+}
+
 /** 解析 `PROFILE.md` 中的结构化规则条（兼容纯手写 `-` 行与 `<!-- persona-rule:... -->` 增强元数据） */
 export function parseProfileEntries(markdown: string): PersonaProfileItem[] {
   const entries: PersonaProfileItem[] = [];
@@ -259,20 +283,31 @@ export function parseProfileEntries(markdown: string): PersonaProfileItem[] {
       body = scopeMatch[2].trim();
     }
 
-    let when = typeof pendingMeta?.when === "string" ? pendingMeta.when : undefined;
-    if (body.startsWith("【")) {
+    let when = normalizeProfileWhen(typeof pendingMeta?.when === "string" ? pendingMeta.when : undefined);
+    // 兼容历史已损坏行：剥离前置重复的 `【...】` 或残留的 `】`
+    while (body.startsWith("【")) {
       const endBracket = body.indexOf("】");
-      if (endBracket > 1) {
-        if (!when) when = body.slice(1, endBracket).trim() || undefined;
-        body = body.slice(endBracket + 1).trim();
+      if (endBracket <= 0) break;
+      const inner = normalizeProfileWhen(body.slice(1, endBracket));
+      if (!when && inner) when = inner;
+      else if (when && inner && inner !== when) break;
+      body = body.slice(endBracket + 1).trim();
+    }
+    if (when) {
+      while (body.startsWith("】")) {
+        body = body.slice(1).trim();
       }
     }
 
-    let dont = typeof pendingMeta?.dont === "string" ? pendingMeta.dont : undefined;
-    const dontMatch = body.match(/^(.*?)（禁[:：]\s*([^）]+)）$/);
-    if (dontMatch) {
+    let dont = normalizeProfileDont(typeof pendingMeta?.dont === "string" ? pendingMeta.dont : undefined);
+    // 剥离末尾单次或历史重复堆叠的 `（禁：...）` 后缀
+    while (true) {
+      const dontMatch = body.match(/^(.*?)（\s*禁[:：]\s*([^）]+)\s*）$/);
+      if (!dontMatch) break;
+      const candidateDont = normalizeProfileDont(dontMatch[2]);
+      if (!dont && candidateDont) dont = candidateDont;
+      else if (dont && candidateDont && candidateDont !== dont) break;
       body = dontMatch[1].trim();
-      if (!dont) dont = dontMatch[2].trim() || undefined;
     }
 
     if (body) {
@@ -311,8 +346,8 @@ export function serializeProfileEntries(entries: PersonaProfileItem[]): string {
     for (const item of items) {
       const cleanRule = String(item.rule || "").replace(/\s+/g, " ").trim();
       if (!cleanRule) continue;
-      const cleanWhen = item.when ? String(item.when).replace(/\s+/g, " ").trim() : undefined;
-      const cleanDont = item.dont ? String(item.dont).replace(/\s+/g, " ").trim() : undefined;
+      const cleanWhen = normalizeProfileWhen(item.when);
+      const cleanDont = normalizeProfileDont(item.dont);
       const metaJson = stringifyHtmlCommentJson({
         id: item.id || makeProfileRuleId(item.dimension, cleanRule),
         hits: Math.max(1, Number(item.hits || 1)),
