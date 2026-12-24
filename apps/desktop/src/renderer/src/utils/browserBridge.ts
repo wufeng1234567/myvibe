@@ -230,6 +230,7 @@ export function ensureBrowserBridge(): void {
     toggleQuizFavorite: (payload) => postBridge(IPC_CHANNELS.QUIZ_TOGGLE_FAVORITE, payload),
     getQuizProgress: (bankId) => postBridge(IPC_CHANNELS.QUIZ_GET_PROGRESS, bankId),
     resetQuizProgress: (payload) => postBridge(IPC_CHANNELS.QUIZ_RESET_PROGRESS, payload),
+    clearQuizWrongBook: (payload) => postBridge(IPC_CHANNELS.QUIZ_CLEAR_WRONG_BOOK, payload),
     deleteQuizBank: (bankId) => postBridge(IPC_CHANNELS.QUIZ_DELETE_BANK, bankId),
     getQuizSettings: () => postBridge(IPC_CHANNELS.QUIZ_GET_SETTINGS),
     saveQuizSettings: (patch) => postBridge(IPC_CHANNELS.QUIZ_SAVE_SETTINGS, patch),

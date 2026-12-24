@@ -83,6 +83,7 @@
           @export-docs="exportModalOpen = true"
           @export-bank="exportBankJson"
           @open-import="importModalOpen = true"
+          @clear-wrong="clearAllWrongBook"
           @clear-progress="clearProgress"
         />
 
@@ -120,6 +121,7 @@
             :outcome="outcomes[entry.q.id]"
             :short-submitted="hasShortSubmitted(entry.q.id)"
             :favorite="isFavorite(entry.q.id)"
+            :in-wrong-book="isInWrongBook(entry.q.id)"
             :source-file="detail.meta.sourceFile"
             :busy="examSubmitting"
             @toggle-option="toggleOptionFor"
@@ -132,16 +134,21 @@
             @redo-question="redoQuestion"
             @next="nextQuestion"
             @toggle-favorite="toggleFavorite"
+            @remove-wrong="removeFromWrongBook"
             @edit="editingQuestion = $event"
           />
         </div>
 
         <div v-else class="quiz-empty quiz-main-empty">
-          <p v-if="keyword.trim() && queue.length > 0">当前关键词在本轮没有匹配题目。</p>
+          <p v-if="wrongOnlyActive && queue.length === 0">错题已全部移出，没有剩余错题。</p>
+          <p v-else-if="keyword.trim() && queue.length > 0">当前关键词在本轮没有匹配题目。</p>
           <p v-else>当前没有可显示的题目，可清空筛选条件或导入新题目。</p>
           <div class="quiz-empty-btns">
-            <button type="button" class="btn btn-primary btn-sm" @click="resetFiltersAndDraw">清空筛选并抽题</button>
-            <button type="button" class="btn btn-sm" @click="importModalOpen = true">导入 / 模板</button>
+            <button v-if="wrongOnlyActive && queue.length === 0" type="button" class="btn btn-primary btn-sm" @click="redrawRound(false)">返回正常练习</button>
+            <template v-else>
+              <button type="button" class="btn btn-primary btn-sm" @click="resetFiltersAndDraw">清空筛选并抽题</button>
+              <button type="button" class="btn btn-sm" @click="importModalOpen = true">导入 / 模板</button>
+            </template>
           </div>
         </div>
       </template>
@@ -182,6 +189,7 @@
       :status-of="statusOf"
       @jump="jumpToQuestion"
       @next-unanswered="jumpNextUnanswered(statusOf)"
+      @clear-wrong="clearAllWrongBook"
     />
 
     <QuizImportModal
@@ -241,8 +249,9 @@ const {
   roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
   init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
-  displayKeysFor, isFavorite, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
+  displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
+  removeFromWrongBook, clearAllWrongBook,
   saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
   nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
 } = useQuizController((msg, isError) => emit("notify", msg, isError));

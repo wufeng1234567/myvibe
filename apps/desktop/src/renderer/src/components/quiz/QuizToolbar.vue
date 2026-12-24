@@ -72,6 +72,7 @@
             <button type="button" class="quiz-menu-item" @click="onMenuAction('export-bank')">导出题库 JSON</button>
             <button type="button" class="quiz-menu-item" @click="onMenuAction('import')">导入 / 追加题目</button>
             <div class="quiz-menu-divider" role="separator" />
+            <button type="button" class="quiz-menu-item is-danger" :disabled="wrongCount === 0" @click="onMenuAction('clear-wrong')">清空错题 ({{ wrongCount }})</button>
             <button type="button" class="quiz-menu-item is-danger" @click="onMenuAction('clear')">清除进度</button>
           </div>
         </div>
@@ -160,6 +161,7 @@ const emit = defineEmits<{
   (e: "export-docs"): void;
   (e: "export-bank"): void;
   (e: "open-import"): void;
+  (e: "clear-wrong"): void;
   (e: "clear-progress"): void;
 }>();
 
@@ -197,12 +199,13 @@ function onBeginRound(wrongOnly: boolean): void {
   emit("begin-round", wrongOnly);
 }
 
-function onMenuAction(action: "export" | "export-docs" | "export-bank" | "import" | "clear"): void {
+function onMenuAction(action: "export" | "export-docs" | "export-bank" | "import" | "clear-wrong" | "clear"): void {
   openMenu.value = null;
   if (action === "export") emit("export-mistakes");
   else if (action === "export-docs") emit("export-docs");
   else if (action === "export-bank") emit("export-bank");
   else if (action === "import") emit("open-import");
+  else if (action === "clear-wrong") emit("clear-wrong");
   else emit("clear-progress");
 }
 

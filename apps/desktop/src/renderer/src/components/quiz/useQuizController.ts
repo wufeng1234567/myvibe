@@ -75,9 +75,11 @@ export function useQuizController(notify: NotifyFn) {
   const isReview = computed(() => answerMode.value === "review");
   const selectedTypes = computed(() => selectedTypesOf(settings.value));
   const favoriteIds = computed(() => favoriteIdsOf(progress.value));
+  const wrongBookIdSet = computed(() => new Set(progress.value?.wrongQuestionIds ?? []));
   const selectedTypesSet = computed(() => new Set(selectedTypes.value));
   const displayKeysFor = (q: QuizQuestion) => optionKeys.value[q.id] ?? q.options.map((o) => o.key);
   const isFavorite = (qid: string) => favoriteIds.value.includes(qid);
+  const isInWrongBook = (qid: string) => wrongBookIdSet.value.has(qid);
 
   const matchedEntries = computed(() =>
     roundQuestions.value.map((q, i) => ({ q, i })).filter(({ q }) => matchesKeyword(q, keyword.value))
@@ -490,6 +492,42 @@ export function useQuizController(notify: NotifyFn) {
     }
   }
 
+  async function removeFromWrongBook(q: QuizQuestion): Promise<void> {
+    if (!detail.value) return;
+    const bankId = detail.value.meta.id;
+    try {
+      await quizBridge().clearQuizWrongBook(toIpcPlain({ bankId, questionId: q.id }));
+      if (detail.value?.meta.id !== bankId) return;
+      if (wrongOnlyActive.value) {
+        queue.value = queue.value.filter((id) => id !== q.id);
+        cursor.value = queue.value.length > 0 ? Math.min(cursor.value, queue.value.length - 1) : 0;
+        wrongDrill.markTouched(q.id);
+        persistSnapshot();
+      }
+      await refreshProgressOnly(bankId);
+      notify("已移出错题本");
+    } catch (err) {
+      notify(`移出错题失败：${errText(err)}`, true);
+    }
+  }
+
+  async function clearAllWrongBook(): Promise<void> {
+    if (!detail.value) return;
+    const count = progress.value?.wrongQuestionIds.length ?? 0;
+    if (count === 0) { notify("目前没有错题"); return; }
+    if (typeof window.confirm === "function" && !window.confirm(`确认清空本库全部 ${count} 道错题？（答题正确率与收藏会保留）`)) return;
+    const bankId = detail.value.meta.id;
+    try {
+      const res = await quizBridge().clearQuizWrongBook(toIpcPlain({ bankId }));
+      if (detail.value?.meta.id !== bankId) return;
+      await refreshProgressOnly(bankId);
+      if (wrongOnlyActive.value) await redrawRound(false);
+      notify(`已清空 ${res.cleared} 道错题`);
+    } catch (err) {
+      notify(`清空错题失败：${errText(err)}`, true);
+    }
+  }
+
   async function toggleFavorite(q: QuizQuestion): Promise<void> {
     if (!detail.value) return;
     const bankId = detail.value.meta.id;
@@ -677,8 +715,9 @@ export function useQuizController(notify: NotifyFn) {
     showSummary, roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
     init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
-    displayKeysFor, isFavorite, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
+    displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
+    removeFromWrongBook, clearAllWrongBook,
     saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
     nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
   };

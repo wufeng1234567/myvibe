@@ -32,7 +32,7 @@ import {
 } from "../schemas/index.js";
 import { writeFileAtomicSync } from "../utils/fsAtomic.js";
 import { cleanQuizText, normalizeQuizQuestionDrafts, gradeQuizResponse } from "./quizNormalize.js";
-import { buildQuizRound, type BuildQuizRoundOptions } from "./quizRound.js";
+import { buildQuizRound, isQuestionInWrongBook, type BuildQuizRoundOptions } from "./quizRound.js";
 
 const QUIZ_DIR = "quiz";
 const BANKS_FILE = "banks.json";
@@ -135,7 +135,7 @@ export function summarize(meta: QuizBankMeta, progress: Record<string, QuizProgr
     if (!rec || rec.attempts <= 0) continue;
     answered += 1;
     if (rec.lastCorrect === true) correct += 1;
-    else if (rec.lastCorrect === false) wrong += 1;
+    if (isQuestionInWrongBook(rec)) wrong += 1;
   }
   return {
     ...meta,
@@ -394,6 +394,8 @@ export function submitQuizAnswer(
   const progressAll = loadProgress(root);
   const bankProgress = progressAll[payload.bankId] ?? {};
   const prev = bankProgress[payload.questionId];
+  const wasInWrong = isQuestionInWrongBook(prev);
+  const nextInWrong = pendingAnswer ? prev?.inWrongBook : !grade.correct ? true : wasInWrong ? true : prev?.inWrongBook;
   const record: QuizProgressRecord = {
     questionId: payload.questionId,
     attempts: (prev?.attempts ?? 0) + (pendingAnswer ? 0 : 1),
@@ -402,6 +404,7 @@ export function submitQuizAnswer(
     lastAnsweredAt: new Date().toISOString(),
     lastResponse: grade.normalizedResponse.slice(0, 16),
     ...(prev?.favorite === true ? { favorite: true } : {}),
+    ...(typeof nextInWrong === "boolean" ? { inWrongBook: nextInWrong } : {}),
     ...(pendingAnswer
       ? {}
       : {
@@ -443,6 +446,7 @@ export function submitQuizShortAnswer(
   const progressAll = loadProgress(root);
   const bankProgress = progressAll[payload.bankId] ?? {};
   const prev = bankProgress[payload.questionId];
+  const keepWrong = isQuestionInWrongBook(prev) ? true : prev?.inWrongBook;
   const record: QuizProgressRecord = {
     questionId: payload.questionId,
     attempts: (prev?.attempts ?? 0) + 1,
@@ -451,6 +455,7 @@ export function submitQuizShortAnswer(
     lastAnsweredAt: new Date().toISOString(),
     lastResponse: [text].flatMap((s) => s.split("\n")).slice(0, 16).map((s) => s.slice(0, 500)),
     ...(prev?.favorite === true ? { favorite: true } : {}),
+    ...(typeof keepWrong === "boolean" ? { inWrongBook: keepWrong } : {}),
     lastOutcome: undefined
   };
   bankProgress[payload.questionId] = record;
@@ -550,7 +555,7 @@ export function getQuizProgressSummary(root: string, bankId: string): QuizBankPr
   if (!detail) return null;
   const progress = loadProgress(root)[bankId] ?? {};
   const wrongQuestionIds = detail.questions
-    .filter((q) => progress[q.id]?.lastCorrect === false)
+    .filter((q) => isQuestionInWrongBook(progress[q.id]))
     .map((q) => q.id);
   const favoriteQuestionIds = detail.questions
     .filter((q) => progress[q.id]?.favorite === true)

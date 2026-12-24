@@ -9,7 +9,16 @@
     </div>
     <div class="quiz-sheet-record">
       <div>题库累计：已刷 {{ progress?.answered ?? 0 }}/{{ totalBankCount }} · 未刷 {{ progress?.untouched ?? 0 }}</div>
-      <div>答对 {{ progress?.correct ?? 0 }} · 答错 {{ progress?.wrong ?? 0 }} · 收藏 {{ favoriteCount }}</div>
+      <div class="quiz-sheet-stats-row">
+        <span>答对 {{ progress?.correct ?? 0 }} · 答错 {{ progress?.wrong ?? 0 }} · 收藏 {{ favoriteCount }}</span>
+        <button
+          v-if="wrongOnlyActive && (progress?.wrong ?? 0) > 0"
+          type="button"
+          class="quiz-sheet-clear-wrong"
+          title="清空本库全部错题（保留答题记录与收藏）"
+          @click="emit('clear-wrong')"
+        >清空错题</button>
+      </div>
       <div>最近 {{ lastAnsweredText }}</div>
     </div>
     <div class="quiz-sheet-legend">
@@ -72,6 +81,7 @@ const hasUnanswered = computed(() =>
 const emit = defineEmits<{
   (e: "jump", index: number): void;
   (e: "next-unanswered"): void;
+  (e: "clear-wrong"): void;
 }>();
 
 function cellTitle(index: number, qid: string): string {

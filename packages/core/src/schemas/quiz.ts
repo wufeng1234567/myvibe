@@ -102,7 +102,9 @@ export const QuizProgressRecordSchema = z.object({
   /** 收藏星标（与作答进度分离；resetQuizProgress 保留该标记） */
   favorite: z.boolean().optional(),
   /** 主观题最近一次自评是否为正确（反复改评时用于校准 correctCount；重做提交时清除） */
-  selfAssessedCorrect: z.boolean().optional()
+  selfAssessedCorrect: z.boolean().optional(),
+  /** 是否保留在错题本中：答错自动置 true，重答对不自动移除，须手动移出错题/清空错题才会置 false */
+  inWrongBook: z.boolean().optional()
 });
 export type QuizProgressRecord = z.infer<typeof QuizProgressRecordSchema>;
 
@@ -220,6 +222,12 @@ export interface QuizFavoriteToggleResult {
   bankId: string;
   questionId: string;
   favorite: boolean;
+}
+
+/** 清空单个或全部错题的结果 */
+export interface QuizClearWrongResult {
+  cleared: number;
+  remaining: number;
 }
 
 /** 单题删除结果 */

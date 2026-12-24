@@ -301,6 +301,7 @@ export function createCoreIpcHandlers(
     [IPC_CHANNELS.QUIZ_TOGGLE_FAVORITE]: (payload) => core.toggleQuizFavorite(root, payload),
     [IPC_CHANNELS.QUIZ_GET_PROGRESS]: (bankId) => core.getQuizProgressSummary(root, bankId),
     [IPC_CHANNELS.QUIZ_RESET_PROGRESS]: (payload) => core.resetQuizProgress(root, payload || {}),
+    [IPC_CHANNELS.QUIZ_CLEAR_WRONG_BOOK]: (payload) => core.clearQuizWrongBook(root, payload),
     [IPC_CHANNELS.QUIZ_DELETE_BANK]: (bankId) => core.deleteQuizBank(root, bankId),
     [IPC_CHANNELS.QUIZ_GET_SETTINGS]: () => core.getQuizSettings(root),
     [IPC_CHANNELS.QUIZ_SAVE_SETTINGS]: (patch) => core.saveQuizSettings(root, patch || {}),

@@ -8,6 +8,7 @@ import type {
   QuizBankMeta,
   QuizBankProgressSummary,
   QuizBankSummary,
+  QuizClearWrongResult,
   QuizDeleteQuestionResult,
   QuizExportBankResult,
   QuizExportBatchPayload,
@@ -40,6 +41,7 @@ export const QUIZ_IPC_CHANNELS = {
   QUIZ_TOGGLE_FAVORITE: "quiz:toggleFavorite",
   QUIZ_GET_PROGRESS: "quiz:getProgress",
   QUIZ_RESET_PROGRESS: "quiz:resetProgress",
+  QUIZ_CLEAR_WRONG_BOOK: "quiz:clearWrongBook",
   QUIZ_DELETE_BANK: "quiz:deleteBank",
   QUIZ_GET_SETTINGS: "quiz:getSettings",
   QUIZ_SAVE_SETTINGS: "quiz:saveSettings",
@@ -129,6 +131,10 @@ export interface QuizIpcContract {
   [QUIZ_IPC_CHANNELS.QUIZ_RESET_PROGRESS]: {
     args: [payload: { bankId?: string; questionId?: string }];
     result: { reset: number };
+  };
+  [QUIZ_IPC_CHANNELS.QUIZ_CLEAR_WRONG_BOOK]: {
+    args: [payload: { bankId: string; questionId?: string }];
+    result: QuizClearWrongResult;
   };
   [QUIZ_IPC_CHANNELS.QUIZ_DELETE_BANK]: { args: [bankId: string]; result: { deleted: boolean } };
   [QUIZ_IPC_CHANNELS.QUIZ_GET_SETTINGS]: { args: []; result: QuizSettings };

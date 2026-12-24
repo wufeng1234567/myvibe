@@ -14,7 +14,7 @@ export {
   splitQuizOptionLine,
   stripQuizQuestionNumber
 } from "./quizNormalize.js";
-export { buildQuizRound, createQuizSeed, mulberry32, shuffleQuizArray } from "./quizRound.js";
+export { buildQuizRound, createQuizSeed, isQuestionInWrongBook, mulberry32, shuffleQuizArray } from "./quizRound.js";
 export type { BuildQuizRoundOptions } from "./quizRound.js";
 export {
   clearQuizSessionSnapshot,
@@ -40,6 +40,7 @@ export {
 export type { QuizImportBankPayload, StartQuizRoundPayload } from "./quizStore.js";
 export {
   appendQuizQuestions,
+  clearQuizWrongBook,
   deleteQuizQuestion,
   exportQuizBankJson,
   selfAssessQuizShortAnswer,

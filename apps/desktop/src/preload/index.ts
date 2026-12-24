@@ -411,6 +411,8 @@ const api = {
   getQuizProgress: (bankId: string) => invokeIpc(IPC_CHANNELS.QUIZ_GET_PROGRESS, bankId),
   resetQuizProgress: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_RESET_PROGRESS]["args"][0]) =>
     invokeIpc(IPC_CHANNELS.QUIZ_RESET_PROGRESS, payload),
+  clearQuizWrongBook: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_CLEAR_WRONG_BOOK]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_CLEAR_WRONG_BOOK, payload),
   deleteQuizBank: (bankId: string) => invokeIpc(IPC_CHANNELS.QUIZ_DELETE_BANK, bankId),
   getQuizSettings: () => invokeIpc(IPC_CHANNELS.QUIZ_GET_SETTINGS),
   saveQuizSettings: (patch: IpcContract[typeof IPC_CHANNELS.QUIZ_SAVE_SETTINGS]["args"][0]) =>

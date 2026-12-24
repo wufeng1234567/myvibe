@@ -9,6 +9,15 @@
         来源：{{ q.source || sourceFile }}
       </span>
       <button
+        v-if="inWrongBook"
+        type="button"
+        class="quiz-icon-btn quiz-remove-wrong-btn"
+        title="仅从错题本移除，保留答题记录"
+        @click="emit('remove-wrong', q)"
+      >
+        移出错题
+      </button>
+      <button
         type="button"
         class="quiz-icon-btn"
         :class="{ 'is-fav': favorite }"
@@ -198,6 +207,7 @@ const props = defineProps<{
   outcome?: QuizAnswerOutcome;
   shortSubmitted: boolean;
   favorite: boolean;
+  inWrongBook?: boolean;
   sourceFile: string;
   busy: boolean;
 }>();
@@ -213,6 +223,7 @@ const emit = defineEmits<{
   (e: "redo-question", q: QuizQuestion): void;
   (e: "next"): void;
   (e: "toggle-favorite", q: QuizQuestion): void;
+  (e: "remove-wrong", q: QuizQuestion): void;
   (e: "edit", q: QuizQuestion): void;
 }>();
 

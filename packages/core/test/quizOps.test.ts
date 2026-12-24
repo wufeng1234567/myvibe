@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   appendQuizQuestions,
   buildQuizRound,
+  clearQuizWrongBook,
   deleteQuizQuestion,
   exportQuizBankJson,
   getQuizBankDetail,
@@ -14,7 +15,10 @@ import {
   importQuizBank,
   listQuizBanks,
   saveQuizSessionSnapshot,
+  selfAssessQuizShortAnswer,
   submitQuizAnswer,
+  submitQuizShortAnswer,
+  toggleQuizFavorite,
   updateQuizBankMeta,
   updateQuizQuestion
 } from "../src/index.js";
@@ -186,5 +190,53 @@ describe("quiz ops: deleteQuizQuestion / exportQuizBankJson / allowMissingAnswer
     const detail = getQuizBankDetail(root, "meta-bank")!;
     const missingRound = buildQuizRound("meta-bank", detail.questions, { missingAnswerOnly: true, mode: "ordered" });
     assert.deepEqual(missingRound.questionIds, ["k2"]);
+  });
+
+  it("keeps answered-right mistakes in wrong book until explicitly cleared (single or all)", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "wb-bank",
+      name: "错题本持久化测试",
+      questions: [
+        { id: "w1", type: "single", stem: "题1", options: ["A. 1", "B. 2"], answer: "B" },
+        { id: "w2", type: "single", stem: "题2", options: ["A. 1", "B. 2"], answer: "A" },
+        { id: "w3", type: "short", tags: ["简答题"], stem: "主观题", answer: ["参考"] }
+      ]
+    });
+
+    submitQuizAnswer(root, { bankId: "wb-bank", questionId: "w1", response: ["A"] });
+    submitQuizAnswer(root, { bankId: "wb-bank", questionId: "w2", response: ["B"] });
+    toggleQuizFavorite(root, { bankId: "wb-bank", questionId: "w1", favorite: true });
+    submitQuizShortAnswer(root, { bankId: "wb-bank", questionId: "w3", response: "作答" });
+    selfAssessQuizShortAnswer(root, { bankId: "wb-bank", questionId: "w3", correct: false });
+    assert.deepEqual(getQuizProgressSummary(root, "wb-bank")!.wrongQuestionIds, ["w1", "w2", "w3"]);
+
+    // 重答对一次后，错题本仍须保留，绝不自动清空
+    submitQuizAnswer(root, { bankId: "wb-bank", questionId: "w1", response: ["B"] });
+    selfAssessQuizShortAnswer(root, { bankId: "wb-bank", questionId: "w3", correct: true });
+    const afterRetry = getQuizProgressSummary(root, "wb-bank")!;
+    assert.equal(afterRetry.records.w1.lastCorrect, true);
+    assert.equal(afterRetry.records.w3.lastCorrect, true);
+    assert.deepEqual(afterRetry.wrongQuestionIds, ["w1", "w2", "w3"]);
+    assert.equal(afterRetry.wrong, 3);
+
+    // 单个移出错题本：保留作答统计与收藏
+    const single = clearQuizWrongBook(root, { bankId: "wb-bank", questionId: "w1" });
+    assert.equal(single.cleared, 1);
+    assert.equal(single.remaining, 2);
+    const afterSingle = getQuizProgressSummary(root, "wb-bank")!;
+    assert.deepEqual(afterSingle.wrongQuestionIds, ["w2", "w3"]);
+    assert.equal(afterSingle.records.w1.attempts, 2);
+    assert.equal(afterSingle.records.w1.favorite, true);
+
+    // 全部清空错题本：保留所有作答记录与正确率
+    const all = clearQuizWrongBook(root, { bankId: "wb-bank" });
+    assert.equal(all.cleared, 2);
+    assert.equal(all.remaining, 0);
+    const afterAll = getQuizProgressSummary(root, "wb-bank")!;
+    assert.deepEqual(afterAll.wrongQuestionIds, []);
+    assert.equal(afterAll.wrong, 0);
+    assert.equal(afterAll.answered, 3);
+    assert.equal(afterAll.correct, 2);
   });
 });

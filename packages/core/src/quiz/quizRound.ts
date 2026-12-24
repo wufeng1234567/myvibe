@@ -46,7 +46,7 @@ export interface BuildQuizRoundOptions {
   mode?: "random" | "ordered";
   /** 本轮最多出多少题（缺省=全部） */
   limit?: number;
-  /** 只抽上次答错的题（依赖 progress.lastCorrect === false） */
+  /** 只抽错题本里的题（答错自动进入，重答对不自动移除，须手动移出） */
   wrongOnly?: boolean;
   /** 只抽指定题型（空数组/缺省=不限题型） */
   types?: QuizQuestionType[];
@@ -64,6 +64,13 @@ export interface BuildQuizRoundOptions {
   shuffleOptions?: boolean;
   /** 当前作答进度（wrongOnly 用） */
   progress?: Record<string, QuizProgressRecord>;
+}
+
+/** 判定某道题当前是否在错题本中（兼容无 inWrongBook 字段的旧记录） */
+export function isQuestionInWrongBook(rec: QuizProgressRecord | undefined): boolean {
+  if (!rec) return false;
+  if (typeof rec.inWrongBook === "boolean") return rec.inWrongBook;
+  return rec.lastCorrect === false;
 }
 
 /**
@@ -89,7 +96,7 @@ export function buildQuizRound(
 
   let pool = [...deduped].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   if (options.wrongOnly) {
-    pool = pool.filter((q) => options.progress?.[q.id]?.lastCorrect === false);
+    pool = pool.filter((q) => isQuestionInWrongBook(options.progress?.[q.id]));
   }
   const typeSet = new Set((options.types ?? []).filter(Boolean));
   if (typeSet.size > 0) pool = pool.filter((q) => typeSet.has(q.type));

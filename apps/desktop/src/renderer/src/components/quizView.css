@@ -99,6 +99,8 @@
 .quiz-icon-btn + .quiz-icon-btn { margin-left: 0; }
 .quiz-icon-btn:hover { color: var(--text-1); border-color: var(--border-strong); }
 .quiz-icon-btn.is-fav { color: var(--warn-text); border-color: var(--warn-border); background: var(--warn-bg); }
+.quiz-remove-wrong-btn { color: var(--danger-text); border-color: var(--danger-border); }
+.quiz-remove-wrong-btn:hover { color: var(--danger-text); background: var(--danger-bg); border-color: var(--danger-border); }
 .quiz-result-chip { border-radius: 4px; padding: 1px 7px; font-weight: 600; margin-left: 4px; }
 .quiz-result-chip.is-correct { background: var(--ok-bg); color: var(--ok-text); }
 .quiz-result-chip.is-wrong { background: var(--danger-bg); color: var(--danger-text); }
@@ -174,6 +176,9 @@
 .quiz-sheet-title { font-size: 14px; font-weight: 700; }
 .quiz-sheet-count, .quiz-sheet-record, .quiz-sheet-help { font-size: 11px; color: var(--text-2); }
 .quiz-sheet-record { line-height: 1.6; margin: 6px 0 2px; }
+.quiz-sheet-stats-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.quiz-sheet-clear-wrong { border: none; background: transparent; color: var(--danger-text); font-size: 11px; font-weight: 600; cursor: pointer; padding: 0 3px; border-radius: 3px; white-space: nowrap; }
+.quiz-sheet-clear-wrong:hover { background: var(--danger-bg); }
 .quiz-sheet-legend { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--text-2); margin: 8px 0; }
 .quiz-sheet-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 3px; }
 .quiz-sheet-dot.is-correct { background: var(--ok-bg); border: 1px solid var(--ok-text); }

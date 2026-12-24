@@ -11,6 +11,7 @@ import {
   QuizQuestionSchema,
   type QuizAnswerOutcome,
   type QuizBankMeta,
+  type QuizClearWrongResult,
   type QuizDeleteQuestionResult,
   type QuizExportBankResult,
   type QuizFavoriteToggleResult,
@@ -28,6 +29,7 @@ import {
   quizQuestionFingerprint,
   stripQuizQuestionNumber
 } from "./quizNormalize.js";
+import { isQuestionInWrongBook } from "./quizRound.js";
 import {
   clearQuizSessionSnapshot,
   getQuizAssetPath,
@@ -77,6 +79,7 @@ export function selfAssessQuizShortAnswer(
   else if (!wasCorrect && nowCorrect) correctCount += 1;
 
   const referenceAnswer = question.explanation || question.answer.join("\n");
+  const keepWrong = !nowCorrect ? true : isQuestionInWrongBook(prev) ? true : prev.inWrongBook;
   const record: QuizProgressRecord = {
     ...prev,
     questionId: payload.questionId,
@@ -86,6 +89,7 @@ export function selfAssessQuizShortAnswer(
     lastAnsweredAt: prev.lastAnsweredAt ?? new Date().toISOString(),
     lastResponse: prev.lastResponse,
     selfAssessedCorrect: nowCorrect,
+    ...(typeof keepWrong === "boolean" ? { inWrongBook: keepWrong } : {}),
     lastOutcome: {
       correct: nowCorrect,
       expected: [...question.answer],
@@ -463,4 +467,44 @@ export function updateQuizBankMeta(
   writeBankFile(root, meta, detail.questions);
   syncBankMeta(root, meta);
   return meta;
+}
+
+/**
+ * 显式移出单个或全部错题本条目（只将 inWrongBook 置 false，保留作答记录、正确率与收藏）。
+ */
+export function clearQuizWrongBook(
+  root: string,
+  payload: { bankId: string; questionId?: string }
+): QuizClearWrongResult {
+  const bankId = String(payload?.bankId ?? "");
+  if (!QUIZ_BANK_ID_RE.test(bankId)) throw new Error(`bankId 不合法：${bankId}`);
+  const detail = getQuizBankDetail(root, bankId);
+  if (!detail) throw new Error(`未找到题库：${bankId}`);
+
+  const progressAll = loadProgress(root);
+  const bankProgress = progressAll[bankId];
+  if (!bankProgress) return { cleared: 0, remaining: 0 };
+
+  let cleared = 0;
+  if (payload.questionId) {
+    const rec = bankProgress[payload.questionId];
+    if (rec && isQuestionInWrongBook(rec)) {
+      bankProgress[payload.questionId] = { ...rec, inWrongBook: false };
+      cleared = 1;
+    }
+  } else {
+    for (const [qid, rec] of Object.entries(bankProgress)) {
+      if (rec && isQuestionInWrongBook(rec)) {
+        bankProgress[qid] = { ...rec, inWrongBook: false };
+        cleared += 1;
+      }
+    }
+  }
+
+  if (cleared > 0) {
+    progressAll[bankId] = bankProgress;
+    saveProgress(root, progressAll);
+  }
+  const remaining = detail.questions.filter((q) => isQuestionInWrongBook(bankProgress[q.id])).length;
+  return { cleared, remaining };
 }
