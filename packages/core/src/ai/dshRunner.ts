@@ -347,6 +347,7 @@ export async function delegateToDsh(root: string, req: DelegateToDshRequest): Pr
   });
 
   const job: LiveDshJob = {
+    root,
     rootKey,
     snapshot,
     child: null,
@@ -359,6 +360,11 @@ export async function delegateToDsh(root: string, req: DelegateToDshRequest): Pr
     resolveDone
   };
   liveJobs.set(jobId, job);
+  try {
+    persistJobSnapshot(root, snapshot);
+  } catch {
+    // 初始运行态落盘失败不阻断子进程启动
+  }
   releaseSlot();
 
   let settled = false;

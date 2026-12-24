@@ -26,6 +26,7 @@ const MAX_THINKING_BLOCKS = 12;
 export const MAX_STDERR_TAIL_BYTES = 4096;
 
 export interface LiveDshJob {
+  root?: string;
   rootKey: string;
   snapshot: DshJobSnapshot;
   child: ChildProcess | null;
@@ -325,6 +326,16 @@ function accumulateUsage(
   return next;
 }
 
+export function formatToolResultPreview(result: unknown): string {
+  if (result === null || result === undefined) return "";
+  if (typeof result === "string") return result;
+  try {
+    return JSON.stringify(result);
+  } catch {
+    return String(result);
+  }
+}
+
 export function consumeNdjsonEvent(job: LiveDshJob, line: string): void {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -396,7 +407,7 @@ export function consumeNdjsonEvent(job: LiveDshJob, line: string): void {
     const target = snap.toolCalls?.find((item) => item.callId === callId);
     if (target) {
       target.status = String(ev.status || "completed");
-      target.resultPreview = redactCredentialPhrases(truncateText(String(ev.result || ""), 280));
+      target.resultPreview = redactCredentialPhrases(truncateText(formatToolResultPreview(ev.result), 280));
     }
     return;
   }
@@ -469,6 +480,13 @@ export function shutdownAllDshJobs(): void {
     if (job.snapshot.status === "running") {
       job.snapshot.status = "cancelled";
       job.snapshot.finishedAt = new Date().toISOString();
+      if (job.root) {
+        try {
+          persistJobSnapshot(job.root, job.snapshot);
+        } catch {
+          // 忽略进程退出时的持久化异常
+        }
+      }
       job.resolveDone(job.snapshot);
     }
   }
