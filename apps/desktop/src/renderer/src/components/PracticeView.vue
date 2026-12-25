@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="rootRef"
     class="practice-workbench"
     :class="{
       'is-stage-fullscreen': workspaceMode === 'problems' && editorFullscreen,
@@ -159,6 +160,7 @@
 import type { PracticeSourceRef } from "@myvibe/core";
 import { ref, watch } from "vue";
 import PaneResizer from "./common/PaneResizer.vue";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import PracticeEditorPane from "./practice/PracticeEditorPane.vue";
 import PracticeGenerateModal from "./practice/PracticeGenerateModal.vue";
 import PracticeGuidePane from "./practice/PracticeGuidePane.vue";
@@ -196,6 +198,33 @@ const {
   trySnippetInScratchpad, clearPendingSnippet, openProblemFromGuide,
   exportPitfallNote, handleProblemsGenerated, setEditorFontSize, updatePracticeSettings
 } = usePracticeController({ notify, onRefreshStatus: () => emit("refresh-status") });
+
+const rootRef = ref<HTMLElement | null>(null);
+const listScrollRef = ref<HTMLElement | null>(null);
+const problemScrollRef = ref<HTMLElement | null>(null);
+
+useScrollAnchor("practice:list", listScrollRef);
+useScrollAnchor(
+  () => `practice:detail:${selectedProblemId.value}:${detailTab.value}`,
+  problemScrollRef
+);
+
+function syncPracticeScrollEls(): void {
+  const root = rootRef.value;
+  const listEl = root?.querySelector<HTMLElement>(".practice-list-scroll") ?? null;
+  if (listScrollRef.value !== listEl) listScrollRef.value = listEl;
+  const detailEl = root?.querySelector<HTMLElement>(".practice-problem-scroll") ?? null;
+  if (problemScrollRef.value !== detailEl) problemScrollRef.value = detailEl;
+}
+
+watch(
+  [
+    rootRef, workspaceMode, editorFullscreen, listCollapsed, problemDrawerOpen,
+    selectedProblemId, detailTab, detailLoading
+  ],
+  syncPracticeScrollEls,
+  { flush: "post" }
+);
 
 function onOpenGenerate(): void {
   generateInitialSource.value = null;

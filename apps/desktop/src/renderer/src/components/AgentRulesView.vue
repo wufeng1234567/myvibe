@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="rootRef"
     class="split-pane"
     :class="{ 'has-detail': Boolean(activeMeta), 'is-immersive': immersive }"
   >
@@ -176,7 +177,8 @@
  * - 组合左侧列表栏、详情顶栏/快照与主舞台，保持外部 props / emits 契约稳定
  */
 import type { ProjectRuleFileKey } from "@myvibe/core";
-import { ref } from "vue";
+import { ref, watch } from "vue";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import AgentRuleDetailHeader from "./agents/AgentRuleDetailHeader.vue";
 import AgentRuleStage from "./agents/AgentRuleStage.vue";
 import AgentRulesListPane from "./agents/AgentRulesListPane.vue";
@@ -275,6 +277,32 @@ const {
   containsRepoWrap: (node) => listPaneRef.value?.containsRepoPopoverTarget(node) ?? false,
   containsHistoryWrap: (node) => detailHeaderRef.value?.containsHistoryTarget(node) ?? false
 });
+
+const rootRef = ref<HTMLElement | null>(null);
+const listScrollRef = ref<HTMLElement | null>(null);
+const detailScrollRef = ref<HTMLElement | null>(null);
+
+useScrollAnchor("agents:list", listScrollRef);
+useScrollAnchor(() => `agents:detail:${selectedId.value}`, detailScrollRef);
+
+function syncAgentScrollEls(): void {
+  const root = rootRef.value;
+  const listEl = root?.querySelector<HTMLElement>(".list-scroll") ?? null;
+  if (listScrollRef.value !== listEl) listScrollRef.value = listEl;
+  const detailEl = activeMeta.value
+    ? root?.querySelector<HTMLElement>(".detail-pane .detail-scroll") ?? null
+    : null;
+  if (detailScrollRef.value !== detailEl) detailScrollRef.value = detailEl;
+}
+
+watch(
+  [
+    rootRef, activeMeta, selectedId, scopeMode, selectedProjectFileKey,
+    viewMode, editing, detailLoading, diffOverlay
+  ],
+  syncAgentScrollEls,
+  { flush: "post" }
+);
 </script>
 
 <style scoped>

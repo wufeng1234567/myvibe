@@ -305,4 +305,102 @@ describe("desktop cross-restart UI session state", () => {
     const invalidTheme = sanitizeUiSessionState({ theme: "sepia" });
     assert.equal(invalidTheme.theme, undefined);
   });
+
+  it("sanitizes and merges scrollPositions, quiz, interview, and extra view filters", () => {
+    const tooManyScrolls: Record<string, number> = {};
+    for (let i = 0; i < 160; i++) tooManyScrolls[`notes:detail:n${i}`] = i + 1;
+    const sanitized = sanitizeUiSessionState({
+      scrollPositions: {
+        "quiz:main:b1:norm:waterfall": 642.8,
+        "zero:drop": 0,
+        "neg:drop": -12,
+        ["x".repeat(161)]: 100,
+        ...tooManyScrolls
+      },
+      vault: {
+        searchQuery: "  合同  ",
+        selectedFacets: { type: ["pdf"], empty: [] },
+        activePdfPage: 999999
+      },
+      notes: { query: " vue " },
+      bricks: { query: " button " },
+      practice: { judgeDrawerOpen: true },
+      agents: { query: " dsh ", repoFilterQuery: " myvibe " },
+      ai: { activeQuery: " flash ", configExpanded: true },
+      quiz: {
+        selectedBankId: "bank_1",
+        tagFilter: "网络",
+        keyword: "TCP",
+        untouchedOnly: true,
+        favoriteOnly: false,
+        missingAnswerOnly: true
+      },
+      interview: {
+        selectedId: "iv_1",
+        category: "fullstack_core",
+        difficulty: "hard",
+        statusFilter: "drilling",
+        selectedTags: ["缓存", 123],
+        query: "Redis",
+        listCollapsed: true,
+        reportOpen: false,
+        referenceOpen: true,
+        inProgressElapsedSeconds: 999999,
+        draftAnswers: {
+          iv_1: "我的草稿回答",
+          iv_empty: ""
+        }
+      }
+    });
+
+    assert.equal(sanitized.scrollPositions?.["quiz:main:b1:norm:waterfall"], 643);
+    assert.equal(sanitized.scrollPositions?.["zero:drop"], undefined);
+    assert.equal(sanitized.scrollPositions?.["neg:drop"], undefined);
+    assert.equal(Object.keys(sanitized.scrollPositions ?? {}).length, 150);
+    assert.equal(sanitized.vault?.searchQuery, "  合同  ");
+    assert.deepEqual(sanitized.vault?.selectedFacets, { type: ["pdf"] });
+    assert.equal(sanitized.vault?.activePdfPage, 50000);
+    assert.equal(sanitized.notes?.query, " vue ");
+    assert.equal(sanitized.bricks?.query, " button ");
+    assert.equal(sanitized.practice?.judgeDrawerOpen, true);
+    assert.equal(sanitized.agents?.query, " dsh ");
+    assert.equal(sanitized.agents?.repoFilterQuery, " myvibe ");
+    assert.equal(sanitized.ai?.activeQuery, " flash ");
+    assert.equal(sanitized.ai?.configExpanded, true);
+    assert.deepEqual(sanitized.quiz, {
+      selectedBankId: "bank_1",
+      tagFilter: "网络",
+      keyword: "TCP",
+      untouchedOnly: true,
+      favoriteOnly: false,
+      missingAnswerOnly: true
+    });
+    assert.deepEqual(sanitized.interview, {
+      selectedId: "iv_1",
+      category: "fullstack_core",
+      difficulty: "hard",
+      statusFilter: "drilling",
+      selectedTags: ["缓存"],
+      query: "Redis",
+      listCollapsed: true,
+      reportOpen: false,
+      referenceOpen: true,
+      inProgressElapsedSeconds: 86400,
+      draftAnswers: { iv_1: "我的草稿回答" }
+    });
+
+    let merged = mergeUiSessionState(createEmptyUiSessionState(), {
+      scrollPositions: { "notes:list": 120, "bricks:list": 240 },
+      interview: { selectedId: "iv_1", draftAnswers: { iv_1: "draft 1" } }
+    });
+    merged = mergeUiSessionState(merged, {
+      scrollPositions: { "notes:list": 0, "quiz:main:b1:norm:waterfall": 500 },
+      interview: { draftAnswers: {} }
+    });
+    assert.deepEqual(merged.scrollPositions, {
+      "bricks:list": 240,
+      "quiz:main:b1:norm:waterfall": 500
+    });
+    assert.equal(merged.interview?.draftAnswers, undefined);
+  });
 });

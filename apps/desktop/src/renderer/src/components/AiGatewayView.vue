@@ -1,5 +1,5 @@
 <template>
-  <div class="split-pane" :class="{ 'has-detail': Boolean(selectedModel) }">
+  <div ref="rootRef" class="split-pane" :class="{ 'has-detail': Boolean(selectedModel) }">
     <GatewayModelListPane
       v-model:modality-filter="modalityFilter"
       v-model:provider-filter="providerFilter"
@@ -147,7 +147,7 @@
           </div>
         </div>
 
-        <div class="detail-scroll">
+        <div ref="detailScrollRef" class="detail-scroll">
           <div class="prose-wrap gateway-detail-stack">
             <!-- 模型能力规格网格 -->
             <div class="gateway-spec-grid">
@@ -228,6 +228,7 @@ import {
   warmGatewayCatalog
 } from "../utils/workbenchSwrStore.js";
 import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import GatewayModelListPane from "./ai/GatewayModelListPane.vue";
 import GatewayPlayground from "./ai/GatewayPlayground.vue";
 import PaneResizer from "./common/PaneResizer.vue";
@@ -260,16 +261,16 @@ const personaReflectionModel = ref(getCachedPersonaOverview()?.config.reflection
 const effectivePersonaModelId = computed(
   () => personaReflectionModel.value || config.value.defaultTextModel
 );
-const configExpanded = ref(false);
-const savingConfig = ref(false);
-
 // SWR 首帧：切到「模型网关」直接用缓存目录绘制列表，后台再静默同步
 const savedAiState = getUiSessionState().ai;
+const configExpanded = ref(savedAiState?.configExpanded ?? false);
+const savingConfig = ref(false);
+
 const aiRestoredInitialSelection = ref(Boolean(props.focusModelId));
 
 const catalog = ref<GatewayCatalogResult | null>(getCachedGatewayCatalog());
 const loading = ref(catalog.value === null);
-const activeQuery = ref("");
+const activeQuery = ref(savedAiState?.activeQuery ?? "");
 const modalityFilter = ref<"all" | "multimodal" | "text_only">(savedAiState?.modalityFilter || "all");
 const providerFilter = ref(savedAiState?.providerFilter || "all");
 const selectedModelId = ref<string | null>(
@@ -281,6 +282,9 @@ watch([modalityFilter, providerFilter, selectedModelId], ([mod, prov, mid]) => {
   patchUiSessionState({
     ai: { modalityFilter: mod, providerFilter: prov, selectedModelId: mid }
   });
+});
+watch([activeQuery, configExpanded], ([aq, ce]) => {
+  patchUiSessionState({ ai: { activeQuery: aq, configExpanded: ce } });
 });
 const copiedId = ref("");
 let copyTimer: number | undefined;
@@ -305,6 +309,22 @@ const filteredModels = computed(() => {
 
 const selectedModel = computed(
   () => models.value.find((m) => m.id === selectedModelId.value) || null
+);
+
+const rootRef = ref<HTMLElement | null>(null);
+const listScrollRef = ref<HTMLElement | null>(null);
+const detailScrollRef = ref<HTMLElement | null>(null);
+
+useScrollAnchor("ai:list", listScrollRef);
+useScrollAnchor(() => `ai:detail:${selectedModelId.value}`, detailScrollRef);
+
+watch(
+  rootRef,
+  (root) => {
+    const el = root?.querySelector<HTMLElement>(".list-scroll") ?? null;
+    if (listScrollRef.value !== el) listScrollRef.value = el;
+  },
+  { flush: "post" }
 );
 
 function formatCapabilities(m: GatewayModelInfo): string {

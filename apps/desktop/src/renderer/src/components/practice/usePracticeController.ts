@@ -72,7 +72,7 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
   const judging = ref(false);
   const judgeResult = ref<PracticeJudgeResult | null>(null);
   const judgeModeTag = ref<"dryRun" | "submit">("dryRun");
-  const judgeDrawerOpen = ref(false);
+  const judgeDrawerOpen = ref<boolean>(saved?.judgeDrawerOpen ?? false);
   const timerRunning = ref(false);
   const elapsedSeconds = ref(0);
   const exportingPitfall = ref(false);
@@ -122,7 +122,8 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
         sourceType: sourceType.value, statusFilter: statusFilter.value, searchQuery: searchQuery.value,
         detailTab: detailTab.value, timerDurationMin: timerDurationMin.value, listCollapsed: listCollapsed.value,
         problemDrawerOpen: problemDrawerOpen.value, problemDrawerMode: problemDrawerMode.value,
-        editorFullscreen: editorFullscreen.value, workspaceMode: workspaceMode.value
+        editorFullscreen: editorFullscreen.value, judgeDrawerOpen: judgeDrawerOpen.value,
+        workspaceMode: workspaceMode.value
       }
     });
   }
@@ -130,7 +131,7 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
   watch(
     [selectedProblemId, category, difficulty, sourceType, statusFilter, searchQuery,
       detailTab, timerDurationMin, listCollapsed, problemDrawerOpen, problemDrawerMode,
-      editorFullscreen, workspaceMode],
+      editorFullscreen, judgeDrawerOpen, workspaceMode],
     persistSession
   );
 
@@ -314,7 +315,7 @@ export function usePracticeController(options: UsePracticeControllerOptions) {
         return false;
       }
 
-      if (res.problem.id !== detail.value?.problem.id) { pauseTimer(); resetJudgeOutcomeState(); }
+      if (detail.value && res.problem.id !== detail.value.problem.id) { pauseTimer(); resetJudgeOutcomeState(); }
 
       selectedProblemId.value = res.problem.id;
       clearDraftTimer(); dirtyDraft = false; draftProblemId = res.problem.id;

@@ -94,7 +94,7 @@ export function useAgentRulesController(
     savedAgentsState?.viewMode === "raw" ? "raw" : "rendered"
   );
   const filterMode = ref<AgentFilterMode>(savedAgentsState?.filterMode || "installed");
-  const query = ref("");
+  const query = ref(savedAgentsState?.query ?? "");
   const isComposing = ref(false);
   const immersive = ref(Boolean(savedAgentsState?.immersive));
   const scanning = ref(false);
@@ -157,6 +157,7 @@ export function useAgentRulesController(
     focusRepoFilter: hooks.focusRepoFilter,
     loadBackups: () => loadBackups()
   });
+  projectScope.repoFilterQuery.value = savedAgentsState?.repoFilterQuery ?? "";
 
   watch(
     [
@@ -166,9 +167,11 @@ export function useAgentRulesController(
       projectScope.selectedProjectFileKey,
       filterMode,
       viewMode,
-      immersive
+      immersive,
+      query,
+      projectScope.repoFilterQuery
     ],
-    ([scope, repo, agentId, fileKey, filter, vMode, imm]) => {
+    ([scope, repo, agentId, fileKey, filter, vMode, imm, q, repoQ]) => {
       patchUiSessionState({
         agents: {
           scopeMode: scope,
@@ -177,7 +180,9 @@ export function useAgentRulesController(
           selectedProjectFileKey: fileKey,
           filterMode: filter,
           viewMode: vMode,
-          immersive: imm
+          immersive: imm,
+          query: q,
+          repoFilterQuery: repoQ
         }
       });
     }

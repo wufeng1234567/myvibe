@@ -1,5 +1,5 @@
 <template>
-  <div class="persona-page">
+  <div ref="personaRootRef" class="persona-page">
     <PersonaToolbar
       :overview="overview"
       :ai-config="aiConfig"
@@ -133,6 +133,7 @@ import { runWithErrorToast } from "../utils/errorToast.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { openGlobalLightbox } from "../utils/lightboxBus.js";
 import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import {
   getCachedPersonaOverview,
   setCachedPersonaOverview,
@@ -177,6 +178,23 @@ const rightViewMode = ref<"rules" | "ai" | "markdown">(savedPersonaState?.rightV
 watch([leftTab, rightViewMode], ([lt, rvm]) => {
   patchUiSessionState({ persona: { leftTab: lt, rightViewMode: rvm } });
 });
+
+const personaRootRef = ref<HTMLElement | null>(null);
+const personaLeftBodyRef = ref<HTMLElement | null>(null);
+const personaRightBodyRef = ref<HTMLElement | null>(null);
+watch(
+  [personaRootRef, leftTab, rightViewMode],
+  ([root]) => {
+    const bodies = root ? root.querySelectorAll<HTMLElement>(".persona-pane-body") : [];
+    const left = bodies[0] ?? null;
+    const right = bodies[1] ?? null;
+    if (personaLeftBodyRef.value !== left) personaLeftBodyRef.value = left;
+    if (personaRightBodyRef.value !== right) personaRightBodyRef.value = right;
+  },
+  { flush: "post" }
+);
+useScrollAnchor(() => `persona:left:${leftTab.value}`, personaLeftBodyRef);
+useScrollAnchor(() => `persona:right:${rightViewMode.value}`, personaRightBodyRef);
 
 const obsRawEdit = ref(false);
 const profileMarkdownDraft = ref(initialOverview?.profileMarkdown ?? "");
