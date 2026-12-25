@@ -79,7 +79,7 @@
       </div>
     </div>
 
-    <div class="list-scroll" @contextmenu.prevent.self="openCtxRoot($event)">
+    <div ref="listScrollRef" class="list-scroll" @contextmenu.prevent.self="openCtxRoot($event)">
       <template v-if="loading && items.length === 0">
         <div
           v-for="n in 7"
@@ -258,6 +258,7 @@ import type { VaultTargetFolder } from "@myvibe/core";
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
+import { useScrollAnchor } from "../../utils/useScrollAnchor.js";
 import CollapsibleFolderSection from "../common/CollapsibleFolderSection.vue";
 import FacetFilterBar from "../common/FacetFilterBar.vue";
 import type { ActiveFacetValues, FacetScopeItem } from "../common/facetFilterTypes.js";
@@ -343,8 +344,14 @@ const newEntryRef = ref<HTMLElement | null>(null);
 const savedVaultPane = getUiSessionState().vault;
 const groupedView = ref(savedVaultPane?.groupedView ?? true);
 const activeScope = ref(savedVaultPane?.activeScope || "all");
-const selectedFacets = ref<ActiveFacetValues>({ format: [], folder: [] });
+const savedFacets = savedVaultPane?.selectedFacets;
+const selectedFacets = ref<ActiveFacetValues>({
+  format: Array.isArray(savedFacets?.format) ? [...savedFacets.format] : [],
+  folder: Array.isArray(savedFacets?.folder) ? [...savedFacets.folder] : []
+});
 const pinnedGroupExpanded = ref(savedVaultPane?.pinnedGroupExpanded ?? true);
+const listScrollRef = ref<HTMLElement | null>(null);
+useScrollAnchor("vault:list", listScrollRef);
 
 watch([groupedView, activeScope, pinnedGroupExpanded], ([grouped, scope, pinnedOpen]) => {
   patchUiSessionState({
@@ -355,6 +362,26 @@ watch([groupedView, activeScope, pinnedGroupExpanded], ([grouped, scope, pinnedO
     }
   });
 });
+
+watch(
+  selectedFacets,
+  (facets) => {
+    patchUiSessionState({
+      vault: {
+        selectedFacets: {
+          format: [...(facets.format || [])],
+          folder: [...(facets.folder || [])]
+        }
+      }
+    });
+  },
+  { deep: true }
+);
+
+watch(
+  () => props.searchQuery,
+  (q) => patchUiSessionState({ vault: { searchQuery: q } })
+);
 
 const isComposing = ref(false);
 let searchDebounce: number | undefined;
@@ -676,6 +703,10 @@ useActiveDomListeners(() => {
 
 onMounted(() => {
   void loadCreatedFolders();
+  const savedQuery = savedVaultPane?.searchQuery || "";
+  if (savedQuery && !props.searchQuery) {
+    emit("update:searchQuery", savedQuery);
+  }
 });
 
 // 切走（KeepAlive 失活）时收起 Teleport 到 body 的右键菜单与「添加」菜单，并重置拖拽态

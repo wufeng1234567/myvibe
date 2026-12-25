@@ -1,5 +1,5 @@
 <template>
-  <div class="export-scroll">
+  <div ref="exportScrollRef" class="export-scroll">
     <div class="export-page">
       <div v-if="!isElectron" class="dev-notice">
         <LineIcon name="alert" :size="14" />
@@ -143,6 +143,7 @@ import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatAssetKind, formatSecurityReason } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import DataRepoGitCard from "./export/DataRepoGitCard.vue";
 import DirCandidatePopover from "./export/DirCandidatePopover.vue";
 import { normalizeDirKey } from "./export/exportFormatters.js";
@@ -167,6 +168,8 @@ const emit = defineEmits<{
 }>();
 
 const notify = (msg: string, isError = false) => emit("notify", msg, isError);
+const exportScrollRef = ref<HTMLElement | null>(null);
+useScrollAnchor("export:main", exportScrollRef);
 
 const card1DirActions = [
   {

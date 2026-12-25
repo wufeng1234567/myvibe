@@ -267,11 +267,13 @@
  * - 内置全局联动的文内关键词查找（Ctrl+F）、Ctrl+S 保存，对 PDF 提供高亮原文分段直达
  */
 import type { GatewayModelInfo, VaultFileDetail } from "@myvibe/core";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { buildSearchRegex, extractSearchTerms } from "../../utils/highlight.js";
 import { formatFileSize } from "../../utils/i18nLabels.js";
 import { openGlobalLightbox, type LightboxImageItem } from "../../utils/lightboxBus.js";
+import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
+import { useScrollAnchor } from "../../utils/useScrollAnchor.js";
 import MarkdownImageBar from "../common/MarkdownImageBar.vue";
 import LineIcon from "../icons/LineIcon.vue";
 import VaultChunksViewer from "./VaultChunksViewer.vue";
@@ -327,6 +329,7 @@ const emit = defineEmits<{
 }>();
 
 const stageRootRef = ref<HTMLElement | null>(null);
+const savedVault = getUiSessionState().vault;
 const toolbarRef = ref<InstanceType<typeof VaultStageToolbar> | null>(null);
 
 const {
@@ -350,7 +353,7 @@ const {
 
 const viewMode = ref<"rich" | "source" | "chunks">("rich");
 const activeSheetIdx = ref(0);
-const activePdfPage = ref(1);
+const activePdfPage = ref(savedVault?.activePdfPage || 1);
 const visibleLineLimit = ref(INITIAL_LINE_LIMIT);
 
 const previewKind = computed(() => props.detail.preview?.kind || "fallback");
@@ -360,6 +363,31 @@ const showChunksStage = computed(
     (previewKind.value === "fallback" && props.detail.chunks.length > 0)
 );
 const isSvgAsset = computed(() => props.detail.asset.ext.toLowerCase() === ".svg");
+
+const previewScrollRef = ref<HTMLElement | null>(null);
+useScrollAnchor(
+  () => `vault:preview:${props.detail.asset?.id || ""}`,
+  previewScrollRef
+);
+
+/** 主预览/分段滚动容器随预览分支重建，挂载与切换后同步绑定实际滚动元素 */
+watch(
+  [stageRootRef, previewKind, viewMode, showChunksStage, () => props.detail.asset.id],
+  async () => {
+    await nextTick();
+    previewScrollRef.value =
+      stageRootRef.value?.querySelector<HTMLElement>(
+        ".chunk-scroll-box, .inline-preview-box, .code-viewer-box, .sheet-table-wrap"
+      ) || null;
+  },
+  { immediate: true }
+);
+
+watch(activePdfPage, (page) => {
+  if (previewKind.value === "pdf") {
+    patchUiSessionState({ vault: { activePdfPage: page } });
+  }
+});
 
 const canInlineEdit = computed(
   () => props.detail.asset.openMode === "inline_edit" && props.detail.asset.indexStatus !== "missing_source"
@@ -587,7 +615,15 @@ watch(
     visibleLineLimit.value = INITIAL_LINE_LIMIT;
     activeTocIdx.value = 0;
     localFindQuery.value = props.searchQuery || "";
-    activePdfPage.value = parsePageFromLocator(props.matchedLocator) || pdfHitPages.value[0]?.page || 1;
+    const restoredPdfPage =
+      previewKind.value === "pdf" && savedVault?.selectedId === nextId
+        ? savedVault?.activePdfPage
+        : undefined;
+    activePdfPage.value =
+      parsePageFromLocator(props.matchedLocator) || pdfHitPages.value[0]?.page || restoredPdfPage || 1;
+    if (previewKind.value === "pdf") {
+      patchUiSessionState({ vault: { activePdfPage: activePdfPage.value } });
+    }
     if (autoShowParsedChunks) {
       emit("load-chunk", 0);
     }

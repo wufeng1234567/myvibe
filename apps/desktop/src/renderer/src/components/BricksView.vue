@@ -1,5 +1,5 @@
 <template>
-  <div class="split-pane" :class="{ 'has-detail': Boolean(detail || creating) }">
+  <div ref="rootRef" class="split-pane" :class="{ 'has-detail': Boolean(detail || creating) }">
     <aside class="list-pane">
       <div class="list-toolbar">
         <div class="search-row">
@@ -38,7 +38,7 @@
         </div>
       </div>
 
-      <div class="list-scroll">
+      <div ref="listScrollRef" class="list-scroll">
         <template v-if="listLoading && bricks.length === 0">
           <div v-for="n in 5" :key="`sk-${n}`" class="item-card agent-skeleton-card" aria-hidden="true">
             <div class="card-top">
@@ -149,13 +149,14 @@ import type {
   NoteMeta,
   SensitiveWarning
 } from "@myvibe/core";
-import { computed, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatSecurityRule } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { getCachedBricks, recordRecentVisit, setCachedBricks } from "../utils/workbenchSwrStore.js";
 import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import BrickDetailPane from "./bricks/BrickDetailPane.vue";
 import BrickEditorPane from "./bricks/BrickEditorPane.vue";
 import {
@@ -185,7 +186,7 @@ const notify = (msg: string, isError = false) => emit("notify", msg, isError);
 const savedBricksState = getUiSessionState().bricks;
 let bricksSessionSettled = Boolean(props.focusTargetId || !savedBricksState?.selectedId);
 
-const query = ref("");
+const query = ref(savedBricksState?.query || "");
 const isComposing = ref(false);
 const category = ref(savedBricksState?.category || "");
 const knownCategories = ref<Array<{ key: string; label: string }>>([]);
@@ -210,6 +211,27 @@ const { ensureLoaded: ensureLocalReposLoaded } = useLocalGitRepos();
 let searchTimer: number | undefined;
 /** 详情请求序号：快速连点时仅最后一次请求的结果生效 */
 let selectSeq = 0;
+
+const rootRef = ref<HTMLElement | null>(null);
+const listScrollRef = ref<HTMLElement | null>(null);
+const detailScrollRef = ref<HTMLElement | null>(null);
+
+useScrollAnchor("bricks:list", listScrollRef);
+useScrollAnchor(
+  () => `bricks:detail:${selectedId.value || ""}:${viewFileTab.value}`,
+  detailScrollRef
+);
+
+/** 详情滚动容器在子组件内部，随新建/详情/对比分支重建时同步绑定实际滚动元素 */
+watch(
+  [rootRef, selectedId, detail, creating, originCompareOpen],
+  async () => {
+    await nextTick();
+    detailScrollRef.value =
+      rootRef.value?.querySelector<HTMLElement>(".detail-pane .detail-scroll") || null;
+  },
+  { immediate: true }
+);
 
 const referencingNotes = computed(() => {
   if (!detail.value) return [];
@@ -474,10 +496,10 @@ watch(
   { immediate: true }
 );
 
-watch([selectedId, category, viewFileTab], ([sid, cat, tab]) => {
+watch([selectedId, category, viewFileTab, query], ([sid, cat, tab, q]) => {
   if (!bricksSessionSettled) return;
   patchUiSessionState({
-    bricks: { selectedId: sid, category: cat, viewFileTab: tab }
+    bricks: { selectedId: sid, category: cat, viewFileTab: tab, query: q }
   });
 });
 

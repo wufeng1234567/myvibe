@@ -1,5 +1,5 @@
 <template>
-  <div class="split-pane" :class="{ 'has-detail': Boolean(detail || editing) }">
+  <div ref="rootRef" class="split-pane" :class="{ 'has-detail': Boolean(detail || editing) }">
     <NotesListPane
       v-model:query="query"
       v-model:topic="topic"
@@ -85,13 +85,14 @@
  */
 import type { DiscoveredGitRepo, NoteMeta, SensitiveWarning } from "@myvibe/core";
 import { normalizeNoteProjects } from "@myvibe/core/browser";
-import { computed, onActivated, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from "vue";
 import type { NotesGroupMode } from "../../../shared/uiSessionState.js";
 import { useActiveDomListeners } from "../composables/useActiveDomListeners.js";
 import { runWithErrorToast } from "../utils/errorToast.js";
 import { formatNoteTopic, formatSecurityRule } from "../utils/i18nLabels.js";
 import { toIpcPlain } from "../utils/ipcPlain.js";
 import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import { getCachedNotes, recordRecentVisit, setCachedNotes } from "../utils/workbenchSwrStore.js";
 import type { ActiveFacetValues } from "./common/facetFilterTypes.js";
 import PaneResizer from "./common/PaneResizer.vue";
@@ -130,7 +131,7 @@ const savedNotesState = getUiSessionState().notes;
 let notesSessionSettled = Boolean(props.focusTargetId || props.draftSeed || !savedNotesState?.selectedId);
 
 // ───────── 列表与筛选状态（以 v-model 交给 NotesListPane） ─────────
-const query = ref("");
+const query = ref(savedNotesState?.query || "");
 const topic = ref<string>(savedNotesState?.topic || "");
 const groupMode = ref<NotesGroupMode>(savedNotesState?.groupMode || "domain");
 const selectedFacets = ref<ActiveFacetValues>(restoreFacets(savedNotesState?.facets));
@@ -147,6 +148,26 @@ const editing = ref(false);
 const pendingWarnings = ref<SensitiveWarning[]>([]);
 const localRepos = ref<DiscoveredGitRepo[]>([]);
 const repoNames = computed(() => localRepos.value.map((r) => r.name));
+
+const rootRef = ref<HTMLElement | null>(null);
+const listScrollRef = ref<HTMLElement | null>(null);
+const detailScrollRef = ref<HTMLElement | null>(null);
+
+useScrollAnchor("notes:list", listScrollRef);
+useScrollAnchor(() => `notes:detail:${selectedId.value || ""}`, detailScrollRef);
+
+/** 列表与详情滚动容器在子组件内部，随详情/编辑切换重建时同步绑定实际滚动元素 */
+watch(
+  [rootRef, selectedId, detail, editing],
+  async () => {
+    await nextTick();
+    listScrollRef.value =
+      rootRef.value?.querySelector<HTMLElement>(".list-pane .list-scroll") || null;
+    detailScrollRef.value =
+      rootRef.value?.querySelector<HTMLElement>(".detail-pane .detail-scroll") || null;
+  },
+  { immediate: true }
+);
 
 const editorMode = ref<NoteEditorMode>(savedNotesState?.editorMode || "split");
 watch(editorMode, (mode) => patchUiSessionState({ notes: { editorMode: mode } }));
@@ -361,14 +382,15 @@ onMounted(async () => {
 
 /** 选中项与筛选/分组状态写入 uiSessionState（会话恢复结算后才开始写） */
 watch(
-  [selectedId, topic, groupMode, selectedFacets, expandedGroups],
-  ([sid, top, gMode, facets, expanded]) => {
+  [selectedId, topic, groupMode, selectedFacets, expandedGroups, query],
+  ([sid, top, gMode, facets, expanded, q]) => {
     if (!notesSessionSettled) return;
     patchUiSessionState({
       notes: {
         selectedId: sid,
         topic: top,
         groupMode: gMode,
+        query: q,
         facets: {
           domain: [...(facets.domain || [])],
           project: [...(facets.project || [])],
