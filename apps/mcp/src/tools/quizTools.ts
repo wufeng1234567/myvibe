@@ -201,7 +201,7 @@ export function registerQuizTools(server: McpServer, root: string): void {
     {
       title: "Get Quiz Drill Progress",
       description:
-        "Read drill progress: all banks summary when bankId is omitted; otherwise that bank's summary plus wrongQuestionIds (last attempt was wrong).",
+        "Read drill progress: all banks summary when bankId is omitted; otherwise that bank's summary plus wrongQuestionIds (persistent wrong book: added on wrong answer, stays until explicitly cleared in the desktop UI — re-answering correctly does not auto-remove it).",
       inputSchema: {
         bankId: z.string().optional()
       }

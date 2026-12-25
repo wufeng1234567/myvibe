@@ -126,7 +126,11 @@ export function readBankQuestions(root: string, bankId: string): QuizQuestion[] 
   return out.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 
-export function summarize(meta: QuizBankMeta, progress: Record<string, QuizProgressRecord>): QuizBankSummary {
+export function summarize(
+  meta: QuizBankMeta,
+  progress: Record<string, QuizProgressRecord>,
+  activeQuestionIds?: ReadonlySet<string>
+): QuizBankSummary {
   let answered = 0;
   let correct = 0;
   let wrong = 0;
@@ -135,7 +139,7 @@ export function summarize(meta: QuizBankMeta, progress: Record<string, QuizProgr
     if (!rec || rec.attempts <= 0) continue;
     answered += 1;
     if (rec.lastCorrect === true) correct += 1;
-    if (isQuestionInWrongBook(rec)) wrong += 1;
+    if ((!activeQuestionIds || activeQuestionIds.has(qid)) && isQuestionInWrongBook(rec)) wrong += 1;
   }
   return {
     ...meta,
@@ -147,11 +151,24 @@ export function summarize(meta: QuizBankMeta, progress: Record<string, QuizProgr
   };
 }
 
+/** 轻量读取题库当前有效题号集合（排除已删除题目的孤儿错题计数） */
+function readBankQuestionIds(root: string, bankId: string): Set<string> {
+  const raw = safeReadJson<{ questions?: unknown }>(bankFilePath(root, bankId), {});
+  const list = Array.isArray(raw.questions) ? raw.questions : [];
+  const ids = new Set<string>();
+  for (const item of list) {
+    if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
+      ids.add((item as { id: string }).id);
+    }
+  }
+  return ids;
+}
+
 /** 列出全部题库（含进度摘要），按 updatedAt 倒序 */
 export function listQuizBanks(root: string): QuizBankSummary[] {
   const progress = loadProgress(root);
   return readBankIndex(root)
-    .map((meta) => summarize(meta, progress[meta.id] ?? {}))
+    .map((meta) => summarize(meta, progress[meta.id] ?? {}, readBankQuestionIds(root, meta.id)))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
@@ -345,7 +362,7 @@ export function importQuizBank(root: string, payload: QuizImportBankPayload): Qu
   }
   const progress = loadProgress(root)[bankId] ?? {};
   return {
-    bank: summarize(meta, progress),
+    bank: summarize(meta, progress, new Set(questions.map((q) => q.id))),
     imported: questions.length,
     dropped: normalized.dropped,
     duplicates: normalized.duplicates,
@@ -395,7 +412,13 @@ export function submitQuizAnswer(
   const bankProgress = progressAll[payload.bankId] ?? {};
   const prev = bankProgress[payload.questionId];
   const wasInWrong = isQuestionInWrongBook(prev);
-  const nextInWrong = pendingAnswer ? prev?.inWrongBook : !grade.correct ? true : wasInWrong ? true : prev?.inWrongBook;
+  const nextInWrong = pendingAnswer
+    ? prev?.inWrongBook ?? (prev?.lastCorrect === false ? true : undefined)
+    : !grade.correct
+      ? true
+      : wasInWrong
+        ? true
+        : prev?.inWrongBook;
   const record: QuizProgressRecord = {
     questionId: payload.questionId,
     attempts: (prev?.attempts ?? 0) + (pendingAnswer ? 0 : 1),
@@ -549,7 +572,7 @@ export function resetQuizProgress(
   return { reset: count };
 }
 
-/** 单题库进度摘要 + 错题 id 列表（错题 = 最近一次答错） */
+/** 单题库进度摘要 + 错题 id 列表（错题 = 持久化 inWrongBook 标记，答对不自动移除） */
 export function getQuizProgressSummary(root: string, bankId: string): QuizBankProgressSummary | null {
   const detail = getQuizBankDetail(root, bankId);
   if (!detail) return null;
@@ -561,7 +584,7 @@ export function getQuizProgressSummary(root: string, bankId: string): QuizBankPr
     .filter((q) => progress[q.id]?.favorite === true)
     .map((q) => q.id);
   return {
-    ...summarize(detail.meta, progress),
+    ...summarize(detail.meta, progress, new Set(detail.questions.map((q) => q.id))),
     wrongQuestionIds,
     favoriteQuestionIds,
     records: progress

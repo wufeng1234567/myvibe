@@ -10,6 +10,7 @@ import {
   deleteQuizQuestion,
   exportQuizBankJson,
   getQuizBankDetail,
+  getQuizDir,
   getQuizProgressSummary,
   getQuizSessionSnapshot,
   importQuizBank,
@@ -238,5 +239,125 @@ describe("quiz ops: deleteQuizQuestion / exportQuizBankJson / allowMissingAnswer
     assert.equal(afterAll.wrong, 0);
     assert.equal(afterAll.answered, 3);
     assert.equal(afterAll.correct, 2);
+  });
+
+  it("preserves inWrongBook when a legacy wrong record is submitted as pendingAnswer", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "legacy-bank",
+      name: "旧记录兼容测试",
+      allowMissingAnswer: true,
+      questions: [{ id: "m1", type: "single", stem: "无答案题", options: ["A. 1", "B. 2"] }]
+    });
+    // 模拟旧版本记录：lastCorrect=false 且无 inWrongBook 字段
+    fs.writeFileSync(
+      path.join(getQuizDir(root), "progress.json"),
+      JSON.stringify({
+        version: 1,
+        banks: {
+          "legacy-bank": {
+            m1: { questionId: "m1", attempts: 1, correctCount: 0, lastCorrect: false }
+          }
+        }
+      }),
+      "utf8"
+    );
+    assert.deepEqual(getQuizProgressSummary(root, "legacy-bank")!.wrongQuestionIds, ["m1"]);
+
+    const pending = submitQuizAnswer(root, { bankId: "legacy-bank", questionId: "m1", response: ["A"] });
+    assert.equal(pending.pendingAnswer, true);
+    assert.equal(pending.progress.lastCorrect, null);
+    assert.equal(pending.progress.inWrongBook, true);
+    const summary = getQuizProgressSummary(root, "legacy-bank")!;
+    assert.equal(summary.wrong, 1);
+    assert.deepEqual(summary.wrongQuestionIds, ["m1"]);
+
+    const cleared = clearQuizWrongBook(root, { bankId: "legacy-bank", questionId: "m1" });
+    assert.equal(cleared.cleared, 1);
+    assert.equal(cleared.remaining, 0);
+    assert.equal(getQuizProgressSummary(root, "legacy-bank")!.wrong, 0);
+  });
+
+  it("counts active wrong entries only and clears orphan deleted questionIds to wrong===0", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "orphan-bank",
+      name: "孤儿进度测试",
+      questions: [{ id: "q1", type: "single", stem: "题1", options: ["A. 1", "B. 2"], answer: "B" }]
+    });
+    submitQuizAnswer(root, { bankId: "orphan-bank", questionId: "q1", response: ["A"] });
+
+    const progressFile = path.join(getQuizDir(root), "progress.json");
+    const data = JSON.parse(fs.readFileSync(progressFile, "utf8")) as {
+      version: number;
+      banks: Record<string, Record<string, unknown>>;
+    };
+    data.banks["orphan-bank"]["q-deleted"] = {
+      questionId: "q-deleted",
+      attempts: 2,
+      correctCount: 0,
+      lastCorrect: false,
+      favorite: true,
+      inWrongBook: true
+    };
+    data.banks["orphan-bank"]["q-legacy"] = {
+      questionId: "q-legacy",
+      attempts: 1,
+      correctCount: 0,
+      lastCorrect: false
+    };
+    fs.writeFileSync(progressFile, JSON.stringify(data), "utf8");
+
+    // summarize 只统计活跃题目的错题数，与 wrongQuestionIds / clearQuizWrongBook 对齐
+    const before = getQuizProgressSummary(root, "orphan-bank")!;
+    assert.equal(before.wrong, 1);
+    assert.deepEqual(before.wrongQuestionIds, ["q1"]);
+    assert.equal(listQuizBanks(root).find((b) => b.id === "orphan-bank")!.wrong, 1);
+
+    const single = clearQuizWrongBook(root, { bankId: "orphan-bank", questionId: " q-deleted " });
+    assert.equal(single.cleared, 1);
+    assert.equal(single.remaining, 1);
+    const afterSingle = getQuizProgressSummary(root, "orphan-bank")!;
+    assert.equal(afterSingle.wrong, 1);
+    assert.equal((afterSingle.records["q-deleted"] as { inWrongBook?: boolean }).inWrongBook, false);
+    assert.equal(afterSingle.records["q-deleted"].favorite, true);
+
+    const all = clearQuizWrongBook(root, { bankId: "orphan-bank" });
+    assert.equal(all.cleared, 2);
+    assert.equal(all.remaining, 0);
+    const afterAll = getQuizProgressSummary(root, "orphan-bank")!;
+    assert.equal(afterAll.wrong, 0);
+    assert.deepEqual(afterAll.wrongQuestionIds, []);
+    assert.equal(listQuizBanks(root).find((b) => b.id === "orphan-bank")!.wrong, 0);
+    assert.equal(afterAll.records["q-deleted"].attempts, 2);
+    assert.equal(afterAll.records["q-legacy"].inWrongBook, false);
+    assert.equal(afterAll.records["q1"].attempts, 1);
+  });
+
+  it("validates questionId in clearQuizWrongBook and rejects empty/blank/non-string values", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "valid-bank",
+      name: "参数校验测试",
+      questions: [{ id: "v1", type: "single", stem: "题1", options: ["A. 1", "B. 2"], answer: "B" }]
+    });
+    submitQuizAnswer(root, { bankId: "valid-bank", questionId: "v1", response: ["A"] });
+
+    assert.throws(() => clearQuizWrongBook(root, { bankId: "valid-bank", questionId: "" }), /questionId/);
+    assert.throws(() => clearQuizWrongBook(root, { bankId: "valid-bank", questionId: "   " }), /questionId/);
+    assert.throws(
+      () => clearQuizWrongBook(root, { bankId: "valid-bank", questionId: 123 as unknown as string }),
+      /questionId/
+    );
+    assert.throws(
+      () => clearQuizWrongBook(root, { bankId: "valid-bank", questionId: null as unknown as string }),
+      /questionId/
+    );
+    // 空字符串不得退化为“清空全部”
+    assert.equal(getQuizProgressSummary(root, "valid-bank")!.wrong, 1);
+
+    const ok = clearQuizWrongBook(root, { bankId: "valid-bank", questionId: " v1 " });
+    assert.equal(ok.cleared, 1);
+    assert.equal(ok.remaining, 0);
   });
 });

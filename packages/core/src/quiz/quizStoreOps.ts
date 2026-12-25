@@ -241,7 +241,7 @@ export function appendQuizQuestions(
 
   const progress = loadProgress(root)[bankId] ?? {};
   return {
-    bank: summarize(meta, progress),
+    bank: summarize(meta, progress, new Set(questions.map((q) => q.id))),
     imported: appended.length,
     dropped: normalized.dropped,
     duplicates,
@@ -481,15 +481,21 @@ export function clearQuizWrongBook(
   const detail = getQuizBankDetail(root, bankId);
   if (!detail) throw new Error(`未找到题库：${bankId}`);
 
+  const rawQuestionId = payload?.questionId;
+  if (rawQuestionId !== undefined && (typeof rawQuestionId !== "string" || !rawQuestionId.trim())) {
+    throw new Error("questionId 必须是非空字符串");
+  }
+  const questionId = typeof rawQuestionId === "string" ? rawQuestionId.trim() : undefined;
+
   const progressAll = loadProgress(root);
   const bankProgress = progressAll[bankId];
   if (!bankProgress) return { cleared: 0, remaining: 0 };
 
   let cleared = 0;
-  if (payload.questionId) {
-    const rec = bankProgress[payload.questionId];
+  if (questionId !== undefined) {
+    const rec = bankProgress[questionId];
     if (rec && isQuestionInWrongBook(rec)) {
-      bankProgress[payload.questionId] = { ...rec, inWrongBook: false };
+      bankProgress[questionId] = { ...rec, inWrongBook: false };
       cleared = 1;
     }
   } else {
