@@ -81,6 +81,16 @@ function mergeClientUiState(
     else delete next.paneWidths;
   }
 
+  if (patch.scrollPositions) {
+    const mergedScrolls: Record<string, number> = { ...(next.scrollPositions || {}) };
+    for (const [k, v] of Object.entries(patch.scrollPositions)) {
+      if (v === null || v === 0) delete mergedScrolls[k];
+      else if (typeof v === "number" && Number.isFinite(v) && v > 0) mergedScrolls[k] = Math.round(v);
+    }
+    if (Object.keys(mergedScrolls).length > 0) next.scrollPositions = mergedScrolls;
+    else delete next.scrollPositions;
+  }
+
   const vault = mergeClientSection(next.vault as Record<string, unknown> | undefined, patch.vault);
   if (vault) next.vault = vault;
   const bricks = mergeClientSection(next.bricks as Record<string, unknown> | undefined, patch.bricks);
@@ -89,6 +99,10 @@ function mergeClientUiState(
   if (notes) next.notes = notes;
   const practice = mergeClientSection(next.practice as Record<string, unknown> | undefined, patch.practice);
   if (practice) next.practice = practice;
+  const quiz = mergeClientSection(next.quiz as Record<string, unknown> | undefined, patch.quiz);
+  if (quiz) next.quiz = quiz;
+  const interview = mergeClientSection(next.interview as Record<string, unknown> | undefined, patch.interview);
+  if (interview) next.interview = interview;
   const persona = mergeClientSection(next.persona as Record<string, unknown> | undefined, patch.persona);
   if (persona) next.persona = persona;
   const agents = mergeClientSection(next.agents as Record<string, unknown> | undefined, patch.agents);
@@ -118,8 +132,13 @@ function mergePatchQueue(
 
   if (incoming.vault) next.vault = { ...(prev.vault || {}), ...incoming.vault };
   if (incoming.bricks) next.bricks = { ...(prev.bricks || {}), ...incoming.bricks };
+  if (incoming.scrollPositions) {
+    next.scrollPositions = { ...(prev.scrollPositions || {}), ...incoming.scrollPositions };
+  }
   if (incoming.notes) next.notes = { ...(prev.notes || {}), ...incoming.notes };
   if (incoming.practice) next.practice = { ...(prev.practice || {}), ...incoming.practice };
+  if (incoming.quiz) next.quiz = { ...(prev.quiz || {}), ...incoming.quiz };
+  if (incoming.interview) next.interview = { ...(prev.interview || {}), ...incoming.interview };
   if (incoming.persona) next.persona = { ...(prev.persona || {}), ...incoming.persona };
   if (incoming.agents) next.agents = { ...(prev.agents || {}), ...incoming.agents };
   if (incoming.ai) next.ai = { ...(prev.ai || {}), ...incoming.ai };

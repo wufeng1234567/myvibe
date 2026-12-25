@@ -150,6 +150,35 @@ export const QuizSessionSnapshotSchema = z.object({
   examSubmitted: z.boolean().optional(),
   /** 当前轮次是否为错题专练（重启后保留错题专练状态与答题卡语义） */
   wrongOnly: z.boolean().optional(),
+  /** 错题专练前的正常轮次暂存快照（刷新后点退出错题专练仍能回到原正常题位） */
+  savedNormalRound: z
+    .object({
+      bankId: z.string(),
+      queue: z.array(z.string()).default([]),
+      optionKeys: z.record(z.string(), z.array(z.string())).default({}),
+      cursor: z.number().int().min(0).default(0),
+      answers: z.record(z.string(), z.array(z.string())).default({}),
+      fillAnswers: z.record(z.string(), z.string()).default({}),
+      outcomes: z.record(z.string(), QuizSessionOutcomeSchema).default({}),
+      shortSubmittedIds: z.array(z.string()).default([]),
+      roundSeed: z.number().int().default(0)
+    })
+    .nullable()
+    .optional(),
+  /** 本次错题专练中作答/重做/移出过的题目 id（用于退出时同步回正常轮次） */
+  touchedIds: z.array(z.string()).optional(),
+  /** 瀑布流滚动条位置（px） */
+  waterfallScrollTop: z.number().int().min(0).optional(),
+  /** 本库筛选条件现场 */
+  filters: z
+    .object({
+      tagFilter: z.string().optional(),
+      keyword: z.string().optional(),
+      untouchedOnly: z.boolean().optional(),
+      favoriteOnly: z.boolean().optional(),
+      missingAnswerOnly: z.boolean().optional()
+    })
+    .optional(),
   cursor: z.number().int().min(0).default(0),
   seed: z.number().int().default(0),
   mode: z.enum(["random", "ordered"]).default("random"),

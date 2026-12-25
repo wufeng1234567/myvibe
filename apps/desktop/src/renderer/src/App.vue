@@ -23,8 +23,8 @@
     <div class="app-shell">
       <main class="main-area">
         <section class="workspace-body" @click="bindMarkdownImageLightbox">
-          <!-- 9 个主页面常驻缓存：切页保留滚动/筛选/编辑态，跳转仍经 props 的 seq 驱动 -->
-          <KeepAlive :max="9">
+          <!-- 10 个主页面常驻缓存：切页保留滚动/筛选/编辑态，跳转仍经 props 的 seq 驱动 -->
+          <KeepAlive :max="12">
             <VaultView
               v-if="activeTab === 'vault'"
               key="vault"

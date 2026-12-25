@@ -47,12 +47,16 @@ export interface VaultUiSessionState {
   pinnedGroupExpanded?: boolean;
   expandedGroupKeys?: string[];
   quickNoteModel?: string;
+  searchQuery?: string;
+  selectedFacets?: Record<string, string[]>;
+  activePdfPage?: number;
 }
 
 export interface BricksUiSessionState {
   selectedId?: string | null;
   category?: string;
   viewFileTab?: string;
+  query?: string;
 }
 
 export type NotesGroupMode = "domain" | "project" | "flat";
@@ -64,6 +68,7 @@ export interface NotesUiSessionState {
   groupMode?: NotesGroupMode;
   expandedGroups?: string[];
   facets?: Record<string, string[]>;
+  query?: string;
 }
 
 export interface PersonaUiSessionState {
@@ -79,12 +84,39 @@ export interface AgentsUiSessionState {
   filterMode?: "installed" | "configured" | "synced" | "all";
   viewMode?: "rendered" | "raw";
   immersive?: boolean;
+  query?: string;
+  repoFilterQuery?: string;
 }
 
 export interface AiUiSessionState {
   modalityFilter?: "all" | "multimodal" | "text_only";
   providerFilter?: string;
   selectedModelId?: string | null;
+  activeQuery?: string;
+  configExpanded?: boolean;
+}
+
+export interface QuizUiSessionState {
+  selectedBankId?: string | null;
+  tagFilter?: string;
+  keyword?: string;
+  untouchedOnly?: boolean;
+  favoriteOnly?: boolean;
+  missingAnswerOnly?: boolean;
+}
+
+export interface InterviewUiSessionState {
+  selectedId?: string | null;
+  category?: string;
+  difficulty?: string;
+  statusFilter?: string;
+  selectedTags?: string[];
+  query?: string;
+  listCollapsed?: boolean;
+  reportOpen?: boolean;
+  referenceOpen?: boolean;
+  draftAnswers?: Record<string, string>;
+  inProgressElapsedSeconds?: number;
 }
 
 export interface PracticeUiSessionState {
@@ -100,6 +132,7 @@ export interface PracticeUiSessionState {
   problemDrawerOpen?: boolean;
   problemDrawerMode?: "floating" | "docked";
   editorFullscreen?: boolean;
+  judgeDrawerOpen?: boolean;
   lastGenDifficulty?: "easy" | "medium" | "hard";
   lastGenCount?: number;
   lastGenModel?: string;
@@ -114,10 +147,13 @@ export interface DesktopUiSessionState {
   sidebarCollapsed?: boolean;
   sidebarWidth?: number;
   paneWidths?: Record<string, number>;
+  scrollPositions?: Record<string, number>;
   vault?: VaultUiSessionState;
   bricks?: BricksUiSessionState;
   notes?: NotesUiSessionState;
   practice?: PracticeUiSessionState;
+  quiz?: QuizUiSessionState;
+  interview?: InterviewUiSessionState;
   persona?: PersonaUiSessionState;
   agents?: AgentsUiSessionState;
   ai?: AiUiSessionState;
@@ -131,10 +167,13 @@ export interface DesktopUiSessionPatch {
   sidebarWidth?: number | null;
   paneWidths?: Record<string, number | null>;
   clearPaneWidths?: boolean;
+  scrollPositions?: Record<string, number | null>;
   vault?: Partial<VaultUiSessionState>;
   bricks?: Partial<BricksUiSessionState>;
   notes?: Partial<NotesUiSessionState>;
   practice?: Partial<PracticeUiSessionState>;
+  quiz?: Partial<QuizUiSessionState>;
+  interview?: Partial<InterviewUiSessionState>;
   persona?: Partial<PersonaUiSessionState>;
   agents?: Partial<AgentsUiSessionState>;
   ai?: Partial<AiUiSessionState>;
@@ -244,7 +283,33 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (expanded !== undefined) vaultOut.expandedGroupKeys = expanded;
     const quickNoteModel = cleanStr(v.quickNoteModel, 160);
     if (quickNoteModel !== undefined) vaultOut.quickNoteModel = quickNoteModel;
+    const searchQuery = cleanStr(v.searchQuery, 200);
+    if (searchQuery !== undefined) vaultOut.searchQuery = searchQuery;
+    const activePdfPage = finiteInt(v.activePdfPage, 1, 50000);
+    if (activePdfPage !== undefined) vaultOut.activePdfPage = activePdfPage;
+    if (v.selectedFacets && typeof v.selectedFacets === "object") {
+      const fOut: Record<string, string[]> = {};
+      for (const [fk, fv] of Object.entries(v.selectedFacets as Record<string, unknown>).slice(0, 12)) {
+        const cleanArr = cleanStrArray(fv, 64);
+        if (cleanArr && cleanArr.length > 0) fOut[fk.slice(0, 48)] = cleanArr;
+      }
+      if (Object.keys(fOut).length > 0) vaultOut.selectedFacets = fOut;
+    }
     if (Object.keys(vaultOut).length > 0) base.vault = vaultOut;
+  }
+
+  if (r.scrollPositions && typeof r.scrollPositions === "object") {
+    const out: Record<string, number> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(r.scrollPositions as Record<string, unknown>)) {
+      if (count >= 150) break;
+      const n = finiteInt(v, 0, 500_000);
+      if (k && k.length <= 160 && n !== undefined && n > 0) {
+        out[k] = n;
+        count += 1;
+      }
+    }
+    if (Object.keys(out).length > 0) base.scrollPositions = out;
   }
 
   if (r.bricks && typeof r.bricks === "object") {
@@ -256,6 +321,8 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (category !== undefined) bricksOut.category = category;
     const viewFileTab = cleanStr(b.viewFileTab, 256);
     if (viewFileTab !== undefined) bricksOut.viewFileTab = viewFileTab;
+    const query = cleanStr(b.query, 200);
+    if (query !== undefined) bricksOut.query = query;
     if (Object.keys(bricksOut).length > 0) base.bricks = bricksOut;
   }
 
@@ -272,6 +339,8 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (groupMode) notesOut.groupMode = groupMode;
     const expandedGroups = cleanStrArray(n.expandedGroups, 128);
     if (expandedGroups !== undefined) notesOut.expandedGroups = expandedGroups;
+    const query = cleanStr(n.query, 200);
+    if (query !== undefined) notesOut.query = query;
     if (n.facets && typeof n.facets === "object") {
       const facetsRaw = n.facets as Record<string, unknown>;
       const facetsOut: Record<string, string[]> = {};
@@ -308,6 +377,7 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     const problemDrawerMode = pickEnum(pr.problemDrawerMode, ["floating", "docked"] as const);
     if (problemDrawerMode) practiceOut.problemDrawerMode = problemDrawerMode;
     if (typeof pr.editorFullscreen === "boolean") practiceOut.editorFullscreen = pr.editorFullscreen;
+    if (typeof pr.judgeDrawerOpen === "boolean") practiceOut.judgeDrawerOpen = pr.judgeDrawerOpen;
     const lastGenDifficulty = pickEnum(pr.lastGenDifficulty, ["easy", "medium", "hard"] as const);
     if (lastGenDifficulty) practiceOut.lastGenDifficulty = lastGenDifficulty;
     const lastGenCount = finiteInt(pr.lastGenCount, 1, 3);
@@ -345,6 +415,10 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     const viewMode = pickEnum(a.viewMode, ["rendered", "raw"] as const);
     if (viewMode) agentsOut.viewMode = viewMode;
     if (typeof a.immersive === "boolean") agentsOut.immersive = a.immersive;
+    const query = cleanStr(a.query, 200);
+    if (query !== undefined) agentsOut.query = query;
+    const repoFilterQuery = cleanStr(a.repoFilterQuery, 200);
+    if (repoFilterQuery !== undefined) agentsOut.repoFilterQuery = repoFilterQuery;
     if (Object.keys(agentsOut).length > 0) base.agents = agentsOut;
   }
 
@@ -357,7 +431,56 @@ export function sanitizeUiSessionState(raw: unknown): DesktopUiSessionState {
     if (provider !== undefined) aiOut.providerFilter = provider;
     const selectedModelId = cleanNullableId(ai.selectedModelId);
     if (selectedModelId !== undefined) aiOut.selectedModelId = selectedModelId;
+    const activeQuery = cleanStr(ai.activeQuery, 200);
+    if (activeQuery !== undefined) aiOut.activeQuery = activeQuery;
+    if (typeof ai.configExpanded === "boolean") aiOut.configExpanded = ai.configExpanded;
     if (Object.keys(aiOut).length > 0) base.ai = aiOut;
+  }
+
+  if (r.quiz && typeof r.quiz === "object") {
+    const q = r.quiz as Record<string, unknown>;
+    const quizOut: QuizUiSessionState = {};
+    const selectedBankId = cleanNullableId(q.selectedBankId);
+    if (selectedBankId !== undefined) quizOut.selectedBankId = selectedBankId;
+    const tagFilter = cleanStr(q.tagFilter, 120);
+    if (tagFilter !== undefined) quizOut.tagFilter = tagFilter;
+    const keyword = cleanStr(q.keyword, 200);
+    if (keyword !== undefined) quizOut.keyword = keyword;
+    if (typeof q.untouchedOnly === "boolean") quizOut.untouchedOnly = q.untouchedOnly;
+    if (typeof q.favoriteOnly === "boolean") quizOut.favoriteOnly = q.favoriteOnly;
+    if (typeof q.missingAnswerOnly === "boolean") quizOut.missingAnswerOnly = q.missingAnswerOnly;
+    if (Object.keys(quizOut).length > 0) base.quiz = quizOut;
+  }
+
+  if (r.interview && typeof r.interview === "object") {
+    const iv = r.interview as Record<string, unknown>;
+    const ivOut: InterviewUiSessionState = {};
+    const selectedId = cleanNullableId(iv.selectedId);
+    if (selectedId !== undefined) ivOut.selectedId = selectedId;
+    for (const k of ["category", "difficulty", "statusFilter", "query"] as const) {
+      const s = cleanStr(iv[k], 200);
+      if (s !== undefined) ivOut[k] = s;
+    }
+    const selectedTags = cleanStrArray(iv.selectedTags, 40);
+    if (selectedTags !== undefined) ivOut.selectedTags = selectedTags;
+    if (typeof iv.listCollapsed === "boolean") ivOut.listCollapsed = iv.listCollapsed;
+    if (typeof iv.reportOpen === "boolean") ivOut.reportOpen = iv.reportOpen;
+    if (typeof iv.referenceOpen === "boolean") ivOut.referenceOpen = iv.referenceOpen;
+    const elapsed = finiteInt(iv.inProgressElapsedSeconds, 0, 86400);
+    if (elapsed !== undefined) ivOut.inProgressElapsedSeconds = elapsed;
+    if (iv.draftAnswers && typeof iv.draftAnswers === "object") {
+      const drafts: Record<string, string> = {};
+      let c = 0;
+      for (const [dk, dv] of Object.entries(iv.draftAnswers as Record<string, unknown>)) {
+        if (c >= 40) break;
+        if (dk && dk.length <= 128 && typeof dv === "string" && dv.length > 0) {
+          drafts[dk] = dv.slice(0, 8000);
+          c += 1;
+        }
+      }
+      if (Object.keys(drafts).length > 0) ivOut.draftAnswers = drafts;
+    }
+    if (Object.keys(ivOut).length > 0) base.interview = ivOut;
   }
 
   return base;
@@ -424,8 +547,24 @@ export function mergeUiSessionState(
   const notes = mergeSection(next.notes as Record<string, unknown> | undefined, patch.notes);
   if (notes) next.notes = notes as NotesUiSessionState;
 
+  if (patch.scrollPositions) {
+    const mergedScrolls: Record<string, number> = { ...(next.scrollPositions || {}) };
+    for (const [k, v] of Object.entries(patch.scrollPositions)) {
+      if (v === null || v === 0) delete mergedScrolls[k];
+      else if (typeof v === "number" && Number.isFinite(v) && v > 0) mergedScrolls[k] = Math.round(v);
+    }
+    if (Object.keys(mergedScrolls).length > 0) next.scrollPositions = mergedScrolls;
+    else delete next.scrollPositions;
+  }
+
   const practice = mergeSection(next.practice as Record<string, unknown> | undefined, patch.practice);
   if (practice) next.practice = practice as PracticeUiSessionState;
+
+  const quiz = mergeSection(next.quiz as Record<string, unknown> | undefined, patch.quiz);
+  if (quiz) next.quiz = quiz as QuizUiSessionState;
+
+  const interview = mergeSection(next.interview as Record<string, unknown> | undefined, patch.interview);
+  if (interview) next.interview = interview as InterviewUiSessionState;
 
   const persona = mergeSection(next.persona as Record<string, unknown> | undefined, patch.persona);
   if (persona) next.persona = persona as PersonaUiSessionState;
