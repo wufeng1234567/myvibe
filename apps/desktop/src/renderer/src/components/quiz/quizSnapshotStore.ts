@@ -1,11 +1,27 @@
 /**
- * 刷题现场快照序列化与恢复（含 shortSubmittedIds / examStartedAt / examSubmitted）。
+ * 刷题现场快照序列化与恢复（含 shortSubmittedIds / examStartedAt / examSubmitted /
+ * filters / savedNormalRound / touchedIds / waterfallScrollTop）。
  * 主观题是否已提交只看本轮快照 shortSubmittedIds，绝不回退全局 attempts。
  */
 import type { Ref } from "vue";
 import type { QuizAnswerOutcome, QuizBankDetail, QuizQuestion, QuizSessionSnapshot, QuizSettings } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
-import { toSnapshotWithExtras, type SnapshotExtras } from "./quizBridge.js";
+import { toSnapshotWithExtras, type QuizSnapshotFilters, type QuizSavedNormalRound, type SnapshotExtras } from "./quizBridge.js";
+
+export interface SnapshotFilterRefs {
+  tagFilter: Ref<string>;
+  keyword: Ref<string>;
+  untouchedOnly: Ref<boolean>;
+  favoriteOnly: Ref<boolean>;
+  missingAnswerOnly: Ref<boolean>;
+}
+
+export interface SnapshotWrongDrillRefs {
+  getSavedNormalRound: () => QuizSavedNormalRound | null;
+  setSavedNormalRound: (saved: QuizSavedNormalRound | null) => void;
+  getTouchedIds: () => string[];
+  setTouchedIds: (ids: string[]) => void;
+}
 
 export interface SnapshotRefs {
   detail: Ref<QuizBankDetail | null>;
@@ -22,10 +38,46 @@ export interface SnapshotRefs {
   examStartedAt: Ref<string>;
   examSubmitted: Ref<boolean>;
   wrongOnlyActive: Ref<boolean>;
+  filters?: SnapshotFilterRefs;
+  wrongDrill?: SnapshotWrongDrillRefs;
+  waterfallScrollTop?: Ref<number>;
+}
+
+function buildFilters(f: SnapshotFilterRefs): QuizSnapshotFilters {
+  return {
+    tagFilter: f.tagFilter.value,
+    keyword: f.keyword.value,
+    untouchedOnly: Boolean(f.untouchedOnly.value),
+    favoriteOnly: Boolean(f.favoriteOnly.value),
+    missingAnswerOnly: Boolean(f.missingAnswerOnly.value)
+  };
+}
+
+function applyFilters(f: SnapshotFilterRefs, raw: QuizSnapshotFilters | undefined): void {
+  f.tagFilter.value = raw?.tagFilter ?? "";
+  f.keyword.value = raw?.keyword ?? "";
+  f.untouchedOnly.value = Boolean(raw?.untouchedOnly);
+  f.favoriteOnly.value = Boolean(raw?.favoriteOnly);
+  f.missingAnswerOnly.value = Boolean(raw?.missingAnswerOnly);
 }
 
 export function buildSessionSnapshot(s: SnapshotRefs): QuizSessionSnapshot | null {
   if (!s.detail.value) return null;
+  const extras: SnapshotExtras = {
+    shortSubmittedIds: [...s.shortSubmittedIds.value],
+    examStartedAt: s.examStartedAt.value,
+    examSubmitted: s.examSubmitted.value,
+    wrongOnly: s.wrongOnlyActive.value
+  };
+  if (s.filters) extras.filters = buildFilters(s.filters);
+  if (s.wrongDrill) {
+    extras.savedNormalRound = s.wrongDrill.getSavedNormalRound();
+    extras.touchedIds = s.wrongDrill.getTouchedIds();
+  }
+  if (s.waterfallScrollTop) {
+    const rawTop = Number(s.waterfallScrollTop.value);
+    extras.waterfallScrollTop = Number.isFinite(rawTop) ? Math.max(0, Math.round(rawTop)) : 0;
+  }
   return toSnapshotWithExtras({
     bankId: s.detail.value.meta.id,
     questionIds: [...s.queue.value],
@@ -37,12 +89,7 @@ export function buildSessionSnapshot(s: SnapshotRefs): QuizSessionSnapshot | nul
     seed: s.roundSeed.value,
     mode: s.settings.value.shuffleQuestions ? "random" : "ordered",
     updatedAt: new Date().toISOString()
-  }, {
-    shortSubmittedIds: [...s.shortSubmittedIds.value],
-    examStartedAt: s.examStartedAt.value,
-    examSubmitted: s.examSubmitted.value,
-    wrongOnly: s.wrongOnlyActive.value
-  });
+  }, extras);
 }
 
 export function applySessionSnapshot(snap: QuizSessionSnapshot, s: SnapshotRefs): boolean {
@@ -63,6 +110,15 @@ export function applySessionSnapshot(snap: QuizSessionSnapshot, s: SnapshotRefs)
   s.examStartedAt.value = extra.examStartedAt ?? "";
   s.examSubmitted.value = Boolean(extra.examSubmitted);
   s.wrongOnlyActive.value = Boolean(extra.wrongOnly);
+  if (s.filters) applyFilters(s.filters, extra.filters);
+  if (s.wrongDrill) {
+    s.wrongDrill.setSavedNormalRound(extra.savedNormalRound ?? null);
+    s.wrongDrill.setTouchedIds(Array.isArray(extra.touchedIds) ? [...extra.touchedIds] : []);
+  }
+  if (s.waterfallScrollTop) {
+    const rawTop = Number(extra.waterfallScrollTop);
+    s.waterfallScrollTop.value = Number.isFinite(rawTop) && rawTop > 0 ? Math.round(rawTop) : 0;
+  }
   return true;
 }
 

@@ -13,18 +13,9 @@ import type {
 } from "@myvibe/core";
 import { mergePreservedRoundState } from "./quizRoundHelpers.js";
 import type { NotifyFn } from "./quizBankActions.js";
+import type { QuizSavedNormalRound } from "./quizBridge.js";
 
-interface SavedNormalRound {
-  bankId: string;
-  queue: string[];
-  optionKeys: Record<string, string[]>;
-  cursor: number;
-  answers: Record<string, string[]>;
-  fillAnswers: Record<string, string>;
-  outcomes: Record<string, QuizAnswerOutcome>;
-  shortSubmittedIds: string[];
-  roundSeed: number;
-}
+export type SavedNormalRound = QuizSavedNormalRound;
 
 export interface QuizWrongDrillCtx {
   detail: Ref<QuizBankDetail | null>;
@@ -46,6 +37,8 @@ export interface QuizWrongDrillCtx {
   examElapsedSeconds: Ref<number>;
   untouchedOnly: Ref<boolean>;
   missingAnswerOnly: Ref<boolean>;
+  /** 可选：错题专练轮次切换时同步重置瀑布流滚动位置记忆 */
+  waterfallScrollTop?: Ref<number>;
   hasActiveRoundProgress: () => boolean;
   isPendingQuestion: (id: string) => boolean;
   beginRound: (wrongOnly?: boolean, opts?: { preserveState?: boolean; ignoreFilters?: boolean }) => Promise<void>;
@@ -57,6 +50,40 @@ export interface QuizWrongDrillCtx {
 export function createQuizWrongDrill(ctx: QuizWrongDrillCtx) {
   const touchedIds = new Set<string>();
   let savedNormalRound: SavedNormalRound | null = null;
+
+  function cloneSavedRound(saved: SavedNormalRound): SavedNormalRound {
+    const cloneKeys = (src: Record<string, string[]> | undefined): Record<string, string[]> =>
+      Object.fromEntries(Object.entries(src ?? {}).map(([k, v]) => [k, Array.isArray(v) ? [...v] : []]));
+    return {
+      bankId: saved.bankId,
+      queue: Array.isArray(saved.queue) ? [...saved.queue] : [],
+      optionKeys: cloneKeys(saved.optionKeys),
+      cursor: Number.isFinite(saved.cursor) ? Math.max(0, Math.floor(saved.cursor)) : 0,
+      answers: cloneKeys(saved.answers),
+      fillAnswers: { ...(saved.fillAnswers ?? {}) },
+      outcomes: { ...(saved.outcomes ?? {}) },
+      shortSubmittedIds: Array.isArray(saved.shortSubmittedIds) ? [...saved.shortSubmittedIds] : [],
+      roundSeed: Number.isFinite(saved.roundSeed) ? saved.roundSeed : 0
+    };
+  }
+
+  function getSavedNormalRound(): SavedNormalRound | null {
+    return savedNormalRound ? cloneSavedRound(savedNormalRound) : null;
+  }
+
+  function setSavedNormalRound(saved: SavedNormalRound | null): void {
+    savedNormalRound = saved ? cloneSavedRound(saved) : null;
+  }
+
+  function getTouchedIds(): string[] {
+    return [...touchedIds];
+  }
+
+  function setTouchedIds(ids: string[]): void {
+    touchedIds.clear();
+    if (!Array.isArray(ids)) return;
+    for (const id of ids) if (typeof id === "string" && id) touchedIds.add(id);
+  }
 
   function markTouched(qid: string): void {
     if (ctx.wrongOnlyActive.value) touchedIds.add(qid);
@@ -114,6 +141,7 @@ export function createQuizWrongDrill(ctx: QuizWrongDrillCtx) {
       ctx.roundSeed.value = saved.roundSeed;
       ctx.wrongOnlyActive.value = false;
       ctx.roundNotice.value = "";
+      if (ctx.waterfallScrollTop) ctx.waterfallScrollTop.value = 0;
       clearSaved();
       ctx.persistSnapshot();
       ctx.notify(touchedCount > 0 ? "已返回正常练习，并同步错题重练结果" : "已返回正常练习");
@@ -172,9 +200,13 @@ export function createQuizWrongDrill(ctx: QuizWrongDrillCtx) {
     ctx.examSubmitted.value = false;
     ctx.examStartedAt.value = ctx.isExam.value ? new Date().toISOString() : "";
     ctx.examElapsedSeconds.value = 0;
+    if (ctx.waterfallScrollTop) ctx.waterfallScrollTop.value = 0;
     ctx.rebuildCurrentOptionOrder(false);
     ctx.persistSnapshot();
   }
 
-  return { markTouched, clearSaved, redrawRound, retryRoundWrong };
+  return {
+    markTouched, clearSaved, redrawRound, retryRoundWrong,
+    getSavedNormalRound, setSavedNormalRound, getTouchedIds, setTouchedIds
+  };
 }

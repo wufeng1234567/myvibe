@@ -2,12 +2,13 @@
  * QuizView 主控制器：题库与轮次状态、快照恢复、模拟考试计时与交卷、
  * 主观题本轮重做与自评改评、背题/筛选/收藏/编辑/导入/错题导出与键盘快捷键。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type {
   QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
   QuizExportFormat, QuizExportVariant, QuizQuestion, QuizQuestionType, QuizSessionSnapshot, QuizSettings
 } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
+import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import { shuffleOptionKeys } from "../quizViewHelpers.js";
 import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from "./quizBridge.js";
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
@@ -53,7 +54,7 @@ export function useQuizController(notify: NotifyFn) {
   const examElapsedSeconds = ref(0);
   const examSubmitting = ref(false); const exportingNote = ref(false);
   const savingEdit = ref(false);
-  const wrongOnlyActive = ref(false);
+  const wrongOnlyActive = ref(false); const waterfallScrollTop = ref(0); const snapshotRestoreTick = ref(0);
   const tagFilter = ref(""); const keyword = ref("");
   const untouchedOnly = ref(false); const favoriteOnly = ref(false); const missingAnswerOnly = ref(false);
   const roundNotice = ref("");
@@ -142,7 +143,7 @@ export function useQuizController(notify: NotifyFn) {
 
   const wrongDrill = createQuizWrongDrill({
     detail, progress, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds,
-    roundSeed, wrongOnlyActive, roundNotice, isExam, examSubmitted, examStartedAt, examElapsedSeconds,
+    roundSeed, wrongOnlyActive, waterfallScrollTop, roundNotice, isExam, examSubmitted, examStartedAt, examElapsedSeconds,
     untouchedOnly, missingAnswerOnly, hasActiveRoundProgress, isPendingQuestion, beginRound,
     rebuildCurrentOptionOrder, persistSnapshot, notify
   });
@@ -156,11 +157,22 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   function persistSnapshot(): void {
+    if (getUiSessionState().quiz?.selectedBankId !== selectedBankId.value) {
+      patchUiSessionState({ quiz: { selectedBankId: selectedBankId.value } });
+    }
     snapshotChain = saveSessionSnapshotChain(snapshotRefs(), snapshotChain);
   }
   const snapshotRefs = (): SnapshotRefs => ({
     detail, settings, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, roundSeed,
-    shortSubmittedIds, examStartedAt, examSubmitted, wrongOnlyActive
+    shortSubmittedIds, examStartedAt, examSubmitted, wrongOnlyActive,
+    filters: { tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly },
+    wrongDrill: {
+      getSavedNormalRound: wrongDrill.getSavedNormalRound,
+      setSavedNormalRound: wrongDrill.setSavedNormalRound,
+      getTouchedIds: wrongDrill.getTouchedIds,
+      setTouchedIds: wrongDrill.setTouchedIds
+    },
+    waterfallScrollTop
   });
 
   function calcElapsedSeconds(): number {
@@ -168,10 +180,20 @@ export function useQuizController(notify: NotifyFn) {
     return Number.isFinite(start) ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0;
   }
 
+  let lastSnapshotKeyword = "";
+  let keywordPersistTimer: number | undefined;
+  watch(keyword, (val) => {
+    if (val === lastSnapshotKeyword || !detail.value || typeof window === "undefined") return;
+    lastSnapshotKeyword = val;
+    if (keywordPersistTimer !== undefined) window.clearTimeout(keywordPersistTimer);
+    keywordPersistTimer = window.setTimeout(() => { keywordPersistTimer = undefined; persistSnapshot(); }, 250);
+  });
+
   async function restoreSnapshot(bankId: string): Promise<boolean> {
     try {
       const snap = await window.myvibe.getQuizSession(bankId); roundNotice.value = "";
       if (!snap || !applySessionSnapshot(snap, snapshotRefs())) return false;
+      lastSnapshotKeyword = keyword.value;
       examElapsedSeconds.value = examSubmitted.value && examStartedAt.value && snap.updatedAt
         ? Math.max(0, Math.floor((Date.parse(snap.updatedAt) - Date.parse(examStartedAt.value)) / 1000))
         : calcElapsedSeconds();
@@ -181,6 +203,7 @@ export function useQuizController(notify: NotifyFn) {
         roundNotice.value = `旧轮次 ${queue.value.length} 题`;
       }
       if (!optionKeys.value || Object.keys(optionKeys.value).length === 0) rebuildCurrentOptionOrder(false);
+      snapshotRestoreTick.value += 1;
       return true;
     } catch {
       return false;
@@ -241,6 +264,7 @@ export function useQuizController(notify: NotifyFn) {
         examSubmitted.value = false;
         examStartedAt.value = isExam.value ? new Date().toISOString() : "";
         examElapsedSeconds.value = 0;
+        waterfallScrollTop.value = 0;
         rebuildCurrentOptionOrder(false);
       }
       persistSnapshot();
@@ -264,6 +288,7 @@ export function useQuizController(notify: NotifyFn) {
 
   async function selectBank(bankId: string): Promise<void> {
     if (selectedBankId.value !== bankId) wrongDrill.clearSaved();
+    patchUiSessionState({ quiz: { selectedBankId: bankId } });
     await openBankById(bankId, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify });
   }
 
@@ -280,6 +305,7 @@ export function useQuizController(notify: NotifyFn) {
     if (typeof window.confirm === "function" && !window.confirm(`确认删除题库「${b.name}」？`)) return;
     await removeBankById(b.id, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify }, reloadBanks);
     if (!detail.value) resetSessionState();
+    patchUiSessionState({ quiz: { selectedBankId: selectedBankId.value } });
   }
 
   async function setAnswerMode(mode: AnswerModeValue): Promise<void> {
@@ -680,6 +706,15 @@ export function useQuizController(notify: NotifyFn) {
     persistSnapshot();
     scrollCardIntoView(index);
   }
+  function syncWaterfallView(index: number, scrollTop: number): void {
+    if (viewMode.value !== "waterfall") return;
+    const nextTop = Number.isFinite(scrollTop) ? Math.max(0, Math.round(scrollTop)) : 0;
+    const nextCursor = index >= 0 && index < queue.value.length ? index : -1;
+    if (nextTop === waterfallScrollTop.value && (nextCursor < 0 || nextCursor === cursor.value)) return;
+    waterfallScrollTop.value = nextTop;
+    if (nextCursor >= 0) cursor.value = nextCursor;
+    persistSnapshot();
+  }
   function jumpNextUnanswered(statusOf: (qid: string) => string): void {
     const nextIdx = findNextUnansweredIndex(queue.value, cursor.value, statusOf);
     if (nextIdx >= 0) jumpToQuestion(nextIdx);
@@ -710,6 +745,7 @@ export function useQuizController(notify: NotifyFn) {
   });
   onBeforeUnmount(() => {
     if (timerId !== null) clearInterval(timerId);
+    if (keywordPersistTimer !== undefined && typeof window !== "undefined") { window.clearTimeout(keywordPersistTimer); keywordPersistTimer = undefined; persistSnapshot(); }
   });
 
   async function init(): Promise<void> {
@@ -719,13 +755,14 @@ export function useQuizController(notify: NotifyFn) {
       roundLimit.value = settings.value.roundLimit;
     } catch { /* ignore */ }
     await reloadBanks();
-    const preferred = banks.value.find((b) => b.id === settings.value.lastBankId);
+    const savedBankId = getUiSessionState().quiz?.selectedBankId || settings.value.lastBankId;
+    const preferred = banks.value.find((b) => b.id === savedBankId);
     if (preferred) await selectBank(preferred.id);
     else if (banks.value[0]) await selectBank(banks.value[0].id);
   }
 
   return {
-    loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
+    loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, snapshotRestoreTick,
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
     examSubmitting, examElapsedText, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
     tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
@@ -737,6 +774,6 @@ export function useQuizController(notify: NotifyFn) {
     submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
     removeFromWrongBook, clearAllWrongBook,
     saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
-    nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
+    nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView
   };
 }

@@ -24,7 +24,7 @@
       title="拖拽调整题库栏宽度（双击恢复默认）"
     />
 
-    <section class="quiz-main">
+    <section ref="mainRef" class="quiz-main" @scroll.passive="onMainScroll">
       <template v-if="detail">
         <header class="quiz-head">
           <div class="quiz-head-text">
@@ -225,7 +225,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import { computeSheetStatus, readFillValues } from "./quiz/quizRoundHelpers.js";
 import { useQuizController } from "./quiz/useQuizController.js";
 import QuizSidebar from "./quiz/QuizSidebar.vue";
@@ -241,7 +242,7 @@ import "./quizView.css";
 
 const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();
 const {
-  loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode,
+  loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, snapshotRestoreTick,
   queue, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
   exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
   importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
@@ -253,10 +254,108 @@ const {
   submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
   removeFromWrongBook, clearAllWrongBook,
   saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
-  nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters
+  nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView
 } = useQuizController((msg, isError) => emit("notify", msg, isError));
 
 const sourceFileBase = computed(() => (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "");
+
+const mainRef = ref<HTMLElement | null>(null);
+const skipAnchorRestore = ref(false);
+let scrollTimer: number | undefined;
+let scrollLastRun = 0;
+let applyingRestore = false;
+
+useScrollAnchor(
+  () => `quiz:main:${selectedBankId.value}:${wrongOnlyActive.value ? "wrong" : "norm"}:${viewMode.value}`,
+  mainRef,
+  { skipRestore: () => skipAnchorRestore.value }
+);
+
+function runWaterfallSync(): void {
+  if (viewMode.value !== "waterfall") return;
+  const container = mainRef.value;
+  if (!container) return;
+  const edgeTop = container.getBoundingClientRect().top + 8;
+  let topIndex = -1;
+  for (const entry of visibleEntries.value) {
+    const el = document.getElementById(`quiz-q-${entry.q.id}`);
+    if (!el) continue;
+    if (el.getBoundingClientRect().bottom > edgeTop) {
+      topIndex = entry.i;
+      break;
+    }
+  }
+  syncWaterfallView(topIndex, container.scrollTop);
+}
+
+function onMainScroll(): void {
+  if (applyingRestore || viewMode.value !== "waterfall" || typeof window === "undefined") return;
+  const now = Date.now();
+  const wait = 200 - (now - scrollLastRun);
+  if (wait <= 0) {
+    scrollLastRun = now;
+    runWaterfallSync();
+    return;
+  }
+  if (scrollTimer !== undefined) return;
+  scrollTimer = window.setTimeout(() => {
+    scrollTimer = undefined;
+    scrollLastRun = Date.now();
+    runWaterfallSync();
+  }, wait);
+}
+
+function applyRestoredScroll(): void {
+  if (viewMode.value !== "waterfall" || typeof document === "undefined") return;
+  const container = mainRef.value;
+  if (!container) return;
+  const savedTop = waterfallScrollTop.value;
+  if (savedTop > 0) {
+    container.scrollTop = savedTop;
+    return;
+  }
+  const qid = queue.value[cursor.value];
+  const card = qid ? document.getElementById(`quiz-q-${qid}`) : null;
+  if (!card) return;
+  const delta = card.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  container.scrollTop = Math.max(0, container.scrollTop + delta - 12);
+}
+
+watch(snapshotRestoreTick, () => {
+  applyingRestore = true;
+  skipAnchorRestore.value = true;
+  void nextTick(() => {
+    applyRestoredScroll();
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        applyRestoredScroll();
+        window.requestAnimationFrame(() => {
+          applyRestoredScroll();
+          applyingRestore = false;
+          skipAnchorRestore.value = false;
+        });
+      });
+    } else {
+      applyingRestore = false;
+      skipAnchorRestore.value = false;
+    }
+  });
+});
+
+function flushWaterfallSync(): void {
+  if (scrollTimer !== undefined && typeof window !== "undefined") {
+    window.clearTimeout(scrollTimer);
+    scrollTimer = undefined;
+    runWaterfallSync();
+  }
+}
+
+onDeactivated(() => flushWaterfallSync());
+
+onBeforeUnmount(() => {
+  flushWaterfallSync();
+  if (typeof window !== "undefined") window.removeEventListener("beforeunload", flushWaterfallSync);
+});
 
 function onShuffleQuestionsModel(val: boolean): void { settings.value.shuffleQuestions = val; void onShuffleQuestionsChange(); }
 function onShuffleOptionsModel(val: boolean): void { settings.value.shuffleOptions = val; void onShuffleOptionsChange(); }
@@ -279,5 +378,8 @@ async function resetFiltersAndDraw(): Promise<void> {
   await clearAllFilters();
 }
 
-onMounted(() => { void init(); });
+onMounted(() => {
+  if (typeof window !== "undefined") window.addEventListener("beforeunload", flushWaterfallSync);
+  void init();
+});
 </script>
