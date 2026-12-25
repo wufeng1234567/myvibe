@@ -242,7 +242,7 @@ import "./quizView.css";
 
 const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();
 const {
-  loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, snapshotRestoreTick,
+  loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick,
   queue, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
   exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
   importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
@@ -264,6 +264,9 @@ const skipAnchorRestore = ref(false);
 let scrollTimer: number | undefined;
 let scrollLastRun = 0;
 let applyingRestore = false;
+let jumpLock = false;
+let jumpLockTimer: number | undefined;
+let jumpScrollEndEl: HTMLElement | null = null;
 
 useScrollAnchor(
   () => `quiz:main:${selectedBankId.value}:${wrongOnlyActive.value ? "wrong" : "norm"}:${viewMode.value}`,
@@ -272,24 +275,80 @@ useScrollAnchor(
 );
 
 function runWaterfallSync(): void {
-  if (viewMode.value !== "waterfall") return;
+  if (viewMode.value !== "waterfall" || jumpLock) return;
   const container = mainRef.value;
   if (!container) return;
-  const edgeTop = container.getBoundingClientRect().top + 8;
+  const focusLine = container.getBoundingClientRect().top + Math.min(container.clientHeight * 0.32, 240);
+  const entries = visibleEntries.value;
   let topIndex = -1;
-  for (const entry of visibleEntries.value) {
+  for (const entry of entries) {
     const el = document.getElementById(`quiz-q-${entry.q.id}`);
     if (!el) continue;
-    if (el.getBoundingClientRect().bottom > edgeTop) {
+    if (el.getBoundingClientRect().bottom > focusLine) {
       topIndex = entry.i;
       break;
+    }
+  }
+  if (topIndex < 0 || container.scrollTop + container.clientHeight >= container.scrollHeight - 16) {
+    for (let k = entries.length - 1; k >= 0; k--) {
+      if (document.getElementById(`quiz-q-${entries[k].q.id}`)) {
+        topIndex = entries[k].i;
+        break;
+      }
     }
   }
   syncWaterfallView(topIndex, container.scrollTop);
 }
 
+function clearJumpLock(): void {
+  jumpLock = false;
+  if (jumpLockTimer !== undefined && typeof window !== "undefined") {
+    window.clearTimeout(jumpLockTimer);
+    jumpLockTimer = undefined;
+  }
+  if (jumpScrollEndEl) {
+    jumpScrollEndEl.removeEventListener("scrollend", endJumpLock);
+    jumpScrollEndEl = null;
+  }
+}
+
+function endJumpLock(): void {
+  if (!jumpLock) return;
+  const scrollTop = mainRef.value ? mainRef.value.scrollTop : waterfallScrollTop.value;
+  clearJumpLock();
+  syncWaterfallView(cursor.value, scrollTop);
+}
+
+function onJumpScroll(): void {
+  if (viewMode.value !== "waterfall" || typeof window === "undefined") return;
+  const container = mainRef.value;
+  if (!container) return;
+  if (scrollTimer !== undefined) {
+    window.clearTimeout(scrollTimer);
+    scrollTimer = undefined;
+  }
+  const qid = queue.value[cursor.value];
+  const card = qid ? document.getElementById(`quiz-q-${qid}`) : null;
+  const cardRect = card?.getBoundingClientRect();
+  if (!cardRect) {
+    syncWaterfallView(cursor.value, container.scrollTop);
+    return;
+  }
+  clearJumpLock();
+  jumpLock = true;
+  jumpScrollEndEl = container;
+  container.addEventListener("scrollend", endJumpLock);
+  jumpLockTimer = window.setTimeout(endJumpLock, 650);
+  const containerRect = container.getBoundingClientRect();
+  const top = Math.max(0, container.scrollTop + cardRect.top - containerRect.top - 16);
+  syncWaterfallView(cursor.value, top);
+  container.scrollTo({ top, behavior: "smooth" });
+}
+
+watch(jumpScrollTick, onJumpScroll);
+
 function onMainScroll(): void {
-  if (applyingRestore || viewMode.value !== "waterfall" || typeof window === "undefined") return;
+  if (applyingRestore || jumpLock || viewMode.value !== "waterfall" || typeof window === "undefined") return;
   const now = Date.now();
   const wait = 200 - (now - scrollLastRun);
   if (wait <= 0) {
@@ -354,6 +413,7 @@ onDeactivated(() => flushWaterfallSync());
 
 onBeforeUnmount(() => {
   flushWaterfallSync();
+  clearJumpLock();
   if (typeof window !== "undefined") window.removeEventListener("beforeunload", flushWaterfallSync);
 });
 

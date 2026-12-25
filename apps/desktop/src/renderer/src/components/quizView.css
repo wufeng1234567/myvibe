@@ -88,7 +88,7 @@
 
 .quiz-questions { display: flex; flex-direction: column; gap: 16px; width: 100%; }
 .quiz-questions.is-waterfall .quiz-card { max-width: 980px; }
-.quiz-card { width: 100%; box-sizing: border-box; max-width: 980px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-canvas); padding: 18px 22px 20px; color: var(--text-1); }
+.quiz-card { width: 100%; box-sizing: border-box; max-width: 980px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-canvas); padding: 18px 22px 20px; color: var(--text-1); scroll-margin-top: 16px; }
 .quiz-card.is-current { border-color: var(--btn-ink); box-shadow: 0 0 0 2px var(--bg-active); }
 .quiz-card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); margin-bottom: 10px; }
 .quiz-index { font-weight: 600; color: var(--text-1); }

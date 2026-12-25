@@ -55,6 +55,7 @@ export function useQuizController(notify: NotifyFn) {
   const examSubmitting = ref(false); const exportingNote = ref(false);
   const savingEdit = ref(false);
   const wrongOnlyActive = ref(false); const waterfallScrollTop = ref(0); const snapshotRestoreTick = ref(0);
+  const jumpScrollTick = ref(0);
   const tagFilter = ref(""); const keyword = ref("");
   const untouchedOnly = ref(false); const favoriteOnly = ref(false); const missingAnswerOnly = ref(false);
   const roundNotice = ref("");
@@ -675,7 +676,7 @@ export function useQuizController(notify: NotifyFn) {
 
   function scrollCardIntoView(index: number): void {
     if (viewMode.value === "waterfall" && index >= 0 && index < queue.value.length && typeof document !== "undefined") {
-      document.getElementById(`quiz-q-${queue.value[index]}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      jumpScrollTick.value += 1;
     }
   }
   function nextQuestion(): void {
@@ -762,7 +763,7 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   return {
-    loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, snapshotRestoreTick,
+    loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick,
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
     examSubmitting, examElapsedText, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
     tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
