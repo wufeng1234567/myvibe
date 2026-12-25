@@ -494,13 +494,27 @@ export function useQuizController(notify: NotifyFn) {
 
   async function removeFromWrongBook(q: QuizQuestion): Promise<void> {
     if (!detail.value) return;
+    if (isExam.value && !examSubmitted.value) {
+      notify("模拟考试进行中，请先交卷后再移出错题");
+      return;
+    }
     const bankId = detail.value.meta.id;
     try {
       await quizBridge().clearQuizWrongBook(toIpcPlain({ bankId, questionId: q.id }));
       if (detail.value?.meta.id !== bankId) return;
       if (wrongOnlyActive.value) {
-        queue.value = queue.value.filter((id) => id !== q.id);
-        cursor.value = queue.value.length > 0 ? Math.min(cursor.value, queue.value.length - 1) : 0;
+        const removedIndex = queue.value.indexOf(q.id);
+        if (removedIndex >= 0) {
+          const oldCursor = cursor.value;
+          queue.value = queue.value.filter((id) => id !== q.id);
+          const nextAnswers = { ...answers.value }; delete nextAnswers[q.id]; answers.value = nextAnswers;
+          const nextFill = { ...fillAnswers.value }; delete nextFill[q.id]; fillAnswers.value = nextFill;
+          const nextOutcomes = { ...outcomes.value }; delete nextOutcomes[q.id]; outcomes.value = nextOutcomes;
+          const nextOptionKeys = { ...optionKeys.value }; delete nextOptionKeys[q.id]; optionKeys.value = nextOptionKeys;
+          shortSubmittedIds.value = shortSubmittedIds.value.filter((id) => id !== q.id);
+          const nextCursor = removedIndex < oldCursor ? oldCursor - 1 : oldCursor;
+          cursor.value = queue.value.length > 0 ? Math.max(0, Math.min(nextCursor, queue.value.length)) : 0;
+        }
         wrongDrill.markTouched(q.id);
         persistSnapshot();
       }
@@ -515,7 +529,11 @@ export function useQuizController(notify: NotifyFn) {
     if (!detail.value) return;
     const count = progress.value?.wrongQuestionIds.length ?? 0;
     if (count === 0) { notify("目前没有错题"); return; }
-    if (typeof window.confirm === "function" && !window.confirm(`确认清空本库全部 ${count} 道错题？（答题正确率与收藏会保留）`)) return;
+    const examDiscard = wrongOnlyActive.value && isExam.value && !examSubmitted.value && hasActiveRoundProgress();
+    if (typeof window.confirm === "function") {
+      const warn = examDiscard ? "模拟考试尚未交卷，清空错题将重新抽题并丢弃当前作答。" : "";
+      if (!window.confirm(`${warn}确认清空本库全部 ${count} 道错题？（答题正确率与收藏会保留）`)) return;
+    }
     const bankId = detail.value.meta.id;
     try {
       const res = await quizBridge().clearQuizWrongBook(toIpcPlain({ bankId }));

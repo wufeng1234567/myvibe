@@ -9,7 +9,7 @@
         来源：{{ q.source || sourceFile }}
       </span>
       <button
-        v-if="inWrongBook"
+        v-if="inWrongBook && !isUnsubmittedExam"
         type="button"
         class="quiz-icon-btn quiz-remove-wrong-btn"
         title="仅从错题本移除，保留答题记录"
@@ -229,6 +229,7 @@ const emit = defineEmits<{
 
 const blankCount = computed(() => fillBlankCount(props.q));
 const missingAnswer = computed(() => props.q.answer.length === 0);
+const isUnsubmittedExam = computed(() => props.mode === "exam" && !props.examSubmitted);
 const graded = computed(() => Boolean(props.outcome) && !props.outcome?.pendingAnswer && !(props.mode === "exam" && !props.examSubmitted));
 const optionsLocked = computed(() =>
   missingAnswer.value || props.mode === "review" || (props.mode === "exam" ? props.examSubmitted : Boolean(props.outcome))

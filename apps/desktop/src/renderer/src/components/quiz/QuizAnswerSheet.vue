@@ -10,9 +10,9 @@
     <div class="quiz-sheet-record">
       <div>题库累计：已刷 {{ progress?.answered ?? 0 }}/{{ totalBankCount }} · 未刷 {{ progress?.untouched ?? 0 }}</div>
       <div class="quiz-sheet-stats-row">
-        <span>答对 {{ progress?.correct ?? 0 }} · 答错 {{ progress?.wrong ?? 0 }} · 收藏 {{ favoriteCount }}</span>
+        <span>答对 {{ progress?.correct ?? 0 }} · 错题本 {{ wrongBookCount }} · 收藏 {{ favoriteCount }}</span>
         <button
-          v-if="wrongOnlyActive && (progress?.wrong ?? 0) > 0"
+          v-if="wrongOnlyActive && wrongBookCount > 0"
           type="button"
           class="quiz-sheet-clear-wrong"
           title="清空本库全部错题（保留答题记录与收藏）"
@@ -77,6 +77,7 @@ const hasPending = computed(() =>
 const hasUnanswered = computed(() =>
   props.groups.some((g) => g.items.some((it) => props.statusOf(it.qid) === "todo"))
 );
+const wrongBookCount = computed(() => props.progress?.wrongQuestionIds.length ?? 0);
 
 const emit = defineEmits<{
   (e: "jump", index: number): void;

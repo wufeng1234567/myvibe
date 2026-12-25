@@ -64,13 +64,17 @@ export function collectMistakeItems(params: {
 }): MistakeExportItem[] {
   const { questions, scopeIds, fallbackWrongIds, outcomes, answers, fillAnswers, optionKeys } = params;
   const idFilter = scopeIds ? new Set(scopeIds) : null;
+  const isBankScope = idFilter === null;
   const items: MistakeExportItem[] = [];
   for (const q of questions) {
     if (idFilter && !idFilter.has(q.id)) continue;
     if (q.answer.length === 0) continue;
     const outcome = outcomes[q.id];
     if (outcome?.pendingAnswer) continue;
-    const isWrong = outcome ? outcome.correct === false : fallbackWrongIds.includes(q.id);
+    const inWrongBook = fallbackWrongIds.includes(q.id);
+    const isWrong = outcome
+      ? outcome.correct === false || (isBankScope && inWrongBook)
+      : inWrongBook;
     if (!isWrong) continue;
     const displayKeys = optionKeys[q.id] ?? q.options.map((o) => o.key);
     const userText = outcome?.normalizedResponse && q.type !== "short"

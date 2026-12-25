@@ -119,8 +119,11 @@ export function createQuizWrongDrill(ctx: QuizWrongDrillCtx) {
       ctx.notify(touchedCount > 0 ? "已返回正常练习，并同步错题重练结果" : "已返回正常练习");
       return;
     }
+    if (ctx.isExam.value && !ctx.examSubmitted.value && typeof window.confirm === "function") {
+      if (!window.confirm("模拟考试尚未交卷，返回正常练习将丢弃当前考试进度，确认继续？")) return;
+    }
     clearSaved();
-    await ctx.beginRound(false, { preserveState: !ctx.isExam.value });
+    await ctx.beginRound(false, { preserveState: false });
   }
 
   async function redrawRound(wrongOnly = false): Promise<void> {
@@ -142,8 +145,9 @@ export function createQuizWrongDrill(ctx: QuizWrongDrillCtx) {
       }
       return;
     }
-    if (ctx.hasActiveRoundProgress() && typeof window.confirm === "function") {
-      if (!window.confirm("重新抽题将清空本轮当前的作答记录，确认继续？")) return;
+    const unsubmittedExam = ctx.isExam.value && !ctx.examSubmitted.value;
+    if ((ctx.hasActiveRoundProgress() || unsubmittedExam) && typeof window.confirm === "function") {
+      if (!window.confirm(unsubmittedExam ? "模拟考试尚未交卷，重新抽题将丢弃当前考试进度，确认继续？" : "重新抽题将清空本轮当前的作答记录，确认继续？")) return;
     }
     clearSaved();
     await ctx.beginRound(false);
