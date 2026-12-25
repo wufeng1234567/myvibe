@@ -129,7 +129,7 @@
       />
     </div>
 
-    <div class="interview-q-list list-scroll">
+    <div ref="listRef" class="interview-q-list list-scroll">
       <div v-if="loading && questions.length === 0" class="interview-q-empty">加载题库中...</div>
       <div v-else-if="questions.length === 0" class="interview-q-empty">
         暂无匹配题目
@@ -194,6 +194,7 @@ import type {
   InterviewQuestionListItem
 } from "@myvibe/core";
 import { onBeforeUnmount, onMounted, ref } from "vue";
+import { useScrollAnchor } from "../../utils/useScrollAnchor.js";
 import LineIcon from "../icons/LineIcon.vue";
 import InterviewFilterPanel, { type InterviewTagOption } from "./InterviewFilterPanel.vue";
 import {
@@ -232,6 +233,9 @@ const emit = defineEmits<{
 const filterOpen = ref(false);
 const confirmDeleteId = ref<string | null>(null);
 const filterAreaRef = ref<HTMLElement | null>(null);
+const listRef = ref<HTMLElement | null>(null);
+
+useScrollAnchor("interview:list", listRef);
 
 function onSelectCard(id: string): void {
   if (confirmDeleteId.value && confirmDeleteId.value !== id) {

@@ -369,6 +369,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
+import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
 import InterviewGenerateModal from "./interview/InterviewGenerateModal.vue";
@@ -389,7 +391,7 @@ const emit = defineEmits<{
   (e: "jump-note", id: string): void;
 }>();
 
-const referenceOpen = ref(false);
+const referenceOpen = ref(getUiSessionState().interview?.referenceOpen === true);
 const reasoningExpanded = ref(true);
 const feedRef = ref<HTMLElement | null>(null);
 
@@ -479,6 +481,16 @@ const canEvaluate = computed(() => {
   return candidateTurnCount.value > 0;
 });
 
+const feedAnchor = useScrollAnchor(
+  () => (selectedId.value ? `interview:feed:${selectedId.value}` : ""),
+  feedRef,
+  { skipRestore: () => submitting.value || evaluating.value }
+);
+
+watch(referenceOpen, (open) => {
+  patchUiSessionState({ interview: { referenceOpen: open } });
+});
+
 watch(
   () => submitting.value || evaluating.value,
   (active) => {
@@ -486,18 +498,24 @@ watch(
   }
 );
 
-watch(selectedId, () => {
-  referenceOpen.value = false;
+watch(selectedId, (nextId, prevId) => {
+  if (prevId && nextId !== prevId) referenceOpen.value = false;
   confirmHeaderDeleteId.value = null;
 });
 
 watch(
-  () => [activeSession.value?.turns.length, streamContent.value],
-  async () => {
-    await nextTick();
-    if (feedRef.value) {
-      feedRef.value.scrollTop = feedRef.value.scrollHeight;
+  () => [selectedId.value, activeSession.value?.turns.length ?? -1, streamContent.value] as const,
+  async ([id, turnsLen, stream], prev) => {
+    const prevId = prev?.[0] ?? "";
+    const prevTurnsLen = prev?.[1] ?? -1;
+    const isActivelyStreaming = submitting.value || evaluating.value || Boolean(stream);
+    const isNewTurnInSameQuestion = prevId === id && prevTurnsLen >= 0 && turnsLen > prevTurnsLen;
+    if (isActivelyStreaming || isNewTurnInSameQuestion) {
+      await nextTick();
+      if (feedRef.value) feedRef.value.scrollTop = feedRef.value.scrollHeight;
+      return;
     }
+    if (id && turnsLen >= 0) feedAnchor.restoreNow();
   }
 );
 </script>

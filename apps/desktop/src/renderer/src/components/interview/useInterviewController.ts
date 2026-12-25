@@ -14,7 +14,8 @@ import type {
   InterviewStreamProgress,
   InterviewStrictness
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import { getCachedGatewayCatalog, warmGatewayCatalog } from "../../utils/workbenchSwrStore.js";
 import { buildInterviewTopicOptions, matchesInterviewTopic } from "./interviewTopicGroups.js";
 
@@ -23,6 +24,16 @@ const DIFFICULTY_ORDER: Record<InterviewDifficulty, number> = {
   medium: 1,
   hard: 2
 };
+const INTERVIEW_CATEGORY_VALUES: readonly InterviewCategory[] = [
+  "engineering_boundary", "ai_engineering", "fullstack_core",
+  "observability_security", "data_collection", "nestjs", "algo_handwrite", "system_design"
+];
+const INTERVIEW_DIFFICULTY_VALUES: readonly InterviewDifficulty[] = ["easy", "medium", "hard"];
+const INTERVIEW_STATUS_VALUES: readonly InterviewMasteryStatus[] = ["unseen", "drilling", "needs_review", "mastered"];
+
+function pickFilterValue<T extends string>(value: unknown, allowed: readonly T[]): T | "all" {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : "all";
+}
 
 function isFlashModelEntry(m: GatewayModelInfo): boolean {
   const hay = `${m.id} ${m.displayName}`.toLowerCase();
@@ -43,19 +54,26 @@ export function useInterviewController(
   notify: (msg: string, isError?: boolean) => void,
   onJumpNote: (id: string) => void
 ) {
+  const savedInterview = getUiSessionState().interview;
+  const savedSelectedId = typeof savedInterview?.selectedId === "string" ? savedInterview.selectedId : "";
+  const savedElapsed =
+    typeof savedInterview?.inProgressElapsedSeconds === "number" && Number.isFinite(savedInterview.inProgressElapsedSeconds)
+      ? Math.max(0, Math.round(savedInterview.inProgressElapsedSeconds))
+      : 0;
+
   const questions = ref<InterviewQuestionListItem[]>([]);
   const listLoading = ref(false);
   const detailLoading = ref(false);
-  const selectedId = ref("");
+  const selectedId = ref(savedSelectedId);
   const detail = ref<InterviewQuestionDetail | null>(null);
   const activeSession = ref<InterviewSession | null>(null);
 
-  const category = ref<InterviewCategory | "all">("all");
-  const difficulty = ref<InterviewDifficulty | "all">("all");
-  const statusFilter = ref<InterviewMasteryStatus | "all">("all");
-  const selectedTags = ref<string[]>([]);
-  const query = ref("");
-  const listCollapsed = ref(false);
+  const category = ref<InterviewCategory | "all">(pickFilterValue(savedInterview?.category, INTERVIEW_CATEGORY_VALUES));
+  const difficulty = ref<InterviewDifficulty | "all">(pickFilterValue(savedInterview?.difficulty, INTERVIEW_DIFFICULTY_VALUES));
+  const statusFilter = ref<InterviewMasteryStatus | "all">(pickFilterValue(savedInterview?.statusFilter, INTERVIEW_STATUS_VALUES));
+  const selectedTags = ref<string[]>(Array.isArray(savedInterview?.selectedTags) ? [...savedInterview.selectedTags] : []);
+  const query = ref(typeof savedInterview?.query === "string" ? savedInterview.query : "");
+  const listCollapsed = ref(savedInterview?.listCollapsed === true);
 
   const settings = ref<InterviewSettings>({
     defaultModel: "",
@@ -94,10 +112,23 @@ export function useInterviewController(
     resolveModelReasoningLevels(settings.value.defaultModel)
   );
 
-  const draftAnswer = ref("");
+  const draftAnswers = ref<Record<string, string>>({ ...(savedInterview?.draftAnswers ?? {}) });
+  const draftAnswer = computed<string>({
+    get: () => (selectedId.value ? (draftAnswers.value[selectedId.value] ?? "") : ""),
+    set: (val) => {
+      const id = selectedId.value;
+      if (!id) return;
+      const prev = draftAnswers.value[id] ?? "";
+      if (prev === val) return;
+      const next = { ...draftAnswers.value };
+      if (val) next[id] = val;
+      else delete next[id];
+      draftAnswers.value = next;
+    }
+  });
   const exporting = ref(false);
   const generating = ref(false);
-  const reportOpen = ref(false);
+  const reportOpen = ref(savedInterview?.reportOpen === true);
   const generateModalOpen = ref(false);
 
   // 按题目 ID 隔离流式追问与评估状态，彻底杜绝切换会话时串流与跨题覆盖
@@ -119,11 +150,15 @@ export function useInterviewController(
   const streamContent = computed(() => activeStream.value?.content ?? "");
   const streamReasoning = computed(() => activeStream.value?.reasoning ?? "");
 
-  const elapsedSeconds = ref(0);
+  const elapsedSeconds = ref(savedSelectedId ? savedElapsed : 0);
   const timerRunning = ref(false);
   let timerHandle: number | undefined;
   let unsubscribeStream: (() => void) | null = null;
   let reqSeq = 0;
+  let pendingElapsedRestore: { id: string; seconds: number } | null =
+    savedSelectedId && savedElapsed > 0 ? { id: savedSelectedId, seconds: savedElapsed } : null;
+  let pendingReportRestoreId: string | null =
+    savedInterview?.reportOpen === true && savedSelectedId ? savedSelectedId : null;
 
   function nextRequestId(prefix: string): string {
     reqSeq += 1;
@@ -200,6 +235,24 @@ export function useInterviewController(
     elapsedSeconds.value = 0;
   }
 
+  function persistInterviewCoreState(): void {
+    patchUiSessionState({
+      interview: {
+        selectedId: selectedId.value || null,
+        category: category.value,
+        difficulty: difficulty.value,
+        statusFilter: statusFilter.value,
+        selectedTags: [...selectedTags.value],
+        query: query.value,
+        listCollapsed: listCollapsed.value,
+        reportOpen: reportOpen.value
+      }
+    });
+  }
+  watch([selectedId, category, difficulty, statusFilter, selectedTags, query, listCollapsed, reportOpen], persistInterviewCoreState);
+  watch(draftAnswers, () => patchUiSessionState({ interview: { draftAnswers: { ...draftAnswers.value } } }));
+  watch(elapsedSeconds, () => patchUiSessionState({ interview: { inProgressElapsedSeconds: elapsedSeconds.value } }));
+
   async function loadModels(): Promise<void> {
     const cached = getCachedGatewayCatalog();
     if (cached?.ok) {
@@ -219,15 +272,18 @@ export function useInterviewController(
     try {
       const items = await window.myvibe.listInterviewQuestions({});
       questions.value = items;
-      if (!preserveSelection || !selectedId.value || !items.some((i) => i.id === selectedId.value)) {
-        const firstTarget = filteredQuestions.value[0] ?? items[0];
-        if (firstTarget) {
-          await selectQuestion(firstTarget.id);
-        } else {
-          selectedId.value = "";
-          detail.value = null;
-          activeSession.value = null;
-        }
+      const currentId = selectedId.value;
+      if (preserveSelection && currentId && items.some((i) => i.id === currentId)) {
+        if (!detail.value || detail.value.question.id !== currentId) await selectQuestion(currentId);
+        return;
+      }
+      const firstTarget = filteredQuestions.value[0] ?? items[0];
+      if (firstTarget) {
+        await selectQuestion(firstTarget.id);
+      } else {
+        selectedId.value = "";
+        detail.value = null;
+        activeSession.value = null;
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), true);
@@ -239,8 +295,12 @@ export function useInterviewController(
   async function selectQuestion(id: string): Promise<void> {
     selectedId.value = id;
     detailLoading.value = true;
-    reportOpen.value = false;
+    if (pendingReportRestoreId === id) pendingReportRestoreId = null;
+    else reportOpen.value = false;
+    const restoredElapsed = pendingElapsedRestore?.id === id ? pendingElapsedRestore.seconds : 0;
+    pendingElapsedRestore = null;
     resetTimer();
+    if (restoredElapsed > 0) elapsedSeconds.value = restoredElapsed;
     const pending = questionStreams.value[id];
     activeSession.value = pending?.optimisticSession ?? null;
     try {
@@ -256,8 +316,11 @@ export function useInterviewController(
         activeSession.value = latest;
         if (latest?.evaluation) {
           elapsedSeconds.value = latest.elapsedSeconds;
+        } else if (restoredElapsed <= 0 && latest?.status === "in_progress") {
+          elapsedSeconds.value = latest.elapsedSeconds || 0;
         }
       }
+      if (!activeSession.value?.evaluation) reportOpen.value = false;
     } catch (err) {
       if (selectedId.value === id) {
         notify(err instanceof Error ? err.message : String(err), true);
@@ -564,7 +627,7 @@ export function useInterviewController(
     } catch {
       // 使用默认设置
     }
-    await Promise.all([refreshList(false), loadModels()]);
+    await Promise.all([refreshList(true), loadModels()]);
     // 首次进入或旧配置为空时，立即落盘具体的默认模型与思考强度（所选即所得，不显示虚无“默认”）
     if (gatewayModels.value.length > 0) {
       const patch: Partial<InterviewSettings> = {};
