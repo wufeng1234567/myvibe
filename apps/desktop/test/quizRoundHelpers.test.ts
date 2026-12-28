@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import type { QuizAnswerOutcome, QuizQuestion } from "@myvibe/core";
 import {
   buildMistakesMarkdown,
+  buildOptionExplainRows,
+  buildShuffleOrderMap,
   computeSheetStatus,
   expectedDisplayLabels,
   findNextUnansweredIndex,
@@ -14,7 +16,8 @@ import {
   reconcileSnapshotAnswers,
   reconcileSnapshotOptionKeys,
   reconcileSnapshotOutcomes,
-  stepMatchingIndex
+  stepMatchingIndex,
+  userAnswerDisplay
 } from "../src/renderer/src/components/quiz/quizRoundHelpers.js";
 import { collectMistakeItems } from "../src/renderer/src/components/quiz/quizIOActions.js";
 
@@ -349,5 +352,63 @@ describe("quizRoundHelpers", () => {
       byId
     );
     assert.deepEqual(Object.keys(outcomes), ["q1"]);
+  });
+
+  it("sorts shuffled choice labels in screen order for expected answers and user selections", () => {
+    const multi = makeQuestion({
+      type: "multiple",
+      options: [
+        { key: "A", text: "甲" },
+        { key: "B", text: "乙" },
+        { key: "C", text: "丙" },
+        { key: "D", text: "丁" }
+      ],
+      answer: ["A", "B", "D"]
+    });
+    const shuffled = ["B", "D", "A", "C"];
+    assert.deepEqual(expectedDisplayLabels(multi, shuffled, ["A", "B", "D"]), ["A", "B", "C"]);
+    assert.deepEqual(expectedDisplayLabels(multi, shuffled, ["Z", "B"]), ["A", "Z"]);
+    assert.equal(userAnswerDisplay(multi, ["A", "D", "B"], [], shuffled), "A、B、C");
+  });
+
+  it("builds exact shuffle order map only for shuffled choice questions", () => {
+    const q = makeQuestion({
+      type: "multiple",
+      options: [
+        { key: "A", text: "甲" },
+        { key: "B", text: "乙" },
+        { key: "C", text: "丙" },
+        { key: "D", text: "丁" }
+      ]
+    });
+    assert.deepEqual(buildShuffleOrderMap(q, ["A", "B", "C", "D"]), []);
+    assert.deepEqual(buildShuffleOrderMap(makeQuestion({ type: "judge", options: [{ key: "T", text: "对" }, { key: "F", text: "错" }] }), ["F", "T"]), []);
+    assert.deepEqual(buildShuffleOrderMap(makeQuestion({ type: "fill", options: [] }), []), []);
+    assert.deepEqual(buildShuffleOrderMap(makeQuestion({ type: "short", options: [] }), []), []);
+    assert.deepEqual(buildShuffleOrderMap(makeQuestion({ options: [{ key: "A", text: "唯一" }] }), ["A"]), []);
+    assert.deepEqual(buildShuffleOrderMap(q, ["B", "D", "A", "C"]), [
+      { origLetter: "A", shownLetter: "C" },
+      { origLetter: "B", shownLetter: "A" },
+      { origLetter: "C", shownLetter: "D" },
+      { origLetter: "D", shownLetter: "B" }
+    ]);
+  });
+
+  it("builds option explain rows ordered by current screen letters and skips blanks", () => {
+    const opt = (key: string, text: string, explain?: string) =>
+      ({ key, text, ...(explain !== undefined ? { explain } : {}) }) as QuizQuestion["options"][number];
+    const q = makeQuestion({
+      type: "multiple",
+      options: [
+        opt("A", "甲", "  解析甲  "),
+        opt("B", "乙", "解析乙"),
+        opt("C", "丙", "   "),
+        opt("D", "丁")
+      ]
+    });
+    assert.deepEqual(buildOptionExplainRows(q, ["B", "D", "A", "C"]), [
+      { key: "B", letter: "A", explain: "解析乙" },
+      { key: "A", letter: "C", explain: "解析甲" }
+    ]);
   });
 });

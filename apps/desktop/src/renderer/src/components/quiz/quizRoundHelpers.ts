@@ -2,7 +2,7 @@
  * 刷题纯函数辅助：多空填空读写、已答统计、展示字母映射、多选三态、
  * 关键词过滤与错题经验笔记 Markdown 生成。全部无副作用、可单测。
  */
-import type { QuizAnswerOutcome, QuizQuestion } from "@myvibe/core";
+import type { QuizAnswerOutcome, QuizOption, QuizQuestion } from "@myvibe/core";
 import { displayLetterAt, questionTypeKind, typeLabelFor } from "../quizViewHelpers.js";
 
 const ANSWER_GROUP_ORDER = ["单选题", "多选题", "判断题", "填空题", "简答题", "计算题", "设计题"];
@@ -67,6 +67,21 @@ export function isQuestionAnswered(
   return (answers[q.id] || []).length > 0;
 }
 
+function sortDisplayLabels(displayKeys: readonly string[], keys: readonly string[]): string[] {
+  return keys
+    .map((rawKey) => {
+      const idx = displayKeys.findIndex((k) => k === rawKey || k.toUpperCase() === rawKey.toUpperCase());
+      return { idx, label: idx >= 0 ? displayLetterAt(idx) : rawKey };
+    })
+    .sort(
+      (a, b) =>
+        (a.idx >= 0 ? a.idx : Number.MAX_SAFE_INTEGER) - (b.idx >= 0 ? b.idx : Number.MAX_SAFE_INTEGER) ||
+        a.label.length - b.label.length ||
+        a.label.localeCompare(b.label)
+    )
+    .map((item) => item.label);
+}
+
 /** 原始 option.key → 当前展示位置字母（A/B/C/D） */
 export function optionDisplayLabel(displayKeys: string[], rawKey: string): string {
   const idx = displayKeys.findIndex((k) => k === rawKey || k.toUpperCase() === rawKey.toUpperCase());
@@ -76,7 +91,37 @@ export function optionDisplayLabel(displayKeys: string[], rawKey: string): strin
 export function expectedDisplayLabels(q: QuizQuestion, displayKeys: string[], expected: string[]): string[] {
   if (q.type === "fill") return expected;
   if (q.type === "judge") return expected.map((k) => q.options.find((o) => o.key === k)?.text ?? k);
-  return expected.map((k) => optionDisplayLabel(displayKeys, k));
+  return sortDisplayLabels(displayKeys, expected);
+}
+
+/** 生成洗牌后的「原序号→现序号」对照表；未洗牌或非选择题返回空数组 */
+export function buildShuffleOrderMap(
+  q: QuizQuestion,
+  displayKeys: readonly string[]
+): Array<{ origLetter: string; shownLetter: string }> {
+  if (q.type === "judge" || q.type === "fill" || q.type === "short" || q.options.length < 2) return [];
+  const origKeys = q.options.map((o) => o.key);
+  if (displayKeys.length === origKeys.length && origKeys.every((k, i) => displayKeys[i] === k)) return [];
+  const rows: Array<{ origLetter: string; shownLetter: string }> = [];
+  q.options.forEach((opt, origIdx) => {
+    const shownIdx = displayKeys.indexOf(opt.key);
+    if (shownIdx >= 0) rows.push({ origLetter: displayLetterAt(origIdx), shownLetter: displayLetterAt(shownIdx) });
+  });
+  return rows;
+}
+
+/** 按当前屏幕展示顺序提取带有效 explain 的选项解析行 */
+export function buildOptionExplainRows(
+  q: QuizQuestion,
+  displayKeys: readonly string[]
+): Array<{ key: string; letter: string; explain: string }> {
+  const rows: Array<{ key: string; letter: string; explain: string }> = [];
+  displayKeys.forEach((key, idx) => {
+    const opt = q.options.find((o) => o.key === key) as (QuizOption & { explain?: string }) | undefined;
+    const explain = typeof opt?.explain === "string" ? opt.explain.trim() : "";
+    if (explain) rows.push({ key, letter: displayLetterAt(idx), explain });
+  });
+  return rows;
 }
 
 function isChoiceOrJudge(q: QuizQuestion): boolean {
@@ -254,7 +299,8 @@ export function userAnswerDisplay(
   displayKeys: string[]
 ): string {
   if (q.type === "short" || q.type === "fill") return fillValues.filter((v) => v.trim()).join(" ｜ ");
-  return selectedKeys.map((k) => optionDisplayLabel(displayKeys, k)).join("、");
+  if (q.type === "judge") return selectedKeys.map((k) => optionDisplayLabel(displayKeys, k)).join("、");
+  return sortDisplayLabels(displayKeys, selectedKeys).join("、");
 }
 
 /** 逐题/筛选模式下按匹配下标序列前后步进 */

@@ -149,6 +149,18 @@
         <span v-else>背题模式</span>
         <span class="quiz-feedback-answer">正确答案：{{ correctAnswerLabel }}</span>
       </div>
+      <div v-if="optionExplainRows.length > 0" class="quiz-option-explains">
+        <div
+          v-for="row in optionExplainRows"
+          :key="row.key"
+          class="quiz-option-explain-row"
+          :class="optionExplainClass(row.key)"
+        >
+          <span class="quiz-option-explain-key">{{ row.letter }}.</span>
+          <span class="quiz-option-explain-text quiz-rich" v-html="quizRichHtml(row.explain)"></span>
+        </div>
+      </div>
+      <div v-else-if="shuffleMapText && feedbackExplanation" class="quiz-shuffle-map">原序对照：{{ shuffleMapText }}</div>
       <div v-if="feedbackExplanation" class="quiz-explanation quiz-rich" v-html="quizRichHtml(feedbackExplanation)"></div>
     </div>
 
@@ -188,7 +200,13 @@
 import { computed } from "vue";
 import type { QuizAnswerOutcome, QuizOption, QuizQuestion } from "@myvibe/core";
 import { displayLetterAt, quizRichHtml, typeLabelFor, visibleTags } from "../quizViewHelpers.js";
-import { fillBlankCount, expectedDisplayLabels, optionStateClass } from "./quizRoundHelpers.js";
+import {
+  buildOptionExplainRows,
+  buildShuffleOrderMap,
+  expectedDisplayLabels,
+  fillBlankCount,
+  optionStateClass
+} from "./quizRoundHelpers.js";
 import { openGlobalLightbox, type LightboxImageItem } from "../../utils/lightboxBus.js";
 import type { AnswerModeValue } from "./quizBridge.js";
 
@@ -254,6 +272,12 @@ const correctAnswerLabel = computed(() =>
   expectedDisplayLabels(props.q, props.displayKeys, props.outcome ? props.outcome.expected : props.q.answer).join(" / ")
 );
 const feedbackExplanation = computed(() => props.outcome?.explanation || props.q.explanation);
+const optionExplainRows = computed(() => buildOptionExplainRows(props.q, props.displayKeys));
+const shuffleMapText = computed(() =>
+  buildShuffleOrderMap(props.q, props.displayKeys)
+    .map((item) => `原 ${item.origLetter}→现 ${item.shownLetter}`)
+    .join(" · ")
+);
 
 function assetUrl(rel: string): string {
   return window.myvibe.getQuizAssetUrl(rel);
@@ -265,6 +289,14 @@ function optionByKey(key: string): QuizOption | undefined {
 
 function optionClass(key: string): string {
   return optionStateClass(props.q, key, props.selectedKeys, props.outcome, graded.value, props.mode === "review");
+}
+
+function optionExplainClass(key: string): string {
+  const cls = optionClass(key);
+  if (cls.includes("missed")) return "is-missed";
+  if (cls.includes("wrong")) return "is-wrong";
+  if (cls.includes("right")) return "is-right";
+  return "";
 }
 
 function openImages(clickedRel: string): void {
