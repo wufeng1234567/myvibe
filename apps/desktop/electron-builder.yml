@@ -6,8 +6,13 @@ directories:
   output: release
   buildResources: resources
 
+electronLanguages:
+  - zh-CN
+  - en-US
+
 files:
   - out/**/*
+  - mcp/**/*
   - resources/**/*
   - package.json
   - node_modules/**/*
