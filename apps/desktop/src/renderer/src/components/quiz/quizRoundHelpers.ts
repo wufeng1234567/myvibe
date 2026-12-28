@@ -94,22 +94,6 @@ export function expectedDisplayLabels(q: QuizQuestion, displayKeys: string[], ex
   return sortDisplayLabels(displayKeys, expected);
 }
 
-/** 生成洗牌后的「原序号→现序号」对照表；未洗牌或非选择题返回空数组 */
-export function buildShuffleOrderMap(
-  q: QuizQuestion,
-  displayKeys: readonly string[]
-): Array<{ origLetter: string; shownLetter: string }> {
-  if (q.type === "judge" || q.type === "fill" || q.type === "short" || q.options.length < 2) return [];
-  const origKeys = q.options.map((o) => o.key);
-  if (displayKeys.length === origKeys.length && origKeys.every((k, i) => displayKeys[i] === k)) return [];
-  const rows: Array<{ origLetter: string; shownLetter: string }> = [];
-  q.options.forEach((opt, origIdx) => {
-    const shownIdx = displayKeys.indexOf(opt.key);
-    if (shownIdx >= 0) rows.push({ origLetter: displayLetterAt(origIdx), shownLetter: displayLetterAt(shownIdx) });
-  });
-  return rows;
-}
-
 /** 按当前屏幕展示顺序提取带有效 explain 的选项解析行 */
 export function buildOptionExplainRows(
   q: QuizQuestion,

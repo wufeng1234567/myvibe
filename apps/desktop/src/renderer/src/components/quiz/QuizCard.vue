@@ -160,7 +160,6 @@
           <span class="quiz-option-explain-text quiz-rich" v-html="quizRichHtml(row.explain)"></span>
         </div>
       </div>
-      <div v-else-if="shuffleMapText && feedbackExplanation" class="quiz-shuffle-map">原序对照：{{ shuffleMapText }}</div>
       <div v-if="feedbackExplanation" class="quiz-explanation quiz-rich" v-html="quizRichHtml(feedbackExplanation)"></div>
     </div>
 
@@ -202,7 +201,6 @@ import type { QuizAnswerOutcome, QuizOption, QuizQuestion } from "@myvibe/core";
 import { displayLetterAt, quizRichHtml, typeLabelFor, visibleTags } from "../quizViewHelpers.js";
 import {
   buildOptionExplainRows,
-  buildShuffleOrderMap,
   expectedDisplayLabels,
   fillBlankCount,
   optionStateClass
@@ -273,11 +271,6 @@ const correctAnswerLabel = computed(() =>
 );
 const feedbackExplanation = computed(() => props.outcome?.explanation || props.q.explanation);
 const optionExplainRows = computed(() => buildOptionExplainRows(props.q, props.displayKeys));
-const shuffleMapText = computed(() =>
-  buildShuffleOrderMap(props.q, props.displayKeys)
-    .map((item) => `原 ${item.origLetter}→现 ${item.shownLetter}`)
-    .join(" · ")
-);
 
 function assetUrl(rel: string): string {
   return window.myvibe.getQuizAssetUrl(rel);
