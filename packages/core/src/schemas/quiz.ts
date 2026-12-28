@@ -16,7 +16,8 @@ export type QuizQuestionType = z.infer<typeof QuizQuestionTypeSchema>;
 export const QuizOptionSchema = z.object({
   key: z.string().min(1).max(16),
   text: z.string().min(1).max(4000),
-  image: z.string().max(500).optional()
+  image: z.string().max(500).optional(),
+  explain: z.string().max(4000).optional()
 });
 export type QuizOption = z.infer<typeof QuizOptionSchema>;
 

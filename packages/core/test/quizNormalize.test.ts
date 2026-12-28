@@ -4,7 +4,9 @@ import {
   CANONICAL_JUDGE_OPTIONS,
   gradeQuizResponse,
   normalizeQuizAnswers,
+  normalizeQuizOptions,
   normalizeQuizQuestionDraft,
+  quizQuestionFingerprint,
   resolveJudgeCanonicalAnswer,
   splitQuizOptionLine
 } from "../src/quiz/quizNormalize.js";
@@ -111,5 +113,73 @@ describe("quizNormalize splitQuizOptionLine brace and sequence guards", () => {
     assert.deepEqual(splitQuizOptionLine("A. 甲  B. 乙"), ["A. 甲", "B. 乙"]);
     assert.deepEqual(splitQuizOptionLine("A. 甲  C. 丙  D. 丁"), ["A. 甲  C. 丙  D. 丁"]);
     assert.deepEqual(splitQuizOptionLine("正文 A. 甲  B. 乙"), ["正文 A. 甲  B. 乙"]);
+  });
+});
+
+describe("quizNormalize option.explain", () => {
+  it("preserves and cleans option.explain, supports explanation/note aliases, caps at 4000, and omits empty values", () => {
+    const longNote = "x".repeat(4100);
+    const opts = normalizeQuizOptions([
+      { key: "A", text: "甲", explain: "  Ａ\u200b 解析　内容  " },
+      { key: "B", text: "乙", explanation: "  别名解释  " },
+      { key: "C", text: "丙", note: longNote },
+      { key: "D", text: "丁", explain: "   \u200b  " }
+    ]);
+    assert.equal(opts.length, 4);
+    assert.equal(opts[0].explain, "A 解析 内容");
+    assert.equal(opts[1].explain, "别名解释");
+    assert.equal(opts[2].explain?.length, 4000);
+    assert.equal("explain" in opts[3], false);
+
+    const recordOpts = normalizeQuizOptions({
+      A: { text: "一", explain: " 解释一 " },
+      B: { text: "二", note: "" }
+    });
+    assert.equal(recordOpts[0].explain, "解释一");
+    assert.equal("explain" in recordOpts[1], false);
+  });
+
+  it("ignores option.explain in quizQuestionFingerprint and keeps judge canonical T/F intact", () => {
+    const q1 = normalizeQuizQuestionDraft(
+      {
+        type: "single",
+        stem: "测试题",
+        options: [
+          { key: "A", text: "甲", explain: "解释 A" },
+          { key: "B", text: "乙", explain: "解释 B" }
+        ],
+        answer: "A"
+      },
+      0
+    ).question!;
+    const q2 = normalizeQuizQuestionDraft(
+      {
+        type: "single",
+        stem: "测试题",
+        options: [
+          { key: "A", text: "甲" },
+          { key: "B", text: "乙", explain: "完全不同的解释" }
+        ],
+        answer: "A"
+      },
+      0
+    ).question!;
+    assert.equal(quizQuestionFingerprint(q1), quizQuestionFingerprint(q2));
+
+    const judge = normalizeQuizQuestionDraft(
+      {
+        type: "judge",
+        stem: "判断题",
+        options: [
+          { key: "T", text: "对", explain: "   " },
+          { key: "F", text: "错", explain: "" }
+        ],
+        answer: "T"
+      },
+      0
+    ).question!;
+    assert.deepEqual(judge.options, CANONICAL_JUDGE_OPTIONS);
+    assert.equal("explain" in judge.options[0], false);
+    assert.equal("explain" in judge.options[1], false);
   });
 });

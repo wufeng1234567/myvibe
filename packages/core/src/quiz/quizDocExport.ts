@@ -43,6 +43,7 @@ export interface QuizPaperOption {
   letter: string;
   text: string;
   image?: QuizPaperImage;
+  explain?: string;
 }
 
 export interface QuizPaperItem {
@@ -192,6 +193,17 @@ function loadPaperImage(
   }
 }
 
+function formatOptionExplainLines(options: readonly QuizPaperOption[]): string[] {
+  const lines: string[] = [];
+  for (const opt of options) {
+    const exp = opt.explain?.trim();
+    if (!exp) continue;
+    const parts = exp.split("\n").map((l) => l.trim()).filter(Boolean);
+    parts.forEach((line, i) => lines.push(i === 0 ? `${opt.letter}: ${line}` : `  ${line}`));
+  }
+  return lines;
+}
+
 /** 按指定顺序与选项乱序准备导出试卷数据，并把答案字母重映射为导出后的展示字母 */
 export function prepareQuizPaper(root: string, options: QuizExportDocumentOptions): QuizPaper {
   const detail = getQuizBankDetail(root, options.bankId);
@@ -228,7 +240,13 @@ export function prepareQuizPaper(root: string, options: QuizExportDocumentOption
       letterByRawKey.set(k.toUpperCase(), letter);
       const image = opt.image ? loadPaperImage(root, opt.image, warnings, imgCache) ?? undefined : undefined;
       if (image) imageCount += 1;
-      return { letter, text: opt.text, ...(image ? { image } : {}) };
+      const explain = opt.explain?.trim();
+      return {
+        letter,
+        text: opt.text,
+        ...(image ? { image } : {}),
+        ...(explain ? { explain } : {})
+      };
     });
 
     const paperImages: QuizPaperImage[] = [];
@@ -395,6 +413,9 @@ export function buildQuizDocxBuffer(paper: QuizPaper): Buffer {
           color: item.pendingAnswer ? "B45309" : "15803D"
         })
       );
+      for (const line of formatOptionExplainLines(item.options)) {
+        body.push(p(line, { sizeHalfPt: 20, indent: 360, after: 25, color: "374151" }));
+      }
       if (item.explanation.trim()) {
         for (const line of item.explanation.split("\n")) {
           if (line.trim()) body.push(p(`解析：${line.trim()}`, { sizeHalfPt: 20, indent: 360, after: 25, color: "374151" }));
@@ -559,6 +580,14 @@ export async function buildQuizPdfBuffer(paper: QuizPaper): Promise<Buffer> {
           `答案：${item.answerLabel}`,
           { indent: 14, width: usableW - 14, lineGap: 2 }
         );
+        const optExplainLines = formatOptionExplainLines(item.options);
+        if (optExplainLines.length > 0) {
+          doc.fontSize(9.5).fillColor("#374151").text(optExplainLines.join("\n"), {
+            indent: 14,
+            width: usableW - 14,
+            lineGap: 2
+          });
+        }
         if (item.explanation.trim()) {
           doc.fontSize(9.5).fillColor("#374151").text(`解析：${item.explanation.trim()}`, {
             indent: 14,

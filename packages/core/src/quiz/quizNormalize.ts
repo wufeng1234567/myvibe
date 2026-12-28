@@ -137,7 +137,7 @@ function nextFreeOptionKey(used: Set<string>): string {
  * 自动拆 "A. 文本"、自动补选项字母、去重同文选项、限制最多 16 个。
  */
 export function normalizeQuizOptions(raw: unknown): QuizOption[] {
-  const collected: Array<{ key?: string; text: string; image?: string }> = [];
+  const collected: Array<{ key?: string; text: string; image?: string; explain?: string }> = [];
 
   const pushText = (text: unknown) => {
     const cleaned = cleanQuizText(text);
@@ -161,18 +161,24 @@ export function normalizeQuizOptions(raw: unknown): QuizOption[] {
         const text = cleanQuizText(o.text ?? o.label ?? o.content ?? o.value ?? "");
         if (!text) continue;
         const rawKey = o.key ?? o.letter ?? o.optionKey;
+        const explain = cleanQuizText(o.explain ?? o.explanation ?? o.note ?? "").slice(0, 4000);
         collected.push({
           key: rawKey === undefined ? undefined : String(rawKey),
           text,
-          image: typeof o.image === "string" && o.image.trim() ? o.image.trim() : undefined
+          image: typeof o.image === "string" && o.image.trim() ? o.image.trim() : undefined,
+          ...(explain ? { explain } : {})
         });
       }
     }
   } else if (raw && typeof raw === "object") {
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      const text = typeof v === "string" ? v : v && typeof v === "object" ? (v as Record<string, unknown>).text : "";
+      const obj = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+      const text = typeof v === "string" ? v : obj ? obj.text : "";
       if (typeof text !== "string") continue;
-      collected.push({ key: k, text: cleanQuizText(text) });
+      const explain = obj
+        ? cleanQuizText(obj.explain ?? obj.explanation ?? obj.note ?? "").slice(0, 4000)
+        : "";
+      collected.push({ key: k, text: cleanQuizText(text), ...(explain ? { explain } : {}) });
     }
   }
 
@@ -187,7 +193,12 @@ export function normalizeQuizOptions(raw: unknown): QuizOption[] {
     if (!key || usedKeys.has(key)) key = nextFreeOptionKey(usedKeys);
     usedKeys.add(key);
     usedTexts.add(text);
-    out.push({ key, text, ...(c.image ? { image: c.image } : {}) });
+    out.push({
+      key,
+      text,
+      ...(c.image ? { image: c.image } : {}),
+      ...(c.explain ? { explain: c.explain } : {})
+    });
   }
   return out;
 }
