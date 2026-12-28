@@ -169,7 +169,7 @@ export function reconcileSnapshotOutcomes(
       const validKeys = new Set(q.options.map((o) => o.key));
       if (!Array.isArray(outcome.expected) || outcome.expected.some((k) => !validKeys.has(k))) continue;
     }
-    result[qid] = outcome;
+    result[qid] = q ? { ...outcome, explanation: q.explanation } : outcome;
   }
   return result;
 }
@@ -240,6 +240,7 @@ export interface MistakeExportItem {
   userResponseText: string;
   expectedText: string;
   explanation: string;
+  displayKeys?: string[];
 }
 
 export function buildMistakesMarkdown(
@@ -263,7 +264,34 @@ export function buildMistakesMarkdown(
     const { q } = it;
     lines.push(`## ${idx + 1}. [${typeLabelFor(q)}] ${q.stem}`, "");
     if (q.options.length > 0) {
-      for (const o of q.options) lines.push(`- ${o.key}. ${o.text}`);
+      const optionByKey = new Map(q.options.map((o) => [o.key, o]));
+      const orderedOptions: QuizOption[] = [];
+      const seen = new Set<string>();
+      const hasDisplayKeys = Boolean(it.displayKeys && it.displayKeys.length > 0);
+      if (hasDisplayKeys) {
+        for (const k of it.displayKeys!) {
+          const opt = optionByKey.get(k);
+          if (opt && !seen.has(opt.key)) {
+            seen.add(opt.key);
+            orderedOptions.push(opt);
+          }
+        }
+        for (const opt of q.options) {
+          if (!seen.has(opt.key)) {
+            seen.add(opt.key);
+            orderedOptions.push(opt);
+          }
+        }
+      } else {
+        orderedOptions.push(...q.options);
+      }
+      orderedOptions.forEach((o, optIdx) => {
+        const label = hasDisplayKeys ? displayLetterAt(optIdx) : o.key;
+        lines.push(`- ${label}. ${o.text}`);
+        const rawExplain = (o as QuizOption & { explain?: string }).explain;
+        const optExplain = typeof rawExplain === "string" ? rawExplain.trim() : "";
+        if (optExplain) lines.push(`  - 解析：${optExplain}`);
+      });
       lines.push("");
     }
     lines.push(`- **我的作答**：${it.userResponseText || "（未作答）"}`);

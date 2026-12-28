@@ -97,9 +97,28 @@ function submitForm() {
     stem: stem.value.trim(), answer, explanation: explanation.value, tags, source: source.value.trim()
   };
   if (q.type === "single" || q.type === "multiple") {
-    const lines = optionsText.value.split("\n").map((s) => s.trim()).filter(Boolean);
-    if (lines.length < 2) { localError.value = "选择题至少需要 2 个选项"; return; }
-    patch.options = lines;
+    const initialOptionsText = q.options.map((o) => `${o.key}. ${o.text}`).join("\n").trim();
+    if (optionsText.value.replace(/\r\n/g, "\n").trim() !== initialOptionsText) {
+      const lines = optionsText.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const existingByKey = new Map(q.options.map((o) => [o.key.toUpperCase(), o]));
+      const parsedOptions = lines
+        .map((line, idx) => {
+          const match = line.match(/^([A-Za-z])[.．、:：)）]\s*(.*)$/);
+          const fallbackKey = q.options[idx]?.key ?? String.fromCharCode(65 + idx);
+          const key = (match ? match[1] : fallbackKey).toUpperCase();
+          const text = (match ? match[2] : line).trim();
+          const prev = existingByKey.get(key) as (typeof q.options[number] & { explain?: string }) | undefined;
+          return {
+            key,
+            text,
+            ...(prev?.image ? { image: prev.image } : {}),
+            ...(prev?.explain ? { explain: prev.explain } : {})
+          };
+        })
+        .filter((o) => o.text.length > 0);
+      if (parsedOptions.length < 2) { localError.value = "选择题至少需要 2 个选项"; return; }
+      patch.options = parsedOptions;
+    }
   }
   emit("save", patch);
 }

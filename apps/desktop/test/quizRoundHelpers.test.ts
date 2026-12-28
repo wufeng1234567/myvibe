@@ -387,4 +387,63 @@ describe("quizRoundHelpers", () => {
       { key: "A", letter: "C", explain: "解析甲" }
     ]);
   });
+
+  it("refreshes stale snapshot outcome explanation from the current question", () => {
+    const q = makeQuestion({ id: "q1", explanation: "最新解析" });
+    const byId = new Map<string, QuizQuestion>([["q1", q]]);
+    const outcomes = reconcileSnapshotOutcomes(
+      {
+        q1: makeOutcome({ questionId: "q1", expected: ["B"], explanation: "旧快照解析" }),
+        qMissing: makeOutcome({ questionId: "qMissing", expected: ["A"], explanation: "保留旧解析" })
+      },
+      byId
+    );
+    assert.equal(outcomes.q1.explanation, "最新解析");
+    assert.equal(outcomes.qMissing.explanation, "保留旧解析");
+  });
+
+  it("aligns shuffled letters, option explains, and fresh explanations in mistake exports", () => {
+    const opt = (key: string, text: string, explain?: string) =>
+      ({ key, text, ...(explain !== undefined ? { explain } : {}) }) as QuizQuestion["options"][number];
+    const q = makeQuestion({
+      id: "q1",
+      type: "multiple",
+      options: [
+        opt("A", "选项甲", "  甲解析  "),
+        opt("B", "选项乙"),
+        opt("C", "选项丙", "丙解析")
+      ],
+      answer: ["A", "C"],
+      explanation: "题库新解析"
+    });
+    const shuffled = ["C", "B", "A"];
+    const items = collectMistakeItems({
+      questions: [q],
+      fallbackWrongIds: ["q1"],
+      outcomes: {
+        q1: makeOutcome({
+          questionId: "q1",
+          correct: false,
+          expected: ["A", "C"],
+          normalizedResponse: ["B"],
+          explanation: "快照旧解析"
+        })
+      },
+      answers: { q1: ["B"] },
+      fillAnswers: {},
+      optionKeys: { q1: shuffled }
+    });
+    assert.equal(items.length, 1);
+    assert.deepEqual(items[0].displayKeys, shuffled);
+    assert.equal(items[0].userResponseText, "B");
+    assert.equal(items[0].expectedText, "A / C");
+    assert.equal(items[0].explanation, "题库新解析");
+
+    const md = buildMistakesMarkdown("错题集", "bank.md", items);
+    assert.match(md, /- A\. 选项丙\n  - 解析：丙解析\n- B\. 选项乙\n- C\. 选项甲\n  - 解析：甲解析\n/);
+    assert.match(md, /- \*\*我的作答\*\*：B/);
+    assert.match(md, /- \*\*正确答案 \/ 参考答案\*\*：A \/ C/);
+    assert.match(md, /题库新解析/);
+    assert.doesNotMatch(md, /快照旧解析/);
+  });
 });

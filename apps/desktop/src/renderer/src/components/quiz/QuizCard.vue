@@ -269,7 +269,7 @@ const showObjectiveFeedback = computed(() => props.q.type !== "short" && (graded
 const correctAnswerLabel = computed(() =>
   expectedDisplayLabels(props.q, props.displayKeys, props.outcome ? props.outcome.expected : props.q.answer).join(" / ")
 );
-const feedbackExplanation = computed(() => props.outcome?.explanation || props.q.explanation);
+const feedbackExplanation = computed(() => props.q.explanation || props.outcome?.explanation);
 const optionExplainRows = computed(() => buildOptionExplainRows(props.q, props.displayKeys));
 
 function assetUrl(rel: string): string {

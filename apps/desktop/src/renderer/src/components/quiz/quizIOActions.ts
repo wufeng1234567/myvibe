@@ -87,7 +87,8 @@ export function collectMistakeItems(params: {
       q,
       userResponseText: userText || outcome?.normalizedResponse?.join(" ｜ ") || "",
       expectedText,
-      explanation: outcome?.explanation || q.explanation
+      explanation: q.explanation || outcome?.explanation || "",
+      displayKeys
     });
   }
   return items;
