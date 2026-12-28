@@ -36,8 +36,8 @@ export const QUIZ_TEMPLATE_DATA = {
     {
       type: "judge",
       stem: "在 HTTP 中，GET 请求通常用于获取资源。",
-      options: ["A. 正确", "B. 错误"],
-      answer: "A",
+      options: [{ key: "T", text: "对" }, { key: "F", text: "错" }],
+      answer: "T",
       explanation: "GET 语义为获取资源，幂等。"
     },
     {

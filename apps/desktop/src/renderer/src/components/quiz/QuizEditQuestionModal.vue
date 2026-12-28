@@ -9,7 +9,8 @@
         <div class="quiz-edit-body">
           <div class="quiz-edit-type">题型：{{ question.type }} · ID：{{ question.id }}</div>
           <label class="quiz-field">题干（支持公式 / Markdown 表格 / 代码块）<textarea v-model="stem" class="quiz-textarea" rows="4"></textarea></label>
-          <label v-if="question.type !== 'short' && question.type !== 'fill'" class="quiz-field">
+          <div v-if="question.type === 'judge'" class="quiz-edit-type">选项固定为 T（对）/ F（错）</div>
+          <label v-else-if="question.type !== 'short' && question.type !== 'fill'" class="quiz-field">
             选项（每行一个，格式 A. 文本）
             <textarea v-model="optionsText" class="quiz-textarea" rows="4"></textarea>
           </label>
@@ -77,6 +78,7 @@ const answerHint = computed(() => {
   if (q.type === "short") return "参考答案要点（每行一条或一段）";
   if (q.type === "fill" && fillBlankCount(q) > 1) return "各空答案（按空序每行一项，同空等价答案用 | 分隔）";
   if (q.type === "fill") return "可接受答案（多个等价答案用 | 分隔）";
+  if (q.type === "judge") return "正确答案（判断题填 T 或 F）";
   return "正确答案选项字母（单选填 A，多选填 A,C 或 AC）";
 });
 
@@ -94,7 +96,7 @@ function submitForm() {
   const patch: Record<string, unknown> = {
     stem: stem.value.trim(), answer, explanation: explanation.value, tags, source: source.value.trim()
   };
-  if (q.type === "single" || q.type === "multiple" || q.type === "judge") {
+  if (q.type === "single" || q.type === "multiple") {
     const lines = optionsText.value.split("\n").map((s) => s.trim()).filter(Boolean);
     if (lines.length < 2) { localError.value = "选择题至少需要 2 个选项"; return; }
     patch.options = lines;

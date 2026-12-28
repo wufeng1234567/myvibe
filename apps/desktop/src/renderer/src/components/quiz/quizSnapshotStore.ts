@@ -7,6 +7,7 @@ import type { Ref } from "vue";
 import type { QuizAnswerOutcome, QuizBankDetail, QuizQuestion, QuizSessionSnapshot, QuizSettings } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { toSnapshotWithExtras, type QuizSnapshotFilters, type QuizSavedNormalRound, type SnapshotExtras } from "./quizBridge.js";
+import { reconcileSnapshotAnswers, reconcileSnapshotOptionKeys, reconcileSnapshotOutcomes } from "./quizRoundHelpers.js";
 
 export interface SnapshotFilterRefs {
   tagFilter: Ref<string>;
@@ -99,10 +100,13 @@ export function applySessionSnapshot(snap: QuizSessionSnapshot, s: SnapshotRefs)
   s.queue.value = s.settings.value.shuffleQuestions
     ? originalIds
     : [...originalIds].sort((a, b) => (s.questionById.value.get(a)?.order ?? 0) - (s.questionById.value.get(b)?.order ?? 0));
-  s.optionKeys.value = snap.optionKeys ?? {};
-  s.answers.value = snap.answers ?? {};
+  s.optionKeys.value = reconcileSnapshotOptionKeys(snap.optionKeys, s.questionById.value, s.queue.value);
+  s.answers.value = reconcileSnapshotAnswers(snap.answers, s.questionById.value);
   s.fillAnswers.value = snap.fillAnswers ?? {};
-  s.outcomes.value = (snap.outcomes ?? {}) as Record<string, QuizAnswerOutcome>;
+  s.outcomes.value = reconcileSnapshotOutcomes(
+    snap.outcomes as Record<string, QuizAnswerOutcome> | undefined,
+    s.questionById.value
+  );
   s.roundSeed.value = snap.seed ?? 0;
   s.cursor.value = Math.max(0, s.queue.value.indexOf(curId));
   const extra = snap as QuizSessionSnapshot & SnapshotExtras;

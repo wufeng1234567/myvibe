@@ -75,7 +75,74 @@ export function optionDisplayLabel(displayKeys: string[], rawKey: string): strin
 
 export function expectedDisplayLabels(q: QuizQuestion, displayKeys: string[], expected: string[]): string[] {
   if (q.type === "fill") return expected;
+  if (q.type === "judge") return expected.map((k) => q.options.find((o) => o.key === k)?.text ?? k);
   return expected.map((k) => optionDisplayLabel(displayKeys, k));
+}
+
+function isChoiceOrJudge(q: QuizQuestion): boolean {
+  return q.type === "single" || q.type === "multiple" || q.type === "judge";
+}
+
+/** 仅当快照 optionKeys[qid] 与当前题目选项键集合与长度完全一致时保留，否则重置为题目默认顺序 */
+export function reconcileSnapshotOptionKeys(
+  snapOptionKeys: Record<string, string[]> | undefined,
+  questionById: Map<string, QuizQuestion>,
+  queue: readonly string[]
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  const source = snapOptionKeys ?? {};
+  for (const qid of queue) {
+    const q = questionById.get(qid);
+    if (!q) continue;
+    const canonical = q.options.map((o) => o.key);
+    const saved = source[qid];
+    const canonicalSet = new Set(canonical);
+    const valid =
+      Array.isArray(saved) &&
+      saved.length === canonical.length &&
+      new Set(saved).size === canonicalSet.size &&
+      saved.every((k) => canonicalSet.has(k));
+    result[qid] = valid ? [...saved] : canonical;
+  }
+  return result;
+}
+
+/** 过滤选择/判断题快照答案中已不存在于当前 q.options 的过期键 */
+export function reconcileSnapshotAnswers(
+  snapAnswers: Record<string, string[]> | undefined,
+  questionById: Map<string, QuizQuestion>
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  for (const [qid, selected] of Object.entries(snapAnswers ?? {})) {
+    if (!Array.isArray(selected)) continue;
+    const q = questionById.get(qid);
+    if (!q || !isChoiceOrJudge(q)) {
+      result[qid] = [...selected];
+      continue;
+    }
+    const validKeys = new Set(q.options.map((o) => o.key));
+    const filtered = selected.filter((k) => validKeys.has(k));
+    if (filtered.length > 0) result[qid] = filtered;
+  }
+  return result;
+}
+
+/** 丢弃选择/判断题中 expected 含已不存在键的过期判题结果，避免渲染幽灵红项 */
+export function reconcileSnapshotOutcomes(
+  snapOutcomes: Record<string, QuizAnswerOutcome> | undefined,
+  questionById: Map<string, QuizQuestion>
+): Record<string, QuizAnswerOutcome> {
+  const result: Record<string, QuizAnswerOutcome> = {};
+  for (const [qid, outcome] of Object.entries(snapOutcomes ?? {})) {
+    if (!outcome) continue;
+    const q = questionById.get(qid);
+    if (q && isChoiceOrJudge(q)) {
+      const validKeys = new Set(q.options.map((o) => o.key));
+      if (!Array.isArray(outcome.expected) || outcome.expected.some((k) => !validKeys.has(k))) continue;
+    }
+    result[qid] = outcome;
+  }
+  return result;
 }
 
 export function isExpectedOption(q: QuizQuestion, outcome: QuizAnswerOutcome | undefined, key: string): boolean {

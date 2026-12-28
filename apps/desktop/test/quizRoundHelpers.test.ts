@@ -4,12 +4,16 @@ import type { QuizAnswerOutcome, QuizQuestion } from "@myvibe/core";
 import {
   buildMistakesMarkdown,
   computeSheetStatus,
+  expectedDisplayLabels,
   findNextUnansweredIndex,
   formatElapsed,
   isQuestionAnswered,
   matchesKeyword,
   mergePreservedRoundState,
   optionStateClass,
+  reconcileSnapshotAnswers,
+  reconcileSnapshotOptionKeys,
+  reconcileSnapshotOutcomes,
   stepMatchingIndex
 } from "../src/renderer/src/components/quiz/quizRoundHelpers.js";
 import { collectMistakeItems } from "../src/renderer/src/components/quiz/quizIOActions.js";
@@ -262,5 +266,88 @@ describe("quizRoundHelpers", () => {
     });
     assert.deepEqual(exited.answers.q1, ["B"]);
     assert.equal(exited.outcomes.q1.correct, true);
+  });
+
+  it("displays canonical T/F judge labels directly and highlights T without dual mapping", () => {
+    const judge = makeQuestion({
+      id: "qj",
+      type: "judge",
+      options: [
+        { key: "T", text: "对" },
+        { key: "F", text: "错" }
+      ],
+      answer: ["T"]
+    });
+    assert.deepEqual(expectedDisplayLabels(judge, ["F", "T"], ["T"]), ["对"]);
+    assert.deepEqual(expectedDisplayLabels(judge, ["F", "T"], ["F"]), ["错"]);
+    assert.equal(
+      optionStateClass(
+        judge,
+        "T",
+        ["T"],
+        makeOutcome({ questionId: "qj", correct: true, expected: ["T"], normalizedResponse: ["T"] }),
+        true
+      ),
+      "selected right"
+    );
+  });
+
+  it("reconciles stale snapshot optionKeys, answers, and outcomes while preserving valid shuffled order", () => {
+    const qStale = makeQuestion({
+      id: "q1",
+      options: [
+        { key: "A", text: "甲" },
+        { key: "B", text: "乙" },
+        { key: "C", text: "丙" },
+        { key: "D", text: "丁" }
+      ],
+      answer: ["A"]
+    });
+    const qShuffled = makeQuestion({
+      id: "q2",
+      options: [
+        { key: "A", text: "甲" },
+        { key: "B", text: "乙" },
+        { key: "C", text: "丙" },
+        { key: "D", text: "丁" }
+      ],
+      answer: ["B"]
+    });
+    const qJudge = makeQuestion({
+      id: "qj",
+      type: "judge",
+      options: [
+        { key: "T", text: "对" },
+        { key: "F", text: "错" }
+      ],
+      answer: ["T"]
+    });
+    const byId = new Map<string, QuizQuestion>([["q1", qStale], ["q2", qShuffled], ["qj", qJudge]]);
+
+    const reconciledKeys = reconcileSnapshotOptionKeys(
+      {
+        q1: ["K", "E", "F", "G"],
+        q2: ["B", "A", "D", "C"],
+        qj: ["A", "B"]
+      },
+      byId,
+      ["q1", "q2", "qj"]
+    );
+    assert.deepEqual(reconciledKeys.q1, ["A", "B", "C", "D"]);
+    assert.deepEqual(reconciledKeys.q2, ["B", "A", "D", "C"]);
+    assert.deepEqual(reconciledKeys.qj, ["T", "F"]);
+
+    assert.deepEqual(
+      reconcileSnapshotAnswers({ q1: ["K", "A"], qj: ["A"] }, byId),
+      { q1: ["A"] }
+    );
+    const outcomes = reconcileSnapshotOutcomes(
+      {
+        q1: makeOutcome({ questionId: "q1", expected: ["A"], normalizedResponse: ["A"], correct: true }),
+        qj: makeOutcome({ questionId: "qj", expected: ["A"], normalizedResponse: ["A"], correct: true })
+      },
+      byId
+    );
+    assert.deepEqual(Object.keys(outcomes), ["q1"]);
   });
 });
