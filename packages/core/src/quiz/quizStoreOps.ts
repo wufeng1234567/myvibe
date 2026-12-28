@@ -17,6 +17,7 @@ import {
   type QuizFavoriteToggleResult,
   type QuizImportIssue,
   type QuizImportResult,
+  type QuizOption,
   type QuizProgressRecord,
   type QuizQuestion,
   type QuizQuestionPatch
@@ -28,6 +29,7 @@ import {
   normalizeQuizOptions,
   normalizeQuizQuestionDrafts,
   quizQuestionFingerprint,
+  resolveJudgeCanonicalAnswer,
   stripQuizQuestionNumber
 } from "./quizNormalize.js";
 import { isQuestionInWrongBook } from "./quizRound.js";
@@ -52,6 +54,121 @@ function syncBankMeta(root: string, meta: QuizBankMeta): void {
     root,
     readBankIndex(root).map((b) => (b.id === meta.id ? meta : b))
   );
+}
+
+function collectJudgeOptionMeta(
+  options: readonly QuizOption[]
+): Map<"T" | "F", { image?: string; explain?: string }> {
+  const meta = new Map<"T" | "F", { image?: string; explain?: string }>();
+  for (const o of options) {
+    if (!o.image && !o.explain) continue;
+    const canon = resolveJudgeCanonicalAnswer(o.text, []) ?? resolveJudgeCanonicalAnswer(o.key, []);
+    if (!canon) continue;
+    const prev = meta.get(canon) ?? {};
+    meta.set(canon, {
+      image: prev.image ?? (o.image || undefined),
+      explain: prev.explain ?? (o.explain || undefined)
+    });
+  }
+  return meta;
+}
+
+function mergeJudgeOptions(
+  incomingOptions: readonly QuizOption[] | undefined,
+  currentOptions: readonly QuizOption[]
+): QuizOption[] {
+  const incomingMeta = incomingOptions ? collectJudgeOptionMeta(incomingOptions) : undefined;
+  const currentMeta = collectJudgeOptionMeta(currentOptions);
+  return CANONICAL_JUDGE_OPTIONS.map((o) => {
+    const canon = o.key as "T" | "F";
+    const image = incomingMeta?.get(canon)?.image ?? currentMeta.get(canon)?.image;
+    const explain = incomingMeta?.get(canon)?.explain ?? currentMeta.get(canon)?.explain;
+    return {
+      ...o,
+      ...(image ? { image } : {}),
+      ...(explain ? { explain } : {})
+    };
+  });
+}
+
+function hasDefinedOwn(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined;
+}
+
+function nextOptionKey(used: Set<string>): string {
+  for (let i = 0; i < 26; i += 1) {
+    const k = String.fromCharCode(65 + i);
+    if (!used.has(k)) return k;
+  }
+  for (let i = 1; i <= 99; i += 1) {
+    const k = String(i);
+    if (!used.has(k)) return k;
+  }
+  return `X${used.size + 1}`;
+}
+
+function getExplicitOptionFlags(raw: unknown): Map<string, { hasImage: boolean; hasExplain: boolean }> {
+  const flags = new Map<string, { hasImage: boolean; hasExplain: boolean }>();
+  const usedKeys = new Set<string>();
+  const usedTexts = new Set<string>();
+  const record = (rawKey: unknown, text: string, hasImage: boolean, hasExplain: boolean) => {
+    const normText = cleanQuizText(text);
+    if (!normText || usedTexts.has(normText)) return;
+    let key = String(rawKey ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
+    if (!key || usedKeys.has(key)) key = nextOptionKey(usedKeys);
+    usedKeys.add(key);
+    usedTexts.add(normText);
+    if (hasImage || hasExplain) flags.set(key, { hasImage, hasExplain });
+  };
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string" || typeof item === "number") {
+        for (const opt of normalizeQuizOptions([item])) record(opt.key, opt.text, false, false);
+      } else if (item && typeof item === "object") {
+        const o = item as Record<string, unknown>;
+        const text = cleanQuizText(o.text ?? o.label ?? o.content ?? o.value ?? "");
+        if (!text) continue;
+        const hasImage = hasDefinedOwn(o, "image");
+        const hasExplain = hasDefinedOwn(o, "explain") || hasDefinedOwn(o, "explanation") || hasDefinedOwn(o, "note");
+        record(o.key ?? o.letter ?? o.optionKey, text, hasImage, hasExplain);
+      }
+    }
+  } else if (raw && typeof raw === "object") {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const obj = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+      const text = typeof v === "string" ? v : obj ? obj.text : "";
+      if (typeof text !== "string") continue;
+      // normalizeQuizOptions currently ignores image on record-object entries, so avoid clearing it here.
+      const hasExplain = Boolean(
+        obj && (hasDefinedOwn(obj, "explain") || hasDefinedOwn(obj, "explanation") || hasDefinedOwn(obj, "note"))
+      );
+      record(k, text, false, hasExplain);
+    }
+  }
+  return flags;
+}
+
+function preserveChoiceOptionMeta(
+  options: QuizOption[],
+  currentOptions: readonly QuizOption[],
+  rawOptions: unknown
+): QuizOption[] {
+  const prevByKey = new Map(currentOptions.map((o) => [o.key.toUpperCase(), o]));
+  const explicit = getExplicitOptionFlags(rawOptions);
+  return options.map((opt) => {
+    const key = opt.key.toUpperCase();
+    const prev = prevByKey.get(key);
+    if (!prev) return opt;
+    const flags = explicit.get(key);
+    const image = opt.image || (!flags?.hasImage && prev.image ? prev.image : undefined);
+    const explain = opt.explain || (!flags?.hasExplain && prev.explain ? prev.explain : undefined);
+    return {
+      ...opt,
+      ...(image ? { image } : {}),
+      ...(explain ? { explain } : {})
+    };
+  });
 }
 
 /**
@@ -169,13 +286,13 @@ export function updateQuizQuestion(
       }
       next.answer = answers;
     }
-    next.options = CANONICAL_JUDGE_OPTIONS.map((o) => ({ ...o }));
+    next.options = mergeJudgeOptions(incomingOptions, current.options);
   } else {
     const choiceLike = next.type === "single" || next.type === "multiple";
     if (patch.options !== undefined && choiceLike) {
       const options = normalizeQuizOptions(patch.options);
       if (options.length < 2) throw new Error("选择题至少需要 2 个选项");
-      next.options = options;
+      next.options = preserveChoiceOptionMeta(options, current.options, patch.options);
     }
 
     if (patch.answer !== undefined) {

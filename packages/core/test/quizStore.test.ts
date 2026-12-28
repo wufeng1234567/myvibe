@@ -897,4 +897,132 @@ describe("quiz missing-answer (allowMissingAnswer) support", () => {
       /判断题答案无效/
     );
   });
+
+  it("preserves option.explain and option.image in normalizeQuizQuestionDraft (judge) and updateQuizQuestion", () => {
+    const judgeDraft = normalizeQuizQuestionDraft(
+      {
+        type: "judge",
+        stem: "1>2",
+        options: [
+          { key: "A", text: "错", image: "assets/j/f.png", explain: "1 小于 2" },
+          { key: "B", text: "对", image: "assets/j/t.png", explain: "   " }
+        ],
+        answer: "A"
+      },
+      0
+    );
+    assert.ok(judgeDraft.question);
+    assert.deepEqual(judgeDraft.question.options, [
+      { key: "T", text: "对", image: "assets/j/t.png" },
+      { key: "F", text: "错", image: "assets/j/f.png", explain: "1 小于 2" }
+    ]);
+
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "meta-preserve-bank",
+      name: "选项元信息保留",
+      questions: [
+        {
+          type: "single",
+          stem: "单选题",
+          options: [
+            { key: "A", text: "甲", image: `data:image/png;base64,${TINY_PNG.toString("base64")}`, explain: "甲解析" },
+            { key: "B", text: "乙", explain: "乙解析" }
+          ],
+          answer: "A"
+        },
+        {
+          type: "multiple",
+          stem: "多选题",
+          options: [
+            { key: "A", text: "一", image: `data:image/png;base64,${TINY_PNG.toString("base64")}`, explain: "一解析" },
+            { key: "B", text: "二", explain: "二解析" }
+          ],
+          answer: "AB"
+        },
+        {
+          type: "judge",
+          stem: "判断题",
+          options: [
+            { key: "A", text: "错", image: `data:image/png;base64,${TINY_PNG.toString("base64")}`, explain: "错解析" },
+            { key: "B", text: "对", explain: "对解析" }
+          ],
+          answer: "A"
+        }
+      ]
+    });
+
+    const initial = getQuizBankDetail(root, "meta-preserve-bank")!.questions;
+    const singleImg = initial[0].options[0].image!;
+    const multiImg = initial[1].options[0].image!;
+    const judgeImg = initial[2].options[1].image!;
+
+    const singleStemOnly = updateQuizQuestion(root, {
+      bankId: "meta-preserve-bank",
+      questionId: initial[0].id,
+      patch: { stem: "单选题（改题干）" }
+    });
+    assert.equal(singleStemOnly.options[0].image, singleImg);
+    assert.equal(singleStemOnly.options[0].explain, "甲解析");
+
+    const singleStrOpts = updateQuizQuestion(root, {
+      bankId: "meta-preserve-bank",
+      questionId: initial[0].id,
+      patch: { options: ["A. 甲新", "B. 乙新"] }
+    });
+    assert.equal(singleStrOpts.options[0].text, "甲新");
+    assert.equal(singleStrOpts.options[0].image, singleImg);
+    assert.equal(singleStrOpts.options[0].explain, "甲解析");
+    assert.equal(singleStrOpts.options[1].explain, "乙解析");
+
+    const singleObjOverride = updateQuizQuestion(root, {
+      bankId: "meta-preserve-bank",
+      questionId: initial[0].id,
+      patch: {
+        options: [
+          { key: "A", text: "甲再改", explain: "" },
+          { key: "B", text: "乙再改" }
+        ]
+      }
+    });
+    assert.equal(singleObjOverride.options[0].image, singleImg);
+    assert.equal(singleObjOverride.options[0].explain, undefined);
+    assert.equal(singleObjOverride.options[1].explain, "乙解析");
+
+    const multiStrOpts = updateQuizQuestion(root, {
+      bankId: "meta-preserve-bank",
+      questionId: initial[1].id,
+      patch: { options: ["A. 一新", "B. 二新"] }
+    });
+    assert.equal(multiStrOpts.options[0].image, multiImg);
+    assert.equal(multiStrOpts.options[0].explain, "一解析");
+    assert.equal(multiStrOpts.options[1].explain, "二解析");
+
+    const judgeStemOnly = updateQuizQuestion(root, {
+      bankId: "meta-preserve-bank",
+      questionId: initial[2].id,
+      patch: { stem: "判断题（改题干）" }
+    });
+    assert.deepEqual(judgeStemOnly.options, [
+      { key: "T", text: "对", explain: "对解析" },
+      { key: "F", text: "错", image: judgeImg, explain: "错解析" }
+    ]);
+
+    const judgeWithIncoming = updateQuizQuestion(root, {
+      bankId: "meta-preserve-bank",
+      questionId: initial[2].id,
+      patch: {
+        options: [
+          { key: "A", text: "对", image: "assets/j/new-t.png" },
+          { key: "B", text: "错", explain: "错新解析" }
+        ],
+        answer: "B"
+      }
+    });
+    assert.deepEqual(judgeWithIncoming.options, [
+      { key: "T", text: "对", image: "assets/j/new-t.png", explain: "对解析" },
+      { key: "F", text: "错", image: judgeImg, explain: "错新解析" }
+    ]);
+    assert.deepEqual(judgeWithIncoming.answer, ["F"]);
+  });
 });

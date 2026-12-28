@@ -452,15 +452,24 @@ export function normalizeQuizQuestionDraft(
   );
   let finalOptions = options;
   if (type === "judge") {
-    const imgByCanon = new Map<"T" | "F", string>();
+    const metaByCanon = new Map<"T" | "F", { image?: string; explain?: string }>();
     for (const o of options) {
-      if (!o.image) continue;
+      if (!o.image && !o.explain) continue;
       const canon = resolveJudgeCanonicalAnswer(o.text, []) ?? resolveJudgeCanonicalAnswer(o.key, []);
-      if (canon && !imgByCanon.has(canon)) imgByCanon.set(canon, o.image);
+      if (!canon) continue;
+      const prev = metaByCanon.get(canon) ?? {};
+      metaByCanon.set(canon, {
+        image: prev.image ?? (o.image || undefined),
+        explain: prev.explain ?? (o.explain || undefined)
+      });
     }
     finalOptions = CANONICAL_JUDGE_OPTIONS.map((o) => {
-      const image = imgByCanon.get(o.key as "T" | "F");
-      return image ? { ...o, image } : { ...o };
+      const meta = metaByCanon.get(o.key as "T" | "F");
+      return {
+        ...o,
+        ...(meta?.image ? { image: meta.image } : {}),
+        ...(meta?.explain ? { explain: meta.explain } : {})
+      };
     });
   }
   let answers = type === "judge" ? rawAnswers.filter((a): a is "T" | "F" => a === "T" || a === "F") : rawAnswers;
