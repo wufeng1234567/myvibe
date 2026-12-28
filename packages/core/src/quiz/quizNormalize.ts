@@ -50,15 +50,61 @@ export function normalizeQuizQuestionType(value: unknown): QuizQuestionType | nu
   return null;
 }
 
+/** 判断题唯一标准选项（全链路统一 T/F = 对/错） */
+export const CANONICAL_JUDGE_OPTIONS: readonly QuizOption[] = [
+  { key: "T", text: "对" },
+  { key: "F", text: "错" }
+];
+
+const LEADING_OPT_MARKER_RE = /^[（(【\[]?\s*([A-Za-z])\s*[）)\]】]?\s*[.．、:：)）]/;
+const INLINE_OPT_MARKER_RE = /^([A-Za-z])\s*[.．、:：)）]/;
+
 /** 把一行"可能含多个选项"的文本拆成选项片段：如 "A. 0.2   B. 0.4   C. 0.6" */
 export function splitQuizOptionLine(line: string): string[] {
   const trimmed = line.trim();
   if (!trimmed) return [];
-  const parts = trimmed.split(/\s+(?=[A-Za-z]\s*[.．、:：)）])/).map((s) => s.trim()).filter(Boolean);
-  const isOptionPrefix = (p: string) => /^[（(【\[]?\s*[A-Za-z]\s*[）)\]】]?\s*[.．、:：)）]/.test(p);
-  // 3+ 段必拆；2 段只有两段都带选项前缀才拆（兼容 "A. 甲  B. 乙" 两选项单行，少误拆正文）
-  if (parts.length >= 3 || (parts.length === 2 && parts.every(isOptionPrefix))) return parts;
-  return [trimmed];
+  const first = trimmed.match(LEADING_OPT_MARKER_RE);
+  if (!first) return [trimmed];
+
+  let nextCode = first[1].toUpperCase().charCodeAt(0) + 1;
+  const cuts: number[] = [];
+  let brace = 0;
+  let paren = 0;
+  let bracket = 0;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === "{") brace += 1;
+    else if (ch === "}") brace = Math.max(0, brace - 1);
+    else if (ch === "(" || ch === "（") paren += 1;
+    else if (ch === ")" || ch === "）") paren = Math.max(0, paren - 1);
+    else if (ch === "[" || ch === "【") bracket += 1;
+    else if (ch === "]" || ch === "】") bracket = Math.max(0, bracket - 1);
+    else if (brace === 0 && paren === 0 && bracket === 0 && /\s/.test(ch)) {
+      let j = i;
+      while (j < trimmed.length && /\s/.test(trimmed[j])) j += 1;
+      if (j < trimmed.length) {
+        const m = trimmed.slice(j).match(INLINE_OPT_MARKER_RE);
+        if (m && m[1].toUpperCase().charCodeAt(0) === nextCode && nextCode <= 90) {
+          cuts.push(j);
+          nextCode += 1;
+        }
+      }
+      i = Math.max(i, j - 1);
+    }
+  }
+
+  if (cuts.length === 0) return [trimmed];
+  const parts: string[] = [];
+  let start = 0;
+  for (const cut of cuts) {
+    const seg = trimmed.slice(start, cut).trim();
+    if (seg) parts.push(seg);
+    start = cut;
+  }
+  const tail = trimmed.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts.length >= 2 ? parts : [trimmed];
 }
 
 function parseQuizOptionPiece(piece: string): { key?: string; text: string } {
@@ -173,21 +219,23 @@ function normalizeJudgeToken(token: string): "T" | "F" | null {
   return null;
 }
 
-function judgeKeyForToken(token: string, options: QuizOption[]): string | null {
-  const canon = normalizeJudgeToken(token);
-  if (!canon) {
-    const raw = token.trim();
-    if (raw.length === 1) {
-      if (raw.toUpperCase() === "A") return "T";
-      if (raw.toUpperCase() === "B") return "F";
-    }
-    return null;
-  }
-  const byKey = options.find((o) => o.key.toUpperCase() === canon);
-  if (byKey) return byKey.key;
-  const want = canon === "T" ? /对|正确|是|true|✓/i : /错|错误|否|false|×/i;
-  const byText = options.find((o) => want.test(o.text));
-  return byText ? byText.key : canon;
+/**
+ * 将判断题答案或作答 token 语义解析为标准 "T" | "F"：
+ * 1) 先直接识别标准/白话 T/F token；
+ * 2) 若未命中，则在 incomingOptions 中按 key 查找对应选项，严格根据该选项 text 判断；
+ * 绝不盲猜 A->T / B->F，无法确定时返回 null。
+ */
+export function resolveJudgeCanonicalAnswer(
+  token: string,
+  incomingOptions: readonly QuizOption[] = []
+): "T" | "F" | null {
+  const direct = normalizeJudgeToken(token);
+  if (direct) return direct;
+  const upper = token.trim().toUpperCase();
+  if (!upper) return null;
+  const matched = incomingOptions.find((o) => o.key.trim().toUpperCase() === upper);
+  if (!matched) return null;
+  return normalizeJudgeToken(matched.text);
 }
 
 /** 抽取题干预埋答案：「（ C ）」「( AB )」「答案：C」；返回清理后的题干与答案 token */
@@ -264,7 +312,13 @@ export function normalizeQuizAnswers(
   }
 
   if (type === "judge") {
-    const answers = [...new Set(rawTokens.map((t) => judgeKeyForToken(t, options)).filter((x): x is string => Boolean(x)))];
+    const answers = [
+      ...new Set(
+        rawTokens
+          .map((t) => resolveJudgeCanonicalAnswer(t, options))
+          .filter((x): x is "T" | "F" => x === "T" || x === "F")
+      )
+    ];
     if (answers.length === 0) issues.push("缺少或无法识别的判断题答案");
     return { answers: answers.slice(0, 16), issues };
   }
@@ -372,14 +426,6 @@ export function normalizeQuizQuestionDraft(
     else type = "fill";
   }
 
-  let finalOptions = options;
-  if (type === "judge" && finalOptions.length === 0) {
-    finalOptions = [
-      { key: "T", text: "正确" },
-      { key: "F", text: "错误" }
-    ];
-  }
-
   const rawBlanks = r.fillBlanks ?? r.blanks ?? r.blankCount;
   const blanksNum =
     typeof rawBlanks === "number" ? rawBlanks : typeof rawBlanks === "string" ? Number(rawBlanks) : NaN;
@@ -390,10 +436,23 @@ export function normalizeQuizQuestionDraft(
   const { answers: rawAnswers, issues: answerIssues } = normalizeQuizAnswers(
     effectiveAnswer,
     type,
-    finalOptions,
+    options,
     fillBlanks
   );
-  let answers = rawAnswers;
+  let finalOptions = options;
+  if (type === "judge") {
+    const imgByCanon = new Map<"T" | "F", string>();
+    for (const o of options) {
+      if (!o.image) continue;
+      const canon = resolveJudgeCanonicalAnswer(o.text, []) ?? resolveJudgeCanonicalAnswer(o.key, []);
+      if (canon && !imgByCanon.has(canon)) imgByCanon.set(canon, o.image);
+    }
+    finalOptions = CANONICAL_JUDGE_OPTIONS.map((o) => {
+      const image = imgByCanon.get(o.key as "T" | "F");
+      return image ? { ...o, image } : { ...o };
+    });
+  }
+  let answers = type === "judge" ? rawAnswers.filter((a): a is "T" | "F" => a === "T" || a === "F") : rawAnswers;
   if (opts.allowMissingAnswer === true && answers.length === 0 && !hasAnyAnswerInput(effectiveAnswer, type)) {
     // 纯缺答案：放行为待补题（answer: []），移除「缺少答案」类致命提示，改为非致命「待补答案」
     answers = [];
@@ -521,7 +580,7 @@ export function gradeQuizResponse(question: QuizQuestion, response: unknown): Qu
       const rawTokens = tokenizeAnswerRaw(response);
       normalizedResponse =
         question.type === "judge"
-          ? rawTokens.map((t) => judgeKeyForToken(t, question.options) ?? t)
+          ? rawTokens.map((t) => resolveJudgeCanonicalAnswer(t, question.options) ?? t.trim().toUpperCase())
           : rawTokens.map((t) => t.trim().toUpperCase());
     }
     return { correct: false, expected: [], normalizedResponse };
@@ -542,7 +601,7 @@ export function gradeQuizResponse(question: QuizQuestion, response: unknown): Qu
 
   const rawTokens = tokenizeAnswerRaw(response);
   if (question.type === "judge") {
-    normalizedResponse = rawTokens.map((t) => judgeKeyForToken(t, question.options) ?? t);
+    normalizedResponse = rawTokens.map((t) => resolveJudgeCanonicalAnswer(t, question.options) ?? t.trim().toUpperCase());
   } else {
     normalizedResponse = rawTokens.map((t) => t.trim().toUpperCase());
   }

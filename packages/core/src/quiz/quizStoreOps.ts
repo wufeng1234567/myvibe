@@ -22,6 +22,7 @@ import {
   type QuizQuestionPatch
 } from "../schemas/index.js";
 import {
+  CANONICAL_JUDGE_OPTIONS,
   cleanQuizText,
   normalizeQuizAnswers,
   normalizeQuizOptions,
@@ -145,22 +146,48 @@ export function updateQuizQuestion(
     next.tags = [...new Set(tags.map((t) => cleanQuizText(t)).filter(Boolean))].slice(0, 16);
   }
 
-  const choiceLike = next.type === "single" || next.type === "multiple" || next.type === "judge";
-  if (patch.options !== undefined && choiceLike) {
-    const options = normalizeQuizOptions(patch.options);
-    if (options.length < 2) throw new Error("选择题至少需要 2 个选项");
-    next.options = options;
-  }
+  if (next.type === "judge") {
+    const incomingOptions = patch.options !== undefined ? normalizeQuizOptions(patch.options) : undefined;
+    if (incomingOptions !== undefined && incomingOptions.length < 2) {
+      throw new Error("选择题至少需要 2 个选项");
+    }
+    const resolveOptions = incomingOptions ?? current.options;
+    if (patch.answer !== undefined) {
+      const { answers, issues } = normalizeQuizAnswers(patch.answer, "judge", resolveOptions, next.fillBlanks);
+      if (answers.length === 0 || answers.some((a) => a !== "T" && a !== "F")) {
+        throw new Error(`判断题答案无效：${issues.join("；") || "仅支持 T 或 F"}`);
+      }
+      next.answer = answers;
+    } else if (patch.options !== undefined) {
+      if (next.answer.length === 0 || next.answer.some((a) => a !== "T" && a !== "F")) {
+        throw new Error("修改判断题选项时请同时提供有效的 T/F 答案");
+      }
+    } else if (next.answer.length > 0) {
+      const { answers, issues } = normalizeQuizAnswers(next.answer, "judge", resolveOptions, next.fillBlanks);
+      if (answers.length === 0 || answers.some((a) => a !== "T" && a !== "F")) {
+        throw new Error(`判断题答案无效：${issues.join("；") || "仅支持 T 或 F"}`);
+      }
+      next.answer = answers;
+    }
+    next.options = CANONICAL_JUDGE_OPTIONS.map((o) => ({ ...o }));
+  } else {
+    const choiceLike = next.type === "single" || next.type === "multiple";
+    if (patch.options !== undefined && choiceLike) {
+      const options = normalizeQuizOptions(patch.options);
+      if (options.length < 2) throw new Error("选择题至少需要 2 个选项");
+      next.options = options;
+    }
 
-  if (patch.answer !== undefined) {
-    const { answers, issues } = normalizeQuizAnswers(patch.answer, next.type, next.options, next.fillBlanks);
-    if (answers.length === 0) throw new Error(`答案无效：${issues.join("；") || "无法识别"}`);
-    next.answer = answers;
-    if (next.type === "single" && answers.length > 1) next.type = "multiple";
-  } else if (patch.options !== undefined && (next.type === "single" || next.type === "multiple")) {
-    const keys = new Set(next.options.map((o) => o.key.toUpperCase()));
-    const missing = next.answer.filter((a) => !keys.has(a.toUpperCase()));
-    if (missing.length > 0) throw new Error(`答案 ${missing.join("、")} 在新选项中不存在，请同时修改 answer`);
+    if (patch.answer !== undefined) {
+      const { answers, issues } = normalizeQuizAnswers(patch.answer, next.type, next.options, next.fillBlanks);
+      if (answers.length === 0) throw new Error(`答案无效：${issues.join("；") || "无法识别"}`);
+      next.answer = answers;
+      if (next.type === "single" && answers.length > 1) next.type = "multiple";
+    } else if (patch.options !== undefined && choiceLike) {
+      const keys = new Set(next.options.map((o) => o.key.toUpperCase()));
+      const missing = next.answer.filter((a) => !keys.has(a.toUpperCase()));
+      if (missing.length > 0) throw new Error(`答案 ${missing.join("、")} 在新选项中不存在，请同时修改 answer`);
+    }
   }
 
   const saved = QuizQuestionSchema.parse({ ...next });

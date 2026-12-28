@@ -117,10 +117,57 @@ describe("quiz data cleaning (normalizeQuizQuestionDraft)", () => {
     const res = normalizeQuizQuestionDraft({ type: "判断题", stem: "地球是圆的。", answer: "对" }, 0);
     assert.ok(res.question);
     assert.equal(res.question.type, "judge");
-    assert.deepEqual(res.question.options.map((o) => o.key), ["T", "F"]);
+    assert.deepEqual(res.question.options, [
+      { key: "T", text: "对" },
+      { key: "F", text: "错" }
+    ]);
     assert.deepEqual(res.question.answer, ["T"]);
     assert.equal(gradeQuizResponse(res.question, "对").correct, true);
+    assert.equal(gradeQuizResponse(res.question, "T").correct, true);
     assert.equal(gradeQuizResponse(res.question, "错误").correct, false);
+    assert.equal(gradeQuizResponse(res.question, "F").correct, false);
+  });
+
+  it("canonicalizes A/B and swapped judge options and preserves CSS brace options", () => {
+    const ab = normalizeQuizQuestionDraft(
+      { type: "判断题", stem: "2>1", options: ["A. 对", "B. 错"], answer: "A" },
+      0
+    );
+    assert.ok(ab.question);
+    assert.deepEqual(ab.question.options, [
+      { key: "T", text: "对" },
+      { key: "F", text: "错" }
+    ]);
+    assert.deepEqual(ab.question.answer, ["T"]);
+
+    const swapped = normalizeQuizQuestionDraft(
+      { type: "判断题", stem: "1>2", options: [{ key: "A", text: "错" }, { key: "B", text: "对" }], answer: "A" },
+      0
+    );
+    assert.ok(swapped.question);
+    assert.deepEqual(swapped.question.options, [
+      { key: "T", text: "对" },
+      { key: "F", text: "错" }
+    ]);
+    assert.deepEqual(swapped.question.answer, ["F"]);
+
+    const css = normalizeQuizQuestionDraft(
+      {
+        type: "单选题",
+        stem: "哪个CSS合法？",
+        options: ["A. 选择器 { k: v; e: 1; f: 2; }", "B. body { color: red; }"],
+        answer: "A"
+      },
+      0
+    );
+    assert.ok(css.question);
+    assert.deepEqual(
+      css.question.options.map((o) => [o.key, o.text]),
+      [
+        ["A", "选择器 { k: v; e: 1; f: 2; }"],
+        ["B", "body { color: red; }"]
+      ]
+    );
   });
 
   it("does not letter-split English judge answers such as true/false", () => {
@@ -794,5 +841,60 @@ describe("quiz missing-answer (allowMissingAnswer) support", () => {
     const right = submitQuizAnswer(root, { bankId: "pending-bank", questionId: q.id, response: "B" });
     assert.equal(right.correct, true);
     assert.equal(right.progress.lastCorrect, true);
+  });
+
+  it("enforces canonical T/F options and semantic answer resolution in updateQuizQuestion for judge", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "judge-update-bank",
+      name: "判断题更新",
+      allowMissingAnswer: true,
+      questions: [{ type: "judge", stem: "待补判断题" }]
+    });
+
+    const stemOnly = updateQuizQuestion(root, {
+      bankId: "judge-update-bank",
+      questionId: "q-001",
+      patch: { stem: "修改后的待补判断题" }
+    });
+    assert.deepEqual(stemOnly.options, [
+      { key: "T", text: "对" },
+      { key: "F", text: "错" }
+    ]);
+    assert.deepEqual(stemOnly.answer, []);
+
+    assert.throws(
+      () =>
+        updateQuizQuestion(root, {
+          bankId: "judge-update-bank",
+          questionId: "q-001",
+          patch: { options: [{ key: "A", text: "错" }, { key: "B", text: "对" }] }
+        }),
+      /T\/F/
+    );
+
+    const updated = updateQuizQuestion(root, {
+      bankId: "judge-update-bank",
+      questionId: "q-001",
+      patch: {
+        options: [{ key: "A", text: "错" }, { key: "B", text: "对" }],
+        answer: "A"
+      }
+    });
+    assert.deepEqual(updated.options, [
+      { key: "T", text: "对" },
+      { key: "F", text: "错" }
+    ]);
+    assert.deepEqual(updated.answer, ["F"]);
+
+    assert.throws(
+      () =>
+        updateQuizQuestion(root, {
+          bankId: "judge-update-bank",
+          questionId: "q-001",
+          patch: { answer: "A" }
+        }),
+      /判断题答案无效/
+    );
   });
 });
