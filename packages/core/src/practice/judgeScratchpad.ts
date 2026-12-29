@@ -4,7 +4,6 @@
  * - 兼容混合写法（如 `interface` + `const res = []` 无注解推导出 never[] 不误报），同时保留静态沙箱逃逸拦截
  */
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import type * as tsTypes from "typescript";
 import type {
   PracticeDiagnostic,
@@ -12,22 +11,26 @@ import type {
   PracticeScratchpadResolvedLanguage
 } from "../schemas/practice.js";
 import { collectStaticImportDiagnostics, createVirtualCompilerHost } from "./judgeCompile.js";
-
-const require = createRequire(import.meta.url);
-const ts = require("typescript") as typeof tsTypes;
+import { getTypeScript } from "./tsLoader.js";
 
 const SCRATCHPAD_JS_PATH = "/scratchpad.js";
 const SCRATCHPAD_TS_PATH = "/scratchpad.ts";
 
-const TS_ONLY_MODIFIERS = new Set<tsTypes.SyntaxKind>([
-  ts.SyntaxKind.PublicKeyword,
-  ts.SyntaxKind.PrivateKeyword,
-  ts.SyntaxKind.ProtectedKeyword,
-  ts.SyntaxKind.ReadonlyKeyword,
-  ts.SyntaxKind.AbstractKeyword,
-  ts.SyntaxKind.DeclareKeyword,
-  ts.SyntaxKind.OverrideKeyword
-]);
+let cachedTsOnlyModifiers: Set<tsTypes.SyntaxKind> | null = null;
+function getTsOnlyModifiers(ts: typeof tsTypes): Set<tsTypes.SyntaxKind> {
+  if (cachedTsOnlyModifiers === null) {
+    cachedTsOnlyModifiers = new Set<tsTypes.SyntaxKind>([
+      ts.SyntaxKind.PublicKeyword,
+      ts.SyntaxKind.PrivateKeyword,
+      ts.SyntaxKind.ProtectedKeyword,
+      ts.SyntaxKind.ReadonlyKeyword,
+      ts.SyntaxKind.AbstractKeyword,
+      ts.SyntaxKind.DeclareKeyword,
+      ts.SyntaxKind.OverrideKeyword
+    ]);
+  }
+  return cachedTsOnlyModifiers;
+}
 
 /** 练手台 Gate 1 编译与静态分析输出 */
 export interface ScratchpadGate1Result {
@@ -40,6 +43,8 @@ const normSlash = (f: string): string => f.replace(/\\/g, "/");
 
 /** 探测源码 AST 中是否使用了 TypeScript 专属语法（零正则误判，区分纯 JS 与 TS/混合写法） */
 export function hasTypeScriptSyntax(sf: tsTypes.SourceFile): boolean {
+  const ts = getTypeScript();
+  const tsOnlyModifiers = getTsOnlyModifiers(ts);
   let detected = false;
   const visit = (node: tsTypes.Node): void => {
     if (detected) return;
@@ -94,7 +99,7 @@ export function hasTypeScriptSyntax(sf: tsTypes.SourceFile): boolean {
     }
     if (ts.canHaveModifiers(node)) {
       const mods = ts.getModifiers(node);
-      if (mods && mods.some((m) => TS_ONLY_MODIFIERS.has(m.kind))) {
+      if (mods && mods.some((m) => tsOnlyModifiers.has(m.kind))) {
         detected = true;
         return;
       }
@@ -106,6 +111,7 @@ export function hasTypeScriptSyntax(sf: tsTypes.SourceFile): boolean {
 }
 
 function toPracticeDiag(d: tsTypes.Diagnostic): PracticeDiagnostic {
+  const ts = getTypeScript();
   const severity: PracticeDiagnostic["severity"] =
     d.category === ts.DiagnosticCategory.Warning ? "warning" : "error";
   if (d.file && d.start !== undefined) {
@@ -138,6 +144,7 @@ export function runScratchpadGate1(
   language: PracticeScratchpadLanguage,
   strictTypeCheck: boolean
 ): ScratchpadGate1Result {
+  const ts = getTypeScript();
   let resolvedLanguage: PracticeScratchpadResolvedLanguage;
   if (language === "auto") {
     const probeSf = ts.createSourceFile(SCRATCHPAD_TS_PATH, code, ts.ScriptTarget.ES2023, true);

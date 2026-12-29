@@ -5,14 +5,10 @@
  * - 强制执行 `forbidAny`、`@ts-*` 指令注释扫描与静态 AST 导入/逃逸沙箱拦截
  */
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import type * as tsTypes from "typescript";
 import type { PracticeDiagnostic, PracticeProblem } from "../schemas/practice.js";
-
-const require = createRequire(import.meta.url);
-const ts = require("typescript") as typeof tsTypes;
-const tsLibDir = path.dirname(require.resolve("typescript"));
+import { getTsLibDir, getTypeScript } from "./tsLoader.js";
 
 const SOLUTION_VIRTUAL_PATH = "/solution.ts";
 const NODE_ENV_VIRTUAL_PATH = "/practice-node-env.d.ts";
@@ -32,12 +28,18 @@ const FORBIDDEN_GLOBAL_ALIASES = new Set(["globalThis", "global", "window", "sel
 const SENSITIVE_GLOBAL_NAMES = new Set([
   "process", "globalThis", "global", "window", "self", "Reflect", "module", "Function"
 ]);
-const CONSTRUCTOR_SAFE_BINOPS = new Set([
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken
-]);
+let cachedConstructorSafeBinops: Set<tsTypes.SyntaxKind> | null = null;
+function getConstructorSafeBinops(ts: typeof tsTypes): Set<tsTypes.SyntaxKind> {
+  if (cachedConstructorSafeBinops === null) {
+    cachedConstructorSafeBinops = new Set([
+      ts.SyntaxKind.EqualsEqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsEqualsToken,
+      ts.SyntaxKind.EqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsToken
+    ]);
+  }
+  return cachedConstructorSafeBinops;
+}
 
 // 为 node_engineering 题型生成裸模块名与 node:* 前缀的完整映射声明（含 assert 与 assert/strict）
 const BARE_NODE_ALIASES = [...SAFE_NODE_MODULES]
@@ -87,6 +89,8 @@ function spanDiag(
 export function createVirtualCompilerHost(
   options: tsTypes.CompilerOptions, virtualFiles: Map<string, string>, onEmitJs: (data: string) => void
 ): tsTypes.CompilerHost {
+  const ts = getTypeScript();
+  const tsLibDir = getTsLibDir();
   const host = ts.createCompilerHost(options);
   const normLibDir = `${normSlash(tsLibDir).toLowerCase()}/`;
   const isLib = (f: string): boolean => {
@@ -120,6 +124,7 @@ function isWrapperExpr(node: tsTypes.Node): node is
   | tsTypes.SatisfiesExpression
   | tsTypes.TypeAssertion
   | tsTypes.NonNullExpression {
+  const ts = getTypeScript();
   return (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
@@ -140,6 +145,7 @@ function unwrapExpr(expr: tsTypes.Expression): tsTypes.Expression {
 
 /** 进一步剥离逗号表达式 `(0, fn)` 的左侧丢弃项，还原真实被调用目标 */
 function unwrapCallee(expr: tsTypes.Expression): tsTypes.Expression {
+  const ts = getTypeScript();
   let cur = unwrapExpr(expr);
   while (ts.isBinaryExpression(cur) && cur.operatorToken.kind === ts.SyntaxKind.CommaToken) {
     cur = unwrapExpr(cur.right);
@@ -148,6 +154,7 @@ function unwrapCallee(expr: tsTypes.Expression): tsTypes.Expression {
 }
 
 function getStaticString(expr: tsTypes.Expression): string | null {
+  const ts = getTypeScript();
   const inner = unwrapExpr(expr);
   if (ts.isStringLiteralLike(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return inner.text;
   if (ts.isTemplateExpression(inner)) {
@@ -169,6 +176,7 @@ function getStaticString(expr: tsTypes.Expression): string | null {
 
 /** 仅允许读取 `.constructor.name` 或用 `===`/`!==` 判等，拦截 `(() => {}).constructor(...)` 与别名赋值 */
 function isSafeConstructorInspect(propNode: tsTypes.PropertyAccessExpression, base: tsTypes.Expression): boolean {
+  const ts = getTypeScript();
   if (ts.isArrowFunction(base) || ts.isFunctionExpression(base)) return false;
   let cur: tsTypes.Node = propNode;
   while (cur.parent && isWrapperExpr(cur.parent)) {
@@ -179,10 +187,11 @@ function isSafeConstructorInspect(propNode: tsTypes.PropertyAccessExpression, ba
   if (ts.isPropertyAccessExpression(parent) && parent.expression === cur && parent.name.text === "name") {
     return true;
   }
-  return ts.isBinaryExpression(parent) && CONSTRUCTOR_SAFE_BINOPS.has(parent.operatorToken.kind);
+  return ts.isBinaryExpression(parent) && getConstructorSafeBinops(ts).has(parent.operatorToken.kind);
 }
 
 function isInsideTypeNode(node: tsTypes.Node): boolean {
+  const ts = getTypeScript();
   let cur: tsTypes.Node | undefined = node.parent;
   while (cur) {
     if (ts.isTypeNode(cur)) return true;
@@ -194,6 +203,7 @@ function isInsideTypeNode(node: tsTypes.Node): boolean {
 
 /** 判断标识符是否为运行时求值引用（跳过声明名、纯类型注释与普通对象属性名） */
 function isRuntimeIdentifierReference(id: tsTypes.Identifier): boolean {
+  const ts = getTypeScript();
   if (isInsideTypeNode(id)) return false;
   const p = id.parent;
   if (!p) return true;
@@ -218,6 +228,7 @@ function isRuntimeIdentifierReference(id: tsTypes.Identifier): boolean {
 
 /** 收集指向 `process` / `globalThis` 等敏感全局对象的简单变量别名，阻止通过中间变量索引逃逸 */
 function collectSensitiveAliases(sf: tsTypes.SourceFile): Set<string> {
+  const ts = getTypeScript();
   const aliases = new Set<string>();
   const isSensitiveBase = (expr: tsTypes.Expression): boolean => {
     const u = unwrapCallee(expr);
@@ -255,6 +266,7 @@ export function collectForbidAnyDiagnostics(
   const checkDirectives = opts.checkDirectives !== false;
   if (!checkAny && !checkDirectives) return [];
 
+  const ts = getTypeScript();
   const out: PracticeDiagnostic[] = [];
   // 记录模板插值尾部与正则字面量区间，防止 scanner 遇到引号或 // 时失步误判
   const resyncEndByStart = new Map<number, number>();
@@ -298,6 +310,7 @@ function hasCallableSignature(type: tsTypes.Type): boolean {
 export function collectStaticImportDiagnostics(
   sf: tsTypes.SourceFile, category: PracticeProblem["category"], checker?: tsTypes.TypeChecker
 ): PracticeDiagnostic[] {
+  const ts = getTypeScript();
   const out: PracticeDiagnostic[] = [];
   const seen = new Set<string>();
   const allowSafeNode = category === "node_engineering";
@@ -541,6 +554,7 @@ export function collectStaticImportDiagnostics(
 
 /** 执行 Gate 1：虚拟文件系统 TS 编译、严格类型检查、`forbidAny`/指令扫描与 AST 沙箱检查 */
 export function runGate1(problem: PracticeProblem, code: string, strictTypeCheck: boolean): Gate1Result {
+  const ts = getTypeScript();
   const options: tsTypes.CompilerOptions = {
     target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
     moduleDetection: ts.ModuleDetectionKind.Force, strict: strictTypeCheck, noUncheckedIndexedAccess: strictTypeCheck,

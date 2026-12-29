@@ -3,11 +3,8 @@
  * - 基于 TypeScript AST 校验 `starterCode` 是否显式导出 `entryExport`
  * - 比对 `starterCode` 与 `referenceSolution` 导出函数的必选/总参数个数及剩余参数形态，拦截签名漂移
  */
-import { createRequire } from "node:module";
 import type * as tsTypes from "typescript";
-
-const require = createRequire(import.meta.url);
-const ts = require("typescript") as typeof tsTypes;
+import { getTypeScript } from "./tsLoader.js";
 
 interface FunctionParamShape {
   requiredCount: number;
@@ -22,12 +19,14 @@ interface ExportedSymbolInfo {
 }
 
 function unwrapParens(expr: tsTypes.Expression): tsTypes.Expression {
+  const ts = getTypeScript();
   let cur = expr;
   while (ts.isParenthesizedExpression(cur)) cur = cur.expression;
   return cur;
 }
 
 function toParamShape(params: readonly tsTypes.ParameterDeclaration[]): FunctionParamShape {
+  const ts = getTypeScript();
   const effective = params.filter((p) => !(ts.isIdentifier(p.name) && p.name.text === "this"));
   const hasRest = effective.some((p) => Boolean(p.dotDotDotToken));
   const nonRest = effective.filter((p) => !p.dotDotDotToken);
@@ -36,6 +35,7 @@ function toParamShape(params: readonly tsTypes.ParameterDeclaration[]): Function
 }
 
 function hasExportModifier(node: tsTypes.Node): boolean {
+  const ts = getTypeScript();
   if (!ts.canHaveModifiers(node)) return false;
   return (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
 }
@@ -44,6 +44,7 @@ function extractVarShape(decl: tsTypes.VariableDeclaration): {
   shape: FunctionParamShape | null;
   hasUnresolvedTypeAnnotation: boolean;
 } {
+  const ts = getTypeScript();
   if (decl.type && ts.isFunctionTypeNode(decl.type)) {
     return { shape: toParamShape(decl.type.parameters), hasUnresolvedTypeAnnotation: false };
   }
@@ -60,6 +61,7 @@ function extractVarShape(decl: tsTypes.VariableDeclaration): {
 }
 
 function inspectExportedSymbol(code: string, targetName: string): ExportedSymbolInfo {
+  const ts = getTypeScript();
   const sf = ts.createSourceFile("/check.ts", code, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TS);
   const localFns = new Map<string, { shape: FunctionParamShape | null; unresolvedType: boolean }>();
   let exported = false;
