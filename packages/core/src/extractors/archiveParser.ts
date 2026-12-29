@@ -23,8 +23,9 @@ const CRC32_TABLE = (() => {
 
 export function computeCrc32(buf: Buffer): number {
   let crc = 0xffffffff;
-  for (const byte of buf) {
-    crc = CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  // 使用预计算的 256 项查表替代逐位循环，降低大文件校验耗时
+  for (let i = 0; i < buf.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
@@ -369,8 +370,82 @@ export function listArchiveEntries(
   return { entries: [], total: 0 };
 }
 
+/** 从 ZIP 二进制按需读取条目（可传 nameFilter 仅解压匹配条目，默认读取全部条目） */
+export function readZipEntriesMap(
+  buf: Buffer,
+  nameFilter?: (name: string) => boolean
+): Map<string, Buffer> {
+  const map = new Map<string, Buffer>();
+  const minEocd = 22;
+  if (buf.length < minEocd || buf.readUInt32LE(0) !== 0x04034b50) return map;
+
+  let eocdOffset = -1;
+  const searchStart = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - minEocd; i >= searchStart; i -= 1) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) return map;
+
+  const cdSize = buf.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  const cdEnd = Math.min(buf.length, cdOffset + cdSize);
+
+  let ptr = cdOffset;
+  while (ptr + 46 <= cdEnd) {
+    if (buf.readUInt32LE(ptr) !== 0x02014b50) break;
+    const flags = buf.readUInt16LE(ptr + 8);
+    const compMethod = buf.readUInt16LE(ptr + 10);
+    const compSize = buf.readUInt32LE(ptr + 20);
+    const nameLen = buf.readUInt16LE(ptr + 28);
+    const extraLen = buf.readUInt16LE(ptr + 30);
+    const commentLen = buf.readUInt16LE(ptr + 32);
+    const localHeaderOffset = buf.readUInt32LE(ptr + 42);
+
+    const rawNameBuf = buf.subarray(ptr + 46, ptr + 46 + nameLen);
+    const name = decodeArchiveEntryName(rawNameBuf, (flags & 0x0800) !== 0);
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    // 命中过滤规则前直接跳过数据区定位与解压，避免为 word/media/* 等大条目分配内存
+    if (nameFilter && !nameFilter(name)) continue;
+    if (localHeaderOffset + 30 > buf.length) continue;
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > buf.length) continue;
+
+    const slice = buf.subarray(dataStart, dataEnd);
+    try {
+      if (compMethod === 0) {
+        map.set(name, slice);
+      } else if (compMethod === 8) {
+        map.set(name, zlib.inflateRawSync(slice));
+      }
+    } catch {
+      // 跳过损坏的单条目
+    }
+  }
+  return map;
+}
+
+/** 构造 ZIP 归档的单个条目：普通条目提供 `data`；未改动条目可直传原始压缩流与目录元数据 */
+export interface ZipBuildEntry {
+  name: string;
+  /** 未压缩数据（Store 模式写入） */
+  data?: Buffer;
+  /** 已压缩原始字节流（直通复用，跳过解压与 CRC32 重算） */
+  compressedData?: Buffer;
+  compMethod?: number;
+  crc32?: number;
+  compSize?: number;
+  uncompSize?: number;
+}
+
 /** 构造标准 UTF-8 ZIP 归档字节流（用于 `.zip` 与 `.docx` 生成） */
-export function buildZipBuffer(entries: Array<{ name: string; data: Buffer }>): Buffer {
+export function buildZipBuffer(entries: ZipBuildEntry[]): Buffer {
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
@@ -378,18 +453,31 @@ export function buildZipBuffer(entries: Array<{ name: string; data: Buffer }>): 
   for (const entry of entries) {
     const cleanName = entry.name.replace(/\\/g, "/").replace(/^\/+/, "");
     const nameBuf = Buffer.from(cleanName, "utf8");
-    const crc = computeCrc32(entry.data);
+    // 直通模式：复用未改动条目的原始压缩流、压缩方式与 CRC/大小，避免重复解压与哈希
+    const passthrough =
+      entry.compressedData !== undefined &&
+      entry.crc32 !== undefined &&
+      entry.compSize !== undefined &&
+      entry.uncompSize !== undefined;
+    const payload = passthrough ? (entry.compressedData as Buffer) : entry.data;
+    if (!payload) {
+      throw new Error(`ZIP entry "${cleanName}" is missing data`);
+    }
+    const compMethod = passthrough ? entry.compMethod ?? 0 : 0;
+    const crc = passthrough ? (entry.crc32 as number) : computeCrc32(payload);
+    const compSize = payload.length;
+    const uncompSize = passthrough ? (entry.uncompSize as number) : payload.length;
 
     const localHeader = Buffer.alloc(30);
     localHeader.writeUInt32LE(0x04034b50, 0);
     localHeader.writeUInt16LE(20, 4);
     localHeader.writeUInt16LE(0x0800, 6); // UTF-8 flag
-    localHeader.writeUInt16LE(0, 8); // Store method
+    localHeader.writeUInt16LE(compMethod, 8);
     localHeader.writeUInt16LE(0, 10);
     localHeader.writeUInt16LE(0, 12);
     localHeader.writeUInt32LE(crc, 14);
-    localHeader.writeUInt32LE(entry.data.length, 18);
-    localHeader.writeUInt32LE(entry.data.length, 22);
+    localHeader.writeUInt32LE(compSize, 18);
+    localHeader.writeUInt32LE(uncompSize, 22);
     localHeader.writeUInt16LE(nameBuf.length, 26);
     localHeader.writeUInt16LE(0, 28);
 
@@ -398,12 +486,12 @@ export function buildZipBuffer(entries: Array<{ name: string; data: Buffer }>): 
     centralHeader.writeUInt16LE(20, 4);
     centralHeader.writeUInt16LE(20, 6);
     centralHeader.writeUInt16LE(0x0800, 8);
-    centralHeader.writeUInt16LE(0, 10);
+    centralHeader.writeUInt16LE(compMethod, 10);
     centralHeader.writeUInt16LE(0, 12);
     centralHeader.writeUInt16LE(0, 14);
     centralHeader.writeUInt32LE(crc, 16);
-    centralHeader.writeUInt32LE(entry.data.length, 20);
-    centralHeader.writeUInt32LE(entry.data.length, 24);
+    centralHeader.writeUInt32LE(compSize, 20);
+    centralHeader.writeUInt32LE(uncompSize, 24);
     centralHeader.writeUInt16LE(nameBuf.length, 28);
     centralHeader.writeUInt16LE(0, 30);
     centralHeader.writeUInt16LE(0, 32);
@@ -412,9 +500,9 @@ export function buildZipBuffer(entries: Array<{ name: string; data: Buffer }>): 
     centralHeader.writeUInt32LE(0, 38);
     centralHeader.writeUInt32LE(offset, 42);
 
-    localParts.push(localHeader, nameBuf, entry.data);
+    localParts.push(localHeader, nameBuf, payload);
     centralParts.push(centralHeader, nameBuf);
-    offset += localHeader.length + nameBuf.length + entry.data.length;
+    offset += localHeader.length + nameBuf.length + payload.length;
   }
 
   const centralDir = Buffer.concat(centralParts);

@@ -143,6 +143,98 @@ export interface IngestVaultFilePayload {
   companionNote?: string;
 }
 
+const linkedDedupIndexReady = new WeakSet<object>();
+const linkedLegacyFallbackCache = new WeakMap<object, boolean>();
+
+/** 惰性创建外链路径去重专用部分索引，让定向查询走索引而非逐行扫描 */
+function ensureLinkedDedupIndex(db: DatabaseSync): void {
+  if (linkedDedupIndexReady.has(db)) return;
+  linkedDedupIndexReady.add(db);
+  try {
+    if (process.platform === "win32") {
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_assets_linked_path_lower ON assets(LOWER(file_path)) WHERE kind = 'file' AND source_mode = 'linked'"
+      );
+    } else {
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_assets_linked_file_path ON assets(file_path) WHERE kind = 'file' AND source_mode = 'linked'"
+      );
+    }
+  } catch {
+    // 只读或受限库忽略索引创建失败，仍退化为定向过滤查询
+  }
+}
+
+/** 判断存量外链路径是否含定向查询无法覆盖的非规范形态（如 `..`、混合分隔符、非 ASCII 大小写） */
+function isNonCanonicalLinkedPath(raw: string): boolean {
+  if (!raw) return false;
+  const isWin32 = process.platform === "win32";
+  if (isWin32) {
+    // SQLite LOWER 仅折叠 ASCII 大小写，若非 ASCII 字母存在大小写差异则需保留回退扫描
+    const asciiLowered = raw.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    if (asciiLowered !== raw.toLowerCase()) return true;
+    if (raw.includes("\\") && raw.includes("/")) return true;
+  }
+  const resolved = path.resolve(raw);
+  const normalize = (p: string) => (isWin32 ? p.replace(/\//g, "\\").toLowerCase() : p);
+  return normalize(raw) !== normalize(resolved);
+}
+
+/** 每个数据库连接仅探测一次是否需要历史非规范路径回退扫描，避免批量入库退化为 O(N^2) */
+function linkedRowsNeedLegacyFallback(db: DatabaseSync): boolean {
+  const cached = linkedLegacyFallbackCache.get(db);
+  if (cached !== undefined) return cached;
+  let needFallback = false;
+  try {
+    const rows = db
+      .prepare("SELECT file_path FROM assets WHERE kind = 'file' AND source_mode = 'linked'")
+      .all() as Array<{ file_path: string }>;
+    needFallback = rows.some((row) => isNonCanonicalLinkedPath(String(row.file_path || "")));
+  } catch {
+    needFallback = true;
+  }
+  linkedLegacyFallbackCache.set(db, needFallback);
+  return needFallback;
+}
+
+/** 按规范化路径键定位既有外链资产：优先走部分索引定向查询，仅历史非规范路径回退全量比对 */
+function findLinkedAssetByPath(
+  db: DatabaseSync,
+  absSource: string,
+  absKey: string
+): { id: string; file_path: string } | undefined {
+  ensureLinkedDedupIndex(db);
+  const isWin32 = process.platform === "win32";
+  const variants = new Set<string>();
+  if (isWin32) {
+    for (const raw of [absSource, absSource.replace(/\\/g, "/")]) {
+      variants.add(raw.toLowerCase());
+      // 补充仅折叠 ASCII 大小写的变体，匹配 SQLite LOWER 的非 ASCII 保留行为
+      variants.add(raw.replace(/[A-Z]/g, (c) => c.toLowerCase()));
+    }
+  } else {
+    variants.add(absSource);
+    variants.add(absSource.replace(/\\/g, "/"));
+  }
+  const variantList = [...variants];
+  const placeholders = variantList.map(() => "?").join(", ");
+  const pathExpr = isWin32 ? "LOWER(file_path)" : "file_path";
+  const directRows = db
+    .prepare(
+      `SELECT id, file_path FROM assets
+       WHERE kind = 'file' AND source_mode = 'linked' AND ${pathExpr} IN (${placeholders})`
+    )
+    .all(...variantList) as Array<{ id: string; file_path: string }>;
+  const directHit = directRows.find((row) => normalizePathKey(row.file_path) === absKey);
+  if (directHit) return directHit;
+
+  if (!linkedRowsNeedLegacyFallback(db)) return undefined;
+  const linkedList = db
+    .prepare("SELECT id, file_path FROM assets WHERE kind = 'file' AND source_mode = 'linked'")
+    .all() as Array<{ id: string; file_path: string }>;
+  return linkedList.find((row) => normalizePathKey(row.file_path) === absKey);
+}
+
 /**
  * 内部无锁版单文件入库（供已持有 `withVaultMutationLock` 的批量/目录/拖拽操作直接复用，防止重入死锁）。
  */
@@ -162,10 +254,7 @@ export async function ingestVaultFileUnlocked(
   // 外链模式幂等去重：同一物理路径再次入库时合并标签并刷新索引，不产生重复资产行
   if (payload.sourceMode === "linked") {
     const absKey = normalizePathKey(absSource);
-    const linkedList = db
-      .prepare("SELECT id, file_path FROM assets WHERE kind = 'file' AND source_mode = 'linked'")
-      .all() as Array<{ id: string; file_path: string }>;
-    const matched = linkedList.find((r) => normalizePathKey(r.file_path) === absKey);
+    const matched = findLinkedAssetByPath(db, absSource, absKey);
     if (matched) {
       const existingRow = querySingleBatchedRow(db, matched.id);
       if (existingRow) {
@@ -193,6 +282,11 @@ export async function ingestVaultFileUnlocked(
   let storedFilePath = absSource;
   let createdManagedBlobPath: string | null = null;
   let createdCompanionPath: string | null = null;
+
+  if (payload.sourceMode === "linked" && isNonCanonicalLinkedPath(storedFilePath)) {
+    // 新增非规范外链路径时启用回退扫描，保障后续非 ASCII 大小写等价匹配
+    linkedLegacyFallbackCache.set(db, true);
+  }
 
   try {
     if (payload.sourceMode === "managed") {

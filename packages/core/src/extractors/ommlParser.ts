@@ -6,8 +6,12 @@
  */
 import zlib from "node:zlib";
 import { parseDocument } from "htmlparser2";
-import { buildZipBuffer } from "./archiveParser.js";
-import { extractDocxChartSvgByRelId } from "./chartParser.js";
+import { buildZipBuffer, readZipEntriesMap, type ZipBuildEntry } from "./archiveParser.js";
+import {
+  parseOoxmlChartXml,
+  renderStatisticalChartSvg,
+  type RenderedChartItem
+} from "./chartParser.js";
 
 interface XmlNode {
   type?: string;
@@ -342,6 +346,9 @@ function isDocxMathTargetXml(name: string): boolean {
 interface ZipEntryMeta {
   name: string;
   compMethod: number;
+  crc32: number;
+  compSize: number;
+  uncompSize: number;
   dataStart: number;
   dataEnd: number;
 }
@@ -382,7 +389,9 @@ function rewriteDocxDocumentXml(
   while (ptr + 46 <= cdEnd) {
     if (docxBuf.readUInt32LE(ptr) !== 0x02014b50) break;
     const compMethod = docxBuf.readUInt16LE(ptr + 10);
+    const crc32 = docxBuf.readUInt32LE(ptr + 16);
     const compSize = docxBuf.readUInt32LE(ptr + 20);
+    const uncompSize = docxBuf.readUInt32LE(ptr + 24);
     const nameLen = docxBuf.readUInt16LE(ptr + 28);
     const extraLen = docxBuf.readUInt16LE(ptr + 30);
     const commentLen = docxBuf.readUInt16LE(ptr + 32);
@@ -398,7 +407,7 @@ function rewriteDocxDocumentXml(
     const dataEnd = dataStart + compSize;
     if (dataEnd > docxBuf.length) return docxBuf;
 
-    entriesMeta.push({ name, compMethod, dataStart, dataEnd });
+    entriesMeta.push({ name, compMethod, crc32, compSize, uncompSize, dataStart, dataEnd });
   }
 
   // 第一遍：仅解压目标 XML 部件（跳过 word/media/* 等大文件）并收集改动
@@ -423,8 +432,8 @@ function rewriteDocxDocumentXml(
   // 无任何目标 XML 改动时原样返回，避免无谓解压媒体与重新打包
   if (!hasPatchedMath) return docxBuf;
 
-  // 第二遍：仅在确有改动时解压其余条目并重新打包
-  const entries: Array<{ name: string; data: Buffer }> = [];
+  // 第二遍：仅改动条目重新以 Store 模式写入；未改动条目直传原始压缩流与目录校验信息
+  const entries: ZipBuildEntry[] = [];
   for (let i = 0; i < entriesMeta.length; i += 1) {
     const meta = entriesMeta[i];
     const patched = patchedByIndex.get(i);
@@ -432,23 +441,91 @@ function rewriteDocxDocumentXml(
       entries.push({ name: meta.name, data: patched });
       continue;
     }
-    const uncompressed = inflateZipEntry(docxBuf, meta);
-    if (!uncompressed) return docxBuf;
-    entries.push({ name: meta.name, data: uncompressed });
+    // 非 Store/Deflate 压缩方式保持原有保守策略，原样返回避免产出非常规 ZIP 头
+    if (meta.compMethod !== 0 && meta.compMethod !== 8) return docxBuf;
+    entries.push({
+      name: meta.name,
+      compressedData: docxBuf.subarray(meta.dataStart, meta.dataEnd),
+      compMethod: meta.compMethod,
+      crc32: meta.crc32,
+      compSize: meta.compSize,
+      uncompSize: meta.uncompSize
+    });
   }
 
   return buildZipBuffer(entries);
+}
+
+function collectXmlTags(node: XmlNode | undefined, tagName: string, out: XmlNode[] = []): XmlNode[] {
+  if (!node || !node.children) return out;
+  for (const child of node.children) {
+    if (child.type === "tag") {
+      if (localTag(child.name) === tagName) out.push(child);
+      collectXmlTags(child, tagName, out);
+    }
+  }
+  return out;
+}
+
+function normalizeZipTarget(baseDir: string, relTarget: string): string {
+  if (relTarget.startsWith("/")) return relTarget.slice(1);
+  const stack = baseDir.split("/").filter(Boolean);
+  for (const seg of relTarget.replace(/\\/g, "/").split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") stack.pop();
+    else stack.push(seg);
+  }
+  return stack.join("/");
+}
+
+/**
+ * 仅解压 `word/_rels/document.xml.rels` 与关联的 `chart*.xml` 提取统计图表，
+ * 跳过 `word/media/*` 等大体积媒体条目，避免全量 ZIP 解压抖动。
+ */
+function extractDocxChartSvgFiltered(docxBuf: Buffer): Map<string, RenderedChartItem> {
+  const result = new Map<string, RenderedChartItem>();
+  const relsName = "word/_rels/document.xml.rels";
+  const relsBuf = readZipEntriesMap(docxBuf, (name) => name === relsName).get(relsName);
+  if (!relsBuf) return result;
+
+  const relsDoc = parseDocument(relsBuf.toString("utf8"), { xmlMode: true }) as unknown as XmlNode;
+  const chartTargets: Array<[string, string]> = [];
+  const chartPaths = new Set<string>();
+  for (const rel of collectXmlTags(relsDoc, "Relationship")) {
+    const id = rel.attribs?.Id;
+    const target = rel.attribs?.Target;
+    if (!id || !target || !/chart/i.test(target)) continue;
+    const chartPath = normalizeZipTarget("word", target);
+    chartTargets.push([id, chartPath]);
+    chartPaths.add(chartPath);
+  }
+  if (chartPaths.size === 0) return result;
+
+  const chartEntries = readZipEntriesMap(docxBuf, (name) => chartPaths.has(name));
+  for (const [rId, chartPath] of chartTargets) {
+    const chartBuf = chartEntries.get(chartPath);
+    if (!chartBuf) continue;
+    const spec = parseOoxmlChartXml(chartBuf.toString("utf8"));
+    if (spec) {
+      result.set(rId, {
+        title: spec.title,
+        chartType: spec.kind,
+        svg: renderStatisticalChartSvg(spec)
+      });
+    }
+  }
+  return result;
 }
 
 /**
  * 纯文本检索用预处理：将正文、脚注、尾注、页眉页脚中的 `oMath` 公式与原生图表标题转换为可读 `<w:r>` 节点。
  */
 export function preprocessDocxOmmlBuffer(docxBuf: Buffer): Buffer {
-  let chartMap: ReturnType<typeof extractDocxChartSvgByRelId> | null = null;
+  let chartMap: Map<string, RenderedChartItem> | null = null;
   return rewriteDocxDocumentXml(docxBuf, (xml, entryName) => {
     let next = patchDocumentXmlOmml(xml);
     if (entryName === "word/document.xml" && (next.includes(":chart") || next.includes("<chart"))) {
-      chartMap ??= extractDocxChartSvgByRelId(docxBuf);
+      chartMap ??= extractDocxChartSvgFiltered(docxBuf);
       if (chartMap.size > 0) {
         next = next.replace(
           /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
@@ -473,14 +550,14 @@ export function preprocessDocxOmmlForHtml(docxBuf: Buffer): {
   mathMap: Map<string, string>;
 } {
   const mathMap = new Map<string, string>();
-  let chartMap: ReturnType<typeof extractDocxChartSvgByRelId> | null = null;
+  let chartMap: Map<string, RenderedChartItem> | null = null;
   let seq = 0;
 
   const buffer = rewriteDocxDocumentXml(docxBuf, (xml, entryName) => {
     let patched = xml;
 
     if (entryName === "word/document.xml" && (patched.includes(":chart") || patched.includes("<chart"))) {
-      chartMap ??= extractDocxChartSvgByRelId(docxBuf);
+      chartMap ??= extractDocxChartSvgFiltered(docxBuf);
       if (chartMap.size > 0) {
         patched = patched.replace(
           /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
