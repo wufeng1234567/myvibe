@@ -28,7 +28,7 @@ function parseJson(res: unknown): any {
 }
 
 describe("myvibe mcp quiz tools", () => {
-  it("exposes 12 quiz tools and completes import -> round -> answer -> short self-assess -> append -> update -> progress -> delete", async () => {
+  it("exposes 13 quiz tools and completes import -> round -> answer -> short self-assess -> append -> update -> progress -> delete", async () => {
     const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "myvibe-quiz-mcp-"));
     tempDirs.push(dataRoot);
     const transport = new StdioClientTransport({
@@ -49,6 +49,7 @@ describe("myvibe mcp quiz tools", () => {
         "quiz_get_progress",
         "quiz_import_bank",
         "quiz_list_banks",
+        "quiz_manage_bank",
         "quiz_reset_progress",
         "quiz_self_assess_short",
         "quiz_start_round",

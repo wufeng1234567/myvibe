@@ -5,33 +5,39 @@
  * quiz_start_round / quiz_submit_answer 领着刷。
  * 注意：供模型读取的运行时字段（title / description）严格保持纯英文。
  */
+import fs from "node:fs";
+import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   appendQuizQuestions,
+  clearQuizWrongBook,
   deleteQuizBank,
+  deleteQuizQuestion,
+  exportQuizBankJson,
+  exportQuizDocument,
   getQuizBankDetail,
   getQuizProgressSummary,
+  getQuizSettings,
   listQuizBanks,
   resetQuizProgress,
   importQuizBank,
+  saveQuizSettings,
   selfAssessQuizShortAnswer,
   startQuizRound,
   submitQuizAnswer,
   submitQuizShortAnswer,
+  toggleQuizFavorite,
+  updateQuizBankMeta,
   updateQuizQuestion
 } from "@myvibe/core";
 import { z } from "zod";
 import { errText, okJson } from "../utils/response.js";
 
 const QUIZ_QUESTION_DRAFT_HINT =
-  'Array of question objects. Each object: {"type"?: "single"|"multiple"|"judge"|"fill"|"short" (Chinese type labels also accepted, e.g. 单选题/多选题/判断题/填空题/简答题), "stem": string (question text), "options"?: string[] (e.g. ["A. text","B. text"]) | {key,text,image?,explain?}[] | Record<string,string>, "answer"?: string|string[]|number (option letters like "C" or "AC"; for fill: accepted text, where "|" separates spellings of the SAME blank such as "北京|北京市"; omit or leave empty ONLY when allowMissingAnswer=true, then the question is stored with answer:[] as a pending-answer item and reported in issues as "待补答案"), "fillBlanks"?: number (only for multi-blank fill: 2..16, then answer[i] is the accepted text for blank i with "|" separating its spellings, and responses are submitted as string[]), "explanation"?: string (overall summary/mnemonic without bare A/B/C/D option letters; place option-specific analysis in each option\'s explain field so it moves automatically when shuffled and renders with current screen letters), "images"?: string[] (absolute local file paths or data:image/...;base64 URLs), "source"?: string, "tags"?: string[]}. For judge questions, ALWAYS use canonical T/F format: {"type":"judge","stem":"...","options":[{"key":"T","text":"对"},{"key":"F","text":"错"}],"answer":"T"|"F","explanation":"..."} (options may be omitted; judge options are always normalized to T/F = 对/错). Subjective questions MUST use type "short" (简答/计算/设计题), with the reference answer in "answer" or "explanation" and recommended tags ["简答题"] | ["计算题"] | ["设计题"]. Cleaning (numbering, full-width chars, bracket answers) is applied automatically.';
+  'Question drafts: {type?: "single"|"multiple"|"judge"|"fill"|"short", stem, options?, answer?, fillBlanks?, explanation?, images?, source?, tags?}. Judge normalizes to T/F; multi-blank fill uses fillBlanks (2..16) with "|" per-blank synonyms; short stores reference answer/explanation; omit answer only when allowMissingAnswer=true.';
 
 const QUIZ_AGENT_IMPORT_PLAYBOOK =
-  "Agent extraction speed-up & parallel subagent playbook: " +
-  "(1) Filter out small formula/icon images (e.g. <100px or <5KB) before calling vision OCR; NEVER scan every formula image one-by-one. " +
-  "(2) Convert math/phasor/fraction formulas into inline/block LaTeX ($...$ / $$...$$); only crop/attach numbered figures (e.g. Fig 1..N) in images. " +
-  "(3) For >=5-page or image-heavy exams, split pages across parallel subagents (2-3 pages each). Subagents MUST return JSON drafts + cropped image paths ONLY — NEVER call quiz_append_questions concurrently on the same bank (risk of lost writes). The parent agent merges drafts and calls quiz_import_bank once. " +
-  "(4) For exams without an answer key, pass allowMissingAnswer: true to import immediately in seconds; optionally solve answers in parallel afterwards and backfill via quiz_update_question.";
+  "Import tips: convert formulas to LaTeX ($...$/$$...$$) and attach only numbered figures in images; for large exams split extraction across subagents returning JSON drafts and call quiz_import_bank once (never call quiz_append_questions concurrently); set allowMissingAnswer=true for keyless exams and backfill via quiz_update_question.";
 
 export function registerQuizTools(server: McpServer, root: string): void {
   server.registerTool(
@@ -57,12 +63,9 @@ export function registerQuizTools(server: McpServer, root: string): void {
     {
       title: "Import a Quiz Question Bank",
       description:
-        "Create or replace a quiz question bank from question drafts extracted by the agent from uploaded Word/PDF files. " +
-        QUIZ_QUESTION_DRAFT_HINT +
-        " " +
+        "Create or replace a quiz question bank from extracted question drafts (images copied into quiz assets automatically). " +
         QUIZ_AGENT_IMPORT_PLAYBOOK +
-        " Images (absolute local paths or data URLs) are copied into MyVibe's quiz asset folder automatically; a bad image is reported in issues, not fatal. " +
-        "Returns imported/dropped/duplicate counts plus per-question issues.",
+        " Returns imported/dropped/duplicate counts plus per-question issues.",
       inputSchema: {
         bankId: z.string().optional().describe("Optional lowercase ascii bank id (e.g. 'xingce-2026'). Generated when omitted."),
         name: z.string().describe("Human-readable bank name"),
@@ -74,7 +77,7 @@ export function registerQuizTools(server: McpServer, root: string): void {
           .boolean()
           .optional()
           .describe(
-            "Default false: questions without an answer are dropped. Set true for exams without an answer key so missing-answer questions are imported with answer:[] (reported as pending in issues) instead of being dropped; invalid answers are still rejected."
+            "Default false: drops unanswered items. Set true to store pending-answer items with answer:[] for later backfill."
           ),
         questions: z.array(z.record(z.string(), z.unknown())).describe(QUIZ_QUESTION_DRAFT_HINT)
       }
@@ -103,23 +106,41 @@ export function registerQuizTools(server: McpServer, root: string): void {
     {
       title: "Get Quiz Bank Detail",
       description:
-        "Read one quiz bank's metadata and questions (option, answer, explanation, images path, source, tags). Set includeAnswers=false to hide answers.",
+        "Read one quiz bank's metadata and paginated questions (default offset=0, limit=50, max 200). Set includeQuestions=false for metadata + totalQuestions only, or includeAnswers=false to hide answers.",
       inputSchema: {
-        bankId: z.string(),
-        includeAnswers: z.boolean().optional().default(true)
+        bankId: z.string().describe("Quiz bank ID"),
+        includeAnswers: z.boolean().optional().default(true).describe("Include answers and explanations (default true)"),
+        includeQuestions: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe("Include paginated questions array; set false for metadata + totalQuestions only"),
+        offset: z.number().int().min(0).optional().default(0).describe("Pagination offset (default 0)"),
+        limit: z.number().int().min(1).max(200).optional().default(50).describe("Page size (default 50, max 200)")
       }
     },
-    async ({ bankId, includeAnswers }) => {
+    async ({ bankId, includeAnswers, includeQuestions, offset, limit }) => {
       try {
         const detail = getQuizBankDetail(root, bankId);
         if (!detail) return errText(new Error(`Quiz bank not found: ${bankId}`));
-        if (includeAnswers === false) {
-          return okJson({
-            meta: detail.meta,
-            questions: detail.questions.map((q) => ({ ...q, answer: undefined, explanation: undefined }))
-          });
+        const totalQuestions = detail.questions.length;
+        if (includeQuestions === false) {
+          return okJson({ meta: detail.meta, totalQuestions });
         }
-        return okJson(detail);
+        const sliced = detail.questions.slice(offset, offset + limit);
+        const hasMore = offset + sliced.length < totalQuestions;
+        const questions =
+          includeAnswers === false
+            ? sliced.map((q) => ({ ...q, answer: undefined, explanation: undefined }))
+            : sliced;
+        return okJson({
+          meta: detail.meta,
+          totalQuestions,
+          offset,
+          limit,
+          hasMore,
+          questions
+        });
       } catch (err) {
         return errText(err);
       }
@@ -284,19 +305,13 @@ export function registerQuizTools(server: McpServer, root: string): void {
     {
       title: "Append Questions to a Quiz Bank",
       description:
-        "Append new question drafts to an existing bank while keeping existing questions and their drill progress. Fingerprint duplicates are skipped. " +
-        QUIZ_QUESTION_DRAFT_HINT +
-        " " +
-        QUIZ_AGENT_IMPORT_PLAYBOOK +
-        " Returns imported/dropped/duplicate counts plus per-question issues.",
+        "Append new question drafts to an existing bank while keeping existing questions and drill progress (fingerprint duplicates skipped). Never call concurrently on the same bank. Returns imported/dropped/duplicate counts plus issues.",
       inputSchema: {
         bankId: z.string(),
         allowMissingAnswer: z
           .boolean()
           .optional()
-          .describe(
-            "Default false: questions without an answer are dropped. Set true to append missing-answer questions with answer:[] (reported as pending in issues)."
-          ),
+          .describe("Default false: drops unanswered items. Set true to append pending-answer items with answer:[]."),
         questions: z.array(z.record(z.string(), z.unknown())).describe(QUIZ_QUESTION_DRAFT_HINT)
       }
     },
@@ -374,6 +389,176 @@ export function registerQuizTools(server: McpServer, root: string): void {
     async ({ bankId }) => {
       try {
         return okJson(deleteQuizBank(root, bankId));
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "quiz_manage_bank",
+    {
+      title: "Manage Quiz Bank Metadata, Questions, Favorites, Wrong Book, Export & Settings",
+      description:
+        "Consolidated quiz management tool supporting update_meta, delete_question, toggle_favorite, clear_wrong_book, export_bank (json/docx/pdf), get_settings, and save_settings.",
+      inputSchema: {
+        action: z
+          .enum([
+            "update_meta",
+            "delete_question",
+            "toggle_favorite",
+            "clear_wrong_book",
+            "export_bank",
+            "get_settings",
+            "save_settings"
+          ])
+          .describe("Quiz management action to execute"),
+        bankId: z
+          .string()
+          .optional()
+          .describe("Target quiz bank ID (required for all actions except get_settings / save_settings)"),
+        questionId: z
+          .string()
+          .optional()
+          .describe("Target question ID (required for delete_question / toggle_favorite; optional for clear_wrong_book)"),
+        name: z.string().optional().describe("Updated bank name for action='update_meta'"),
+        description: z.string().optional().describe("Updated bank description for action='update_meta'"),
+        tags: z.array(z.string()).optional().describe("Updated bank tags for action='update_meta'"),
+        favorite: z.boolean().optional().describe("Explicit star state for action='toggle_favorite'; omit to toggle"),
+        format: z
+          .enum(["json", "docx", "pdf"])
+          .optional()
+          .default("json")
+          .describe("Export format for action='export_bank' (default 'json')"),
+        variant: z
+          .enum(["blank", "with-answers", "answer-only"])
+          .optional()
+          .default("with-answers")
+          .describe("Document variant for docx/pdf export (default 'with-answers')"),
+        embedImages: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe("Embed local images as data URLs for JSON export (default true)"),
+        outputPath: z
+          .string()
+          .optional()
+          .describe("Destination file path for export_bank (required for docx/pdf; optional for json)"),
+        overwrite: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Allow overwriting an existing file at outputPath (default false)"),
+        settings: z
+          .object({
+            shuffleQuestions: z.boolean().optional(),
+            shuffleOptions: z.boolean().optional(),
+            answerMode: z.enum(["practice", "exam", "review"]).optional(),
+            viewMode: z.enum(["waterfall", "single"]).optional(),
+            roundLimit: z.number().int().min(0).max(500).optional(),
+            selectedTypes: z.array(z.string()).optional(),
+            lastBankId: z.string().max(64).optional()
+          })
+          .optional()
+          .describe("Settings patch for action='save_settings'")
+      }
+    },
+    async (args) => {
+      try {
+        switch (args.action) {
+          case "update_meta": {
+            if (!args.bankId?.trim()) throw new Error("Parameter 'bankId' is required for action='update_meta'.");
+            const meta = updateQuizBankMeta(root, {
+              bankId: args.bankId.trim(),
+              name: args.name,
+              description: args.description,
+              tags: args.tags
+            });
+            return okJson({ action: args.action, meta });
+          }
+          case "delete_question": {
+            if (!args.bankId?.trim() || !args.questionId?.trim()) {
+              throw new Error("Parameters 'bankId' and 'questionId' are required for action='delete_question'.");
+            }
+            const res = deleteQuizQuestion(root, {
+              bankId: args.bankId.trim(),
+              questionId: args.questionId.trim()
+            });
+            return okJson({ action: args.action, bankId: args.bankId.trim(), questionId: args.questionId.trim(), ...res });
+          }
+          case "toggle_favorite": {
+            if (!args.bankId?.trim() || !args.questionId?.trim()) {
+              throw new Error("Parameters 'bankId' and 'questionId' are required for action='toggle_favorite'.");
+            }
+            const res = toggleQuizFavorite(root, {
+              bankId: args.bankId.trim(),
+              questionId: args.questionId.trim(),
+              favorite: args.favorite
+            });
+            return okJson({ action: args.action, ...res });
+          }
+          case "clear_wrong_book": {
+            if (!args.bankId?.trim()) throw new Error("Parameter 'bankId' is required for action='clear_wrong_book'.");
+            const res = clearQuizWrongBook(root, {
+              bankId: args.bankId.trim(),
+              ...(args.questionId !== undefined ? { questionId: args.questionId } : {})
+            });
+            return okJson({ action: args.action, bankId: args.bankId.trim(), ...res });
+          }
+          case "export_bank": {
+            if (!args.bankId?.trim()) throw new Error("Parameter 'bankId' is required for action='export_bank'.");
+            const bankId = args.bankId.trim();
+            if (args.format === "docx" || args.format === "pdf") {
+              if (!args.outputPath?.trim()) {
+                throw new Error("Parameter 'outputPath' is required when exporting docx/pdf.");
+              }
+              const doc = await exportQuizDocument(root, { bankId, format: args.format, variant: args.variant });
+              const outAbs = path.resolve(args.outputPath.trim());
+              if (fs.existsSync(outAbs) && !args.overwrite) {
+                throw new Error(`Destination file already exists: ${outAbs}. Pass overwrite=true to replace it.`);
+              }
+              fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+              fs.writeFileSync(outAbs, doc.buffer);
+              return okJson({
+                action: args.action,
+                format: doc.format,
+                variant: doc.variant,
+                outputPath: outAbs,
+                filename: doc.filename,
+                sizeBytes: doc.buffer.length,
+                questionCount: doc.questionCount,
+                imageCount: doc.imageCount,
+                warnings: doc.warnings
+              });
+            }
+            const exported = exportQuizBankJson(root, bankId, { embedImages: args.embedImages });
+            if (args.outputPath?.trim()) {
+              const outAbs = path.resolve(args.outputPath.trim());
+              if (fs.existsSync(outAbs) && !args.overwrite) {
+                throw new Error(`Destination file already exists: ${outAbs}. Pass overwrite=true to replace it.`);
+              }
+              fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+              fs.writeFileSync(outAbs, `${JSON.stringify(exported.data, null, 2)}\n`, "utf8");
+              return okJson({
+                action: args.action,
+                format: "json",
+                outputPath: outAbs,
+                filename: exported.filename,
+                questionCount: exported.data.questions.length,
+                imageCount: exported.imageCount,
+                warnings: exported.warnings
+              });
+            }
+            return okJson({ action: args.action, format: "json", ...exported });
+          }
+          case "get_settings": {
+            return okJson({ action: args.action, settings: getQuizSettings(root) });
+          }
+          case "save_settings": {
+            if (!args.settings) throw new Error("Parameter 'settings' is required for action='save_settings'.");
+            return okJson({ action: args.action, settings: saveQuizSettings(root, args.settings) });
+          }
+        }
       } catch (err) {
         return errText(err);
       }

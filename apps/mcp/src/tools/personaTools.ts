@@ -6,10 +6,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   cleanUserQueryForTransport,
   compilePersonaPrompt,
+  deletePersonaProfileRule,
   detectWorkspaceStack,
   getPersonaOverview,
   ingestDialogueTurn,
   logPersonaObservation,
+  makeProfileRuleId,
   runPersonaReflection,
   searchDialogues,
   slimAssistantReplyForTransport,
@@ -45,10 +47,15 @@ export function registerPersonaTools(server: McpServer, root: string): void {
           .boolean()
           .optional()
           .default(false)
-          .describe("Include the latest gateway reflection reasoning CoT & prompt trace")
+          .describe("Include the latest gateway reflection reasoning CoT & prompt trace"),
+        includeProfile: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe("Include full PROFILE.md text even when intent or cwd is provided (default false for compact mode)")
       }
     },
-    async ({ intent, cwd, includeObservations, includeLastTrace }) => {
+    async ({ intent, cwd, includeObservations, includeLastTrace, includeProfile }) => {
       try {
         const overview = getPersonaOverview(root);
         const compiledContext = compilePersonaPrompt(root, {
@@ -56,6 +63,7 @@ export function registerPersonaTools(server: McpServer, root: string): void {
           cwd,
           mode: intent || cwd ? "contextual" : "l0"
         });
+        const shouldIncludeProfile = includeProfile === true || (!intent && !cwd);
         return okJson({
           enabled: overview.config.enabled,
           mode: overview.config.mode,
@@ -65,7 +73,9 @@ export function registerPersonaTools(server: McpServer, root: string): void {
           maxProfileCapacity: overview.maxProfileCapacity,
           estimatedTokens: overview.estimatedTokens,
           compiledContext,
-          profileMarkdown: overview.profileMarkdown,
+          ...(shouldIncludeProfile
+            ? { profileMarkdown: overview.profileMarkdown }
+            : { profileHint: "Pass includeProfile:true to inspect full PROFILE.md" }),
           ...(includeObservations
             ? {
                 observationsMarkdown: overview.observationsMarkdown,
@@ -271,11 +281,62 @@ export function registerPersonaTools(server: McpServer, root: string): void {
     async (args) => {
       try {
         const ov = upsertPersonaProfileRule(root, args);
+        const cleanRule = args.rule.replace(/\s+/g, " ").trim();
+        const expectedId = args.id?.trim() || makeProfileRuleId(args.dimension, cleanRule);
+        const savedItem =
+          ov.profileItems.find((item) => item.id === expectedId) ||
+          ov.profileItems.find(
+            (item) => item.dimension === args.dimension && item.rule.toLowerCase() === cleanRule.toLowerCase()
+          );
         return okJson({
           saved: true,
+          id: savedItem?.id ?? expectedId,
+          category: savedItem?.dimension ?? args.dimension,
           coreBulletCount: ov.coreBulletCount,
-          estimatedTokens: ov.estimatedTokens,
-          profileItems: ov.profileItems
+          estimatedTokens: ov.estimatedTokens
+        });
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "manage_persona_rules",
+    {
+      title: "List or Delete Developer Persona Rules",
+      description:
+        "Inspect structured persona rules stored in PROFILE.md (action='list') or delete one rule by ID (action='delete') and sync active agent rule files.",
+      inputSchema: {
+        action: z.enum(["list", "delete"]).describe("Operation to perform on persona rules"),
+        id: z.string().optional().describe("Rule ID to delete (required when action='delete')")
+      }
+    },
+    async ({ action, id }) => {
+      try {
+        if (action === "list") {
+          const ov = getPersonaOverview(root);
+          return okJson({
+            action,
+            count: ov.profileItems.length,
+            coreBulletCount: ov.coreBulletCount,
+            estimatedTokens: ov.estimatedTokens,
+            rules: ov.profileItems
+          });
+        }
+        const targetId = id?.trim();
+        if (!targetId) {
+          throw new Error("Parameter 'id' is required for action='delete'.");
+        }
+        const before = getPersonaOverview(root);
+        const existed = before.profileItems.some((item) => item.id === targetId);
+        const after = deletePersonaProfileRule(root, targetId);
+        return okJson({
+          action,
+          id: targetId,
+          deleted: existed,
+          coreBulletCount: after.coreBulletCount,
+          estimatedTokens: after.estimatedTokens
         });
       } catch (err) {
         return errText(err);

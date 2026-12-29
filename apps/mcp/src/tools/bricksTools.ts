@@ -71,19 +71,27 @@ export function registerBricksTools(server: McpServer, root: string): void {
     {
       title: "Get Brick Details and Files",
       description:
-        "Fetch a brick's metadata, BRICK.md manual, and optional source files. Accepts ASCII ID (<category>/<name>) or localized title/alias.",
+        "Fetch a brick's metadata, BRICK.md manual, and filePaths by default (includeFiles=false for Layer 2 progressive disclosure). Pass includeFiles=true only after confirming fit to load full source files. Accepts ASCII ID (<category>/<name>) or localized title/alias.",
       inputSchema: {
         id: z.string().describe("ASCII brick ID or localized title/alias"),
         includeFiles: z
           .boolean()
           .optional()
-          .default(true)
-          .describe("Include source files (set false first to inspect BRICK.md cheaply)")
+          .default(false)
+          .describe("Include full source file contents (default false: returns metadata, BRICK.md, and filePaths)")
       }
     },
     async ({ id, includeFiles }) => {
       try {
-        return okJson(getBrick(root, id, { includeFiles }));
+        if (includeFiles) {
+          return okJson(getBrick(root, id, { includeFiles: true }));
+        }
+        const full = getBrick(root, id, { includeFiles: true });
+        return okJson({
+          meta: full.meta,
+          brickMd: full.brickMd,
+          filePaths: (full.files ?? []).map((f) => f.path)
+        });
       } catch (err) {
         return errText(err);
       }

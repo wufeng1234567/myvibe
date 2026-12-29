@@ -9,7 +9,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import {
   closeAllDatabases,
   CORE_VERSION,
+  ensureInterviewInitialized,
   ensureNotesInitialized,
+  ensurePracticeInitialized,
   ensureQuizInitialized,
   ensureRepoInitialized,
   probeAndRecoverPersonaGateway,
@@ -20,8 +22,10 @@ import {
 import { registerAiTools } from "./tools/aiTools.js";
 import { registerBricksTools } from "./tools/bricksTools.js";
 import { registerDshTools } from "./tools/dshTools.js";
+import { registerInterviewTools } from "./tools/interviewTools.js";
 import { registerNotesTools } from "./tools/notesTools.js";
 import { registerPersonaTools } from "./tools/personaTools.js";
+import { registerPracticeTools } from "./tools/practiceTools.js";
 import { registerQuizTools } from "./tools/quizTools.js";
 import { registerSecurityTools } from "./tools/securityTools.js";
 import { registerVaultCrudTools } from "./tools/vaultCrudTools.js";
@@ -47,6 +51,8 @@ try {
   ensureRepoInitialized(MYVIBE_HOME);
   ensureNotesInitialized(MYVIBE_HOME);
   ensureQuizInitialized(MYVIBE_HOME);
+  ensureInterviewInitialized(MYVIBE_HOME);
+  ensurePracticeInitialized(MYVIBE_HOME);
   reconcileDiskAssetsToDb(MYVIBE_HOME);
   syncPersonaToRuleFiles(MYVIBE_HOME);
 } catch (err) {
@@ -72,6 +78,8 @@ registerAiTools(server, MYVIBE_HOME);
 registerDshTools(server, MYVIBE_HOME);
 registerPersonaTools(server, MYVIBE_HOME);
 registerQuizTools(server, MYVIBE_HOME);
+registerInterviewTools(server, MYVIBE_HOME);
+registerPracticeTools(server, MYVIBE_HOME);
 
 let startupProbeTimer: NodeJS.Timeout | undefined;
 

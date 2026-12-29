@@ -7,6 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import path from "node:path";
 import {
   archiveQuickNote,
+  copyVaultFileToFolder,
   createQuickNote,
   createVaultCustomFolder,
   createVaultTextFile,
@@ -18,6 +19,7 @@ import {
   listQuickNotes,
   listVaultCustomFolders,
   listVaultFiles,
+  refreshVaultHealth,
   renameVaultCustomFolder,
   saveCompanionNote,
   updateVaultTextFile
@@ -50,7 +52,7 @@ function buildFolderDeleteKey(sourceMode: "managed" | "linked", dirPath: string)
   return `${sourceMode}:${clean.toLowerCase()}`;
 }
 
-/** 注册 9 个文件库全量 CRUD、目录管理、单文件/目录导出及随手记工作流工具 */
+/** 注册 10 个文件库全量 CRUD、目录管理、单文件/目录导出、运维巡检及随手记工作流工具 */
 export function registerVaultCrudTools(server: McpServer, root: string): void {
   server.registerTool(
     "list_quick_notes",
@@ -394,6 +396,47 @@ export function registerVaultCrudTools(server: McpServer, root: string): void {
         throw new Error(
           "Specify either (id + outputPath) for single-file export or (outputDir + optional folder) for folder export."
         );
+      } catch (err) {
+        return errText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "vault_maintain",
+    {
+      title: "Copy Vault File or Refresh Vault Health",
+      description:
+        "Maintain the Document Vault: physically clone an existing file to a target folder (action='copy_file') or scan all indexed files for missing sources, modified reindexing, and watched-folder sync (action='refresh_health').",
+      inputSchema: {
+        action: z.enum(["copy_file", "refresh_health"]).describe("Maintenance operation to execute"),
+        id: z.string().optional().describe("Source Vault document ID (required for action='copy_file')"),
+        targetSourceMode: z
+          .enum(["managed", "linked"])
+          .optional()
+          .default("managed")
+          .describe("Destination source mode for action='copy_file' (default 'managed')"),
+        targetDirPath: z
+          .string()
+          .optional()
+          .describe("Destination managed subfolder or linked directory path for action='copy_file'")
+      }
+    },
+    async ({ action, id, targetSourceMode, targetDirPath }) => {
+      try {
+        if (action === "copy_file") {
+          if (!id?.trim()) throw new Error("Parameter 'id' is required for action='copy_file'.");
+          const asset = await copyVaultFileToFolder(root, {
+            id: id.trim(),
+            target: {
+              sourceMode: targetSourceMode,
+              ...(targetDirPath !== undefined ? { dirPath: targetDirPath } : {})
+            }
+          });
+          return okJson({ action, asset });
+        }
+        const report = await refreshVaultHealth(root);
+        return okJson({ action, ...report });
       } catch (err) {
         return errText(err);
       }

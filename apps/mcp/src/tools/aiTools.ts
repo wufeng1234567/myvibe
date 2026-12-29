@@ -19,7 +19,7 @@ export function registerAiTools(server: McpServer, root: string): void {
     {
       title: "List Unified AI Gateway Models",
       description:
-        "Fetch available models from the configured Magpie or OpenAI-compatible AI gateway, distinguishing multimodal (image/video/pdf) models from text-only models.",
+        "Fetch available models from the configured Magpie or OpenAI-compatible AI gateway with modality/provider/keyword filtering and pagination (default limit=40, max 200).",
       inputSchema: {
         modality: z
           .enum(["all", "multimodal", "text_only"])
@@ -30,6 +30,12 @@ export function registerAiTools(server: McpServer, root: string): void {
           .string()
           .optional()
           .describe("Optional provider routing prefix filter (e.g. 'auto', 'workbuddy')"),
+        query: z
+          .string()
+          .optional()
+          .describe("Optional case-insensitive keyword filter matching id, displayName, or provider"),
+        offset: z.number().int().min(0).optional().default(0).describe("Pagination offset (default 0)"),
+        limit: z.number().int().min(1).max(200).optional().default(40).describe("Page size (default 40, max 200)"),
         forceRefresh: z
           .boolean()
           .optional()
@@ -37,16 +43,23 @@ export function registerAiTools(server: McpServer, root: string): void {
           .describe("Bypass the 60s catalog cache and query the gateway live")
       }
     },
-    async ({ modality, providerGroup, forceRefresh }) => {
+    async ({ modality, providerGroup, query, offset, limit, forceRefresh }) => {
       try {
         const config = getAiGatewayConfig(root);
         const catalog = await fetchGatewayModels(root, { forceRefresh });
+        const q = query ? query.trim().toLowerCase() : "";
         const filteredModels = catalog.models.filter((m) => {
           if (modality === "multimodal" && !m.isMultimodal) return false;
           if (modality === "text_only" && m.isMultimodal) return false;
           if (providerGroup && m.providerGroup !== providerGroup.trim()) return false;
+          if (q) {
+            const hay = `${m.id} ${m.displayName} ${m.providerGroup} ${m.ownedBy} ${m.magpieLabel ?? ""}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
           return true;
         });
+        const pagedModels = filteredModels.slice(offset, offset + limit);
+        const hasMore = offset + pagedModels.length < filteredModels.length;
         return okJson({
           ok: catalog.ok,
           baseUrl: catalog.baseUrl,
@@ -57,8 +70,11 @@ export function registerAiTools(server: McpServer, root: string): void {
           multimodalCount: catalog.multimodalCount,
           textOnlyCount: catalog.textOnlyCount,
           filteredCount: filteredModels.length,
+          offset,
+          limit,
+          hasMore,
           providerGroups: catalog.providerGroups,
-          models: filteredModels,
+          models: pagedModels,
           ...(catalog.errorMessage ? { errorMessage: catalog.errorMessage } : {})
         });
       } catch (err) {
