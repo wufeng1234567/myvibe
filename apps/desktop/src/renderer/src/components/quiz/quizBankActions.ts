@@ -39,15 +39,30 @@ export interface OpenBankCtx {
   notify: NotifyFn;
 }
 
+let openBankSeq = 0;
+
 export async function openBankById(bankId: string, ctx: OpenBankCtx): Promise<void> {
+  const seq = ++openBankSeq;
+  const isStale = () => seq !== openBankSeq || ctx.selectedBankId.value !== bankId;
   ctx.selectedBankId.value = bankId;
   try {
-    ctx.detail.value = await window.myvibe.getQuizBank(bankId);
-    ctx.progress.value = await window.myvibe.getQuizProgress(bankId);
+    const bankDetail = await window.myvibe.getQuizBank(bankId);
+    if (isStale()) return;
+    ctx.detail.value = bankDetail;
+
+    const bankProgress = await window.myvibe.getQuizProgress(bankId);
+    if (isStale()) return;
+    ctx.progress.value = bankProgress;
+
     await ctx.persistSettings({ lastBankId: bankId });
+    if (isStale()) return;
+
     const restored = await ctx.restoreSnapshot(bankId);
+    if (isStale()) return;
+
     if (!restored) await ctx.beginRound(false);
   } catch (err) {
+    if (isStale()) return;
     ctx.notify(`打开题库失败：${errText(err)}`, true);
   }
 }

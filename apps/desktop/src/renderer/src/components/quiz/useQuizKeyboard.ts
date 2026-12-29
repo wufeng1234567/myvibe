@@ -2,7 +2,7 @@
  * 刷题页键盘快捷键：←/→ 切题、1-4/A-D 选选项、Enter 提交客观题、Ctrl+Enter 提交主观题、Esc 关弹窗。
  * 自动避开输入框、弹窗、灯箱打开期间及带修饰键的组合键。
  */
-import { onBeforeUnmount, onMounted, type Ref } from "vue";
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, type Ref } from "vue";
 import type { QuizQuestion } from "@myvibe/core";
 import { useGlobalLightboxState } from "../../utils/lightboxBus.js";
 
@@ -67,6 +67,20 @@ export function useQuizKeyboard(ctx: QuizKeyboardContext): void {
     }
   }
 
-  onMounted(() => window.addEventListener("keydown", onKeydown));
-  onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
+  let attached = false;
+  function attach(): void {
+    if (attached) return;
+    window.addEventListener("keydown", onKeydown);
+    attached = true;
+  }
+  function detach(): void {
+    if (!attached) return;
+    window.removeEventListener("keydown", onKeydown);
+    attached = false;
+  }
+
+  onMounted(attach);
+  onActivated(attach);
+  onDeactivated(detach);
+  onBeforeUnmount(detach);
 }

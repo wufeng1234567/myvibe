@@ -14,7 +14,7 @@ import type {
   InterviewStreamProgress,
   InterviewStrictness
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import { getCachedGatewayCatalog, warmGatewayCatalog } from "../../utils/workbenchSwrStore.js";
 import { buildInterviewTopicOptions, matchesInterviewTopic } from "./interviewTopicGroups.js";
@@ -153,6 +153,7 @@ export function useInterviewController(
   const elapsedSeconds = ref(savedSelectedId ? savedElapsed : 0);
   const timerRunning = ref(false);
   let timerHandle: number | undefined;
+  let resumeTimerOnActivate = false;
   let unsubscribeStream: (() => void) | null = null;
   let reqSeq = 0;
   let pendingElapsedRestore: { id: string; seconds: number } | null =
@@ -214,25 +215,33 @@ export function useInterviewController(
 
   const isTimerTight = computed(() => elapsedSeconds.value >= (settings.value.timerMinutes || 3) * 60);
 
+  function persistElapsedSeconds(): void {
+    patchUiSessionState({ interview: { inProgressElapsedSeconds: elapsedSeconds.value } });
+  }
+
   function startTimer(): void {
     if (timerRunning.value) return;
+    resumeTimerOnActivate = false;
     timerRunning.value = true;
     timerHandle = window.setInterval(() => {
       elapsedSeconds.value += 1;
     }, 1000);
   }
 
-  function stopTimer(): void {
+  function stopTimer(persist = true): void {
     timerRunning.value = false;
     if (timerHandle !== undefined) {
       window.clearInterval(timerHandle);
       timerHandle = undefined;
     }
+    if (persist) persistElapsedSeconds();
   }
 
   function resetTimer(): void {
-    stopTimer();
+    resumeTimerOnActivate = false;
+    stopTimer(false);
     elapsedSeconds.value = 0;
+    persistElapsedSeconds();
   }
 
   function persistInterviewCoreState(): void {
@@ -251,7 +260,6 @@ export function useInterviewController(
   }
   watch([selectedId, category, difficulty, statusFilter, selectedTags, query, listCollapsed, reportOpen], persistInterviewCoreState);
   watch(draftAnswers, () => patchUiSessionState({ interview: { draftAnswers: { ...draftAnswers.value } } }));
-  watch(elapsedSeconds, () => patchUiSessionState({ interview: { inProgressElapsedSeconds: elapsedSeconds.value } }));
 
   async function loadModels(): Promise<void> {
     const cached = getCachedGatewayCatalog();
@@ -300,7 +308,10 @@ export function useInterviewController(
     const restoredElapsed = pendingElapsedRestore?.id === id ? pendingElapsedRestore.seconds : 0;
     pendingElapsedRestore = null;
     resetTimer();
-    if (restoredElapsed > 0) elapsedSeconds.value = restoredElapsed;
+    if (restoredElapsed > 0) {
+      elapsedSeconds.value = restoredElapsed;
+      persistElapsedSeconds();
+    }
     const pending = questionStreams.value[id];
     activeSession.value = pending?.optimisticSession ?? null;
     try {
@@ -316,8 +327,10 @@ export function useInterviewController(
         activeSession.value = latest;
         if (latest?.evaluation) {
           elapsedSeconds.value = latest.elapsedSeconds;
+          persistElapsedSeconds();
         } else if (restoredElapsed <= 0 && latest?.status === "in_progress") {
           elapsedSeconds.value = latest.elapsedSeconds || 0;
+          persistElapsedSeconds();
         }
       }
       if (!activeSession.value?.evaluation) reportOpen.value = false;
@@ -380,7 +393,16 @@ export function useInterviewController(
 
   async function submitAnswer(): Promise<void> {
     const answer = draftAnswer.value.trim();
-    if (!answer || !detail.value || submitting.value || evaluating.value) return;
+    if (
+      !answer ||
+      !detail.value ||
+      detailLoading.value ||
+      detail.value.question.id !== selectedId.value ||
+      submitting.value ||
+      evaluating.value
+    ) {
+      return;
+    }
 
     // 快照提交前的会话与题目 ID，供乐观更新回滚、隔离串流与失败恢复使用
     const prevSession = activeSession.value;
@@ -389,6 +411,7 @@ export function useInterviewController(
     const reqId = nextRequestId("req");
 
     startTimer();
+    persistElapsedSeconds();
     draftAnswer.value = "";
     const candidateTurn = {
       id: `opt_${Date.now()}`,
@@ -650,8 +673,21 @@ export function useInterviewController(
     }
   });
 
+  onActivated(() => {
+    if (resumeTimerOnActivate) {
+      resumeTimerOnActivate = false;
+      startTimer();
+    }
+  });
+
+  onDeactivated(() => {
+    resumeTimerOnActivate = timerRunning.value;
+    stopTimer(true);
+  });
+
   onBeforeUnmount(() => {
-    stopTimer();
+    resumeTimerOnActivate = false;
+    stopTimer(true);
     unsubscribeStream?.();
   });
 

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="interview-modal-backdrop" @click.self="emit('close')">
+  <div v-if="visible" class="interview-modal-backdrop" @click.self="!generating && emit('close')">
     <div class="interview-modal" role="dialog" aria-modal="true" aria-label="AI 自定义出题">
       <div class="interview-modal-head">
         <h3 class="interview-modal-title">AI 自定义出题</h3>

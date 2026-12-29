@@ -2,7 +2,7 @@
  * QuizView 主控制器：题库与轮次状态、快照恢复、模拟考试计时与交卷、
  * 主观题本轮重做与自评改评、背题/筛选/收藏/编辑/导入/错题导出与键盘快捷键。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import type {
   QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
   QuizExportFormat, QuizExportVariant, QuizQuestion, QuizQuestionType, QuizSessionSnapshot, QuizSettings
@@ -754,13 +754,14 @@ export function useQuizController(notify: NotifyFn) {
     closeModals: () => { importModalOpen.value = false; exportModalOpen.value = false; editingQuestion.value = null; }
   });
 
-  onMounted(() => {
+  const startExamTimer = () => {
+    if (timerId !== null) return;
+    if (isExam.value && !examSubmitted.value) examElapsedSeconds.value = calcElapsedSeconds();
     timerId = setInterval(() => { if (isExam.value && !examSubmitted.value) examElapsedSeconds.value = calcElapsedSeconds(); }, 1000);
-  });
-  onBeforeUnmount(() => {
-    if (timerId !== null) clearInterval(timerId);
-    if (keywordPersistTimer !== undefined && typeof window !== "undefined") { window.clearTimeout(keywordPersistTimer); keywordPersistTimer = undefined; persistSnapshot(); }
-  });
+  };
+  const stopExamTimer = () => { if (timerId !== null) { clearInterval(timerId); timerId = null; } };
+  onMounted(startExamTimer); onActivated(startExamTimer); onDeactivated(stopExamTimer);
+  onBeforeUnmount(() => { stopExamTimer(); if (keywordPersistTimer !== undefined && typeof window !== "undefined") { window.clearTimeout(keywordPersistTimer); keywordPersistTimer = undefined; persistSnapshot(); } });
 
   async function init(): Promise<void> {
     try {

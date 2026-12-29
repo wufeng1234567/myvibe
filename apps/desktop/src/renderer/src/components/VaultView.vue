@@ -605,18 +605,21 @@ async function saveInlineCore(silent: boolean) {
   savingInlineState.value = "saving";
   const saved = await runWithErrorToast(notify, () => window.myvibe.saveLightText(targetId, sentContent));
   if (!saved) {
-    savingInlineState.value = "idle";
+    if (detail.value?.asset.id === targetId) {
+      savingInlineState.value = "idle";
+    }
     return;
   }
 
-  savedInlineBaseline.value = sentContent;
   if (detail.value && detail.value.asset.id === targetId) {
+    savedInlineBaseline.value = sentContent;
     detail.value.asset = saved;
     if (isDirectEditableAsset(saved)) {
       detail.value.inlineContent = sentContent;
     } else if (detail.value.preview && typeof detail.value.preview.text === "string") {
       detail.value.preview.text = sentContent;
     }
+    savingInlineState.value = "saved";
   }
   items.value = items.value.map((item) =>
     item.id === targetId
@@ -629,7 +632,6 @@ async function saveInlineCore(silent: boolean) {
         }
       : item
   );
-  savingInlineState.value = "saved";
   if (!silent) {
     notify("文件已保存");
   }
