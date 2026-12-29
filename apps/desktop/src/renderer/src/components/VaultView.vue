@@ -249,6 +249,7 @@ const vaultListPaneRef = ref<InstanceType<typeof VaultListPane> | null>(null);
 const selectedFolderTarget = ref<VaultFolderTarget | null>(null);
 const foldersVersion = ref(0);
 let reloadSeq = 0;
+let lastLoadedAt = 0;
 let stopAutoSyncListener: (() => void) | undefined;
 
 /** 左栏对外方法子集（结构化适配，供组合式函数使用） */
@@ -440,6 +441,7 @@ async function reloadList() {
     if (seq === reloadSeq && res) {
       items.value = res.items;
       allItems.value = res.items;
+      lastLoadedAt = Date.now();
       setCachedVaultItems({ allTotal: res.allTotal, items: res.items });
       if (!sessionSelectionSettled) {
         sessionSelectionSettled = true;
@@ -749,8 +751,13 @@ onActivated(() => {
     mountedJustNow = false;
     return;
   }
-  void reloadList();
-  void ai.loadVisionModels();
+  const stale = Date.now() - lastLoadedAt >= 60_000;
+  if (allItems.value.length === 0 || stale) {
+    void reloadList();
+  }
+  if (visionModels.value.length === 0 || stale) {
+    void ai.loadVisionModels();
+  }
 });
 
 onDeactivated(() => {

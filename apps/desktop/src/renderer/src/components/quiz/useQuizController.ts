@@ -2,7 +2,7 @@
  * QuizView 主控制器：题库与轮次状态、快照恢复、模拟考试计时与交卷、
  * 主观题本轮重做与自评改评、背题/筛选/收藏/编辑/导入/错题导出与键盘快捷键。
  */
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from "vue";
 import type {
   QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
   QuizImportResult, QuizQuestion, QuizQuestionType, QuizSettings
@@ -33,7 +33,7 @@ const VALID_TYPES = new Set(["single", "multiple", "judge", "fill", "short"]);
 export function useQuizController(notify: NotifyFn) {
   const loading = ref(false);
   const banks = ref<QuizBankSummary[]>([]);
-  const selectedBankId = ref<string | null>(null); const detail = ref<QuizBankDetail | null>(null);
+  const selectedBankId = ref<string | null>(null); const detail = shallowRef<QuizBankDetail | null>(null);
   const progress = ref<QuizBankProgressSummary | null>(null);
   const settings = ref<QuizSettings>({
     shuffleQuestions: true, shuffleOptions: true, answerMode: "practice",
@@ -149,11 +149,52 @@ export function useQuizController(notify: NotifyFn) {
     wrongDrill.clearSaved();
   }
 
+  let snapshotPersistTimer: number | undefined;
+
+  function clearPendingSnapshotTimer(): void {
+    if (snapshotPersistTimer !== undefined && typeof window !== "undefined") {
+      window.clearTimeout(snapshotPersistTimer);
+      snapshotPersistTimer = undefined;
+    }
+    if (keywordPersistTimer !== undefined && typeof window !== "undefined") {
+      window.clearTimeout(keywordPersistTimer);
+      keywordPersistTimer = undefined;
+    }
+  }
+
   function persistSnapshot(): void {
+    clearPendingSnapshotTimer();
     if (getUiSessionState().quiz?.selectedBankId !== selectedBankId.value) {
       patchUiSessionState({ quiz: { selectedBankId: selectedBankId.value } });
     }
     snapshotChain = saveSessionSnapshotChain(snapshotRefs(), snapshotChain);
+  }
+
+  function schedulePersistSnapshot(delayMs = 400): void {
+    if (typeof window === "undefined") {
+      persistSnapshot();
+      return;
+    }
+    clearPendingSnapshotTimer();
+    snapshotPersistTimer = window.setTimeout(() => {
+      snapshotPersistTimer = undefined;
+      persistSnapshot();
+    }, delayMs);
+  }
+
+  function flushPendingSnapshot(): void {
+    let dirty = false;
+    if (keywordPersistTimer !== undefined && typeof window !== "undefined") {
+      window.clearTimeout(keywordPersistTimer);
+      keywordPersistTimer = undefined;
+      dirty = true;
+    }
+    if (snapshotPersistTimer !== undefined && typeof window !== "undefined") {
+      window.clearTimeout(snapshotPersistTimer);
+      snapshotPersistTimer = undefined;
+      dirty = true;
+    }
+    if (dirty) persistSnapshot();
   }
   const snapshotRefs = (): SnapshotRefs => ({
     detail, settings, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, roundSeed,
@@ -268,7 +309,11 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   async function selectBank(bankId: string): Promise<void> {
-    if (selectedBankId.value !== bankId) { wrongDrill.clearSaved(); lastShuffledOptionKeys = {}; }
+    if (selectedBankId.value !== bankId) {
+      flushPendingSnapshot();
+      wrongDrill.clearSaved();
+      lastShuffledOptionKeys = {};
+    }
     patchUiSessionState({ quiz: { selectedBankId: bankId } });
     await openBankById(bankId, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify });
   }
@@ -284,6 +329,7 @@ export function useQuizController(notify: NotifyFn) {
 
   async function removeBank(b: QuizBankSummary): Promise<void> {
     if (typeof window.confirm === "function" && !window.confirm(`确认删除题库「${b.name}」？`)) return;
+    clearPendingSnapshotTimer();
     await removeBankById(b.id, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify }, reloadBanks);
     if (!detail.value) resetSessionState();
     patchUiSessionState({ quiz: { selectedBankId: selectedBankId.value } });
@@ -371,7 +417,7 @@ export function useQuizController(notify: NotifyFn) {
 
   function updateFill(qid: string, value: string): void {
     fillAnswers.value = { ...fillAnswers.value, [qid]: value };
-    persistSnapshot();
+    schedulePersistSnapshot();
   }
 
   function updateBlank(qid: string, blankIndex: number, value: string): void {
@@ -379,7 +425,7 @@ export function useQuizController(notify: NotifyFn) {
     if (!q) return;
     const slot = fillSlotKey(qid, blankIndex, fillBlankCount(q));
     fillAnswers.value = { ...fillAnswers.value, [slot]: value };
-    persistSnapshot();
+    schedulePersistSnapshot();
   }
 
   async function submitAnswerFor(q: QuizQuestion): Promise<void> {
@@ -548,6 +594,7 @@ export function useQuizController(notify: NotifyFn) {
   async function clearProgress(): Promise<void> {
     if (!detail.value) return;
     if (typeof window.confirm === "function" && !window.confirm("确认清除这个题库的作答进度？收藏会保留。")) return;
+    clearPendingSnapshotTimer();
     wrongDrill.clearSaved();
     await window.myvibe.resetQuizProgress(toIpcPlain({ bankId: detail.value.meta.id }));
     await refreshProgressOnly(detail.value.meta.id);
@@ -585,7 +632,7 @@ export function useQuizController(notify: NotifyFn) {
     if (nextTop === waterfallScrollTop.value && (nextCursor < 0 || nextCursor === cursor.value)) return;
     waterfallScrollTop.value = nextTop;
     if (nextCursor >= 0) cursor.value = nextCursor;
-    persistSnapshot();
+    schedulePersistSnapshot();
   }
   function jumpNextUnanswered(statusOf: (qid: string) => string): void {
     const nextIdx = findNextUnansweredIndex(queue.value, cursor.value, statusOf);
@@ -612,12 +659,12 @@ export function useQuizController(notify: NotifyFn) {
     closeModals: () => { importModalOpen.value = false; exportModalOpen.value = false; editingQuestion.value = null; }
   });
 
+  onDeactivated(() => {
+    flushPendingSnapshot();
+  });
+
   onBeforeUnmount(() => {
-    if (keywordPersistTimer !== undefined && typeof window !== "undefined") {
-      window.clearTimeout(keywordPersistTimer);
-      keywordPersistTimer = undefined;
-      persistSnapshot();
-    }
+    flushPendingSnapshot();
   });
 
   async function init(): Promise<void> {
@@ -646,6 +693,6 @@ export function useQuizController(notify: NotifyFn) {
     submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
     removeFromWrongBook, clearAllWrongBook,
     saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
-    nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView
+    nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView, flushPendingSnapshot
   };
 }

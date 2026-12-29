@@ -197,7 +197,6 @@ function registerAllIpcHandlers(): void {
   core.ensurePracticeInitialized(MYVIBE_HOME);
   core.ensureInterviewInitialized(MYVIBE_HOME);
   core.ensureQuizInitialized(MYVIBE_HOME);
-  core.reconcileDiskAssetsToDb(MYVIBE_HOME);
 
   const coreHandlers = createCoreIpcHandlers(MYVIBE_HOME, core, {
     onWatchedFoldersChanged: () => vaultWatcher?.refreshWatchers(),
@@ -305,7 +304,6 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
       vaultWatcher = core.startVaultFolderWatcher(MYVIBE_HOME, (report) => {
         broadcastToAllWindows(VAULT_AUTO_SYNCED_EVENT, report);
       });
-      core.syncPersonaToRuleFiles(MYVIBE_HOME);
       personaWatchers = startPersonaWatchers(MYVIBE_HOME, broadcastPersonaUpdated);
 
       const warmupTimer = setTimeout(() => {
@@ -377,6 +375,22 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
       if (IS_QUICK_NOTE_LAUNCH) {
         quickNoteWindowManager?.open();
       }
+      // 非首帧必需的磁盘对账与人设规则同步延后至主窗口展示后执行，避免阻塞冷启动首屏
+      const startupMaintenanceTimer = setTimeout(() => {
+        if (isQuitting) return;
+        try {
+          core.reconcileDiskAssetsToDb(MYVIBE_HOME);
+        } catch (err) {
+          appendMainCrashLog("reconcileDiskAssetsToDb", err);
+        }
+        if (isQuitting) return;
+        try {
+          core.syncPersonaToRuleFiles(MYVIBE_HOME);
+        } catch (err) {
+          appendMainCrashLog("syncPersonaToRuleFiles", err);
+        }
+      }, 200);
+      if (typeof startupMaintenanceTimer.unref === "function") startupMaintenanceTimer.unref();
       app.on("activate", () => mainWinCtrl.showMainWindow());
     } catch (err) {
       appendMainCrashLog("whenReady", err);

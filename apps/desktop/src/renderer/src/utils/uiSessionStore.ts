@@ -2,7 +2,7 @@
  * 渲染层跨重启「离开前画面」会话状态同步器：
  * - 首帧通过 Preload 同步读取主进程 `desktop-ui-state.json`（降级回读 `localStorage` 与历史独立键值）
  * - 任意侧边栏伸缩、分栏调宽、页签与详情/筛选切换实时合并写入 `localStorage` 并防抖落盘到数据仓
- * - 窗口关闭（`beforeunload` / `visibilitychange`）同步冲刷未落盘补丁，保证离开与回来画面一致
+ * - 窗口关闭（`beforeunload`）同步冲刷未落盘补丁，切页/隐藏（`visibilitychange`）走异步 IPC 避免阻塞主线程
  */
 import type {
   DesktopTabId,
@@ -265,7 +265,7 @@ function bindUnloadFlush(): void {
   window.addEventListener("beforeunload", flushUiSessionStateSync);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
-      flushUiSessionStateSync();
+      flushUiSessionStateAsync();
     }
   });
 }
@@ -275,6 +275,25 @@ bindUnloadFlush();
 
 export function getUiSessionState(): DesktopUiSessionState {
   return inMemoryState;
+}
+
+export function flushUiSessionStateAsync(): void {
+  if (flushTimer !== undefined && typeof window !== "undefined") {
+    window.clearTimeout(flushTimer);
+    flushTimer = undefined;
+  }
+  const batch = pendingDiskPatch;
+  if (Object.keys(batch).length === 0) return;
+  pendingDiskPatch = {};
+
+  try {
+    const asyncSave = typeof window !== "undefined" ? window.myvibe?.saveUiState : undefined;
+    if (typeof asyncSave === "function") {
+      void asyncSave(toIpcPlain(batch)).catch(() => {});
+    }
+  } catch {
+    // 忽略失焦/隐藏阶段的异步持久化异常
+  }
 }
 
 export function flushUiSessionStateSync(): void {
@@ -310,7 +329,7 @@ export function patchUiSessionState(
   pendingDiskPatch = mergePatchQueue(pendingDiskPatch, patch);
 
   if (opts.immediate) {
-    flushUiSessionStateSync();
+    flushUiSessionStateAsync();
     return;
   }
 
@@ -320,13 +339,7 @@ export function patchUiSessionState(
   }
   flushTimer = window.setTimeout(() => {
     flushTimer = undefined;
-    const batch = pendingDiskPatch;
-    if (Object.keys(batch).length === 0) return;
-    pendingDiskPatch = {};
-    const saveFn = window.myvibe?.saveUiState;
-    if (typeof saveFn === "function") {
-      void saveFn(toIpcPlain(batch)).catch(() => {});
-    }
+    flushUiSessionStateAsync();
   }, 120);
 }
 

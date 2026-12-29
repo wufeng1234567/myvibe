@@ -157,22 +157,25 @@
  * - 全局主导航收敛至顶部 `AppTopNav`（无常驻左侧边栏，释放全宽内容视口）
  */
 import type { GatewayCatalogResult, PersonaOverview, ProjectRuleFileKey, WorkbenchStatus } from "@myvibe/core";
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import AiGatewayView from "./components/AiGatewayView.vue";
-import AgentRulesView from "./components/AgentRulesView.vue";
-import BricksView from "./components/BricksView.vue";
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppTopNav from "./components/common/AppTopNav.vue";
 import AppUpdateBanner from "./components/common/AppUpdateBanner.vue";
 import McpConnectModal from "./components/common/McpConnectModal.vue";
 import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ImageLightbox from "./components/common/ImageLightbox.vue";
-import ExportView from "./components/ExportView.vue";
-import InterviewView from "./components/InterviewView.vue";
-import NotesView from "./components/NotesView.vue";
-import PersonaView from "./components/PersonaView.vue";
-import PracticeView from "./components/PracticeView.vue";
-import QuizView from "./components/QuizView.vue";
-import VaultView, { type NoteDraftSeed } from "./components/VaultView.vue";
+import type { NoteDraftSeed } from "./components/VaultView.vue";
+
+// 按页签懒加载 10 个重视图，首屏仅加载当前激活页签，避免入口包打包全部视图代码
+const VaultView = defineAsyncComponent(() => import("./components/VaultView.vue"));
+const BricksView = defineAsyncComponent(() => import("./components/BricksView.vue"));
+const NotesView = defineAsyncComponent(() => import("./components/NotesView.vue"));
+const PracticeView = defineAsyncComponent(() => import("./components/PracticeView.vue"));
+const InterviewView = defineAsyncComponent(() => import("./components/InterviewView.vue"));
+const QuizView = defineAsyncComponent(() => import("./components/QuizView.vue"));
+const PersonaView = defineAsyncComponent(() => import("./components/PersonaView.vue"));
+const AgentRulesView = defineAsyncComponent(() => import("./components/AgentRulesView.vue"));
+const AiGatewayView = defineAsyncComponent(() => import("./components/AiGatewayView.vue"));
+const ExportView = defineAsyncComponent(() => import("./components/ExportView.vue"));
 import { resetAllLayoutProportions } from "./components/common/useResizablePane.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
 import { runWithErrorToast } from "./utils/errorToast.js";

@@ -118,7 +118,7 @@
 
         <div v-if="visibleEntries.length > 0" class="quiz-questions" :class="{ 'is-waterfall': viewMode === 'waterfall' }">
           <QuizCard
-            v-for="entry in visibleEntries"
+            v-for="entry in renderedEntries"
             :key="entry.q.id"
             :q="entry.q"
             :index="entry.i"
@@ -150,6 +150,14 @@
             @remove-wrong="removeFromWrongBook"
             @edit="editingQuestion = $event"
           />
+          <div
+            v-if="viewMode === 'waterfall' && renderedEntries.length < visibleEntries.length"
+            class="quiz-waterfall-more"
+          >
+            <button type="button" class="btn btn-sm quiz-waterfall-more-btn" @click="loadMoreWaterfall">
+              加载更多题目（已显示 {{ renderedEntries.length }} / {{ visibleEntries.length }} 题）
+            </button>
+          </div>
         </div>
 
         <div v-else class="quiz-empty quiz-main-empty">
@@ -275,8 +283,43 @@ const {
   submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
   removeFromWrongBook, clearAllWrongBook,
   saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
-  nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView
+  nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView, flushPendingSnapshot
 } = useQuizController((msg, isError) => emit("notify", msg, isError));
+
+const WATERFALL_BATCH_SIZE = 40;
+const waterfallLimit = ref(WATERFALL_BATCH_SIZE);
+const renderedEntries = computed(() =>
+  viewMode.value === "waterfall" ? visibleEntries.value.slice(0, waterfallLimit.value) : visibleEntries.value
+);
+
+function targetPositionForCursor(): number {
+  const pos = visibleEntries.value.findIndex((e) => e.i === cursor.value);
+  return pos >= 0 ? pos : Math.max(0, cursor.value);
+}
+
+function resetWaterfallLimit(): void {
+  waterfallLimit.value = Math.max(WATERFALL_BATCH_SIZE, targetPositionForCursor() + 20);
+}
+
+function loadMoreWaterfall(): void {
+  waterfallLimit.value = Math.min(visibleEntries.value.length, waterfallLimit.value + WATERFALL_BATCH_SIZE);
+}
+
+function maybeLoadMoreWaterfall(): void {
+  if (viewMode.value !== "waterfall") return;
+  const container = mainRef.value;
+  if (!container) return;
+  if (
+    waterfallLimit.value < visibleEntries.value.length &&
+    container.scrollTop + container.clientHeight >= container.scrollHeight - 600
+  ) {
+    loadMoreWaterfall();
+  }
+}
+
+watch([selectedBankId, queue, viewMode], () => {
+  if (viewMode.value === "waterfall") resetWaterfallLimit();
+});
 
 const sourceFileBase = computed(() => (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "");
 const weakTags = computed(() =>
@@ -302,8 +345,9 @@ function runWaterfallSync(): void {
   if (viewMode.value !== "waterfall" || jumpLock) return;
   const container = mainRef.value;
   if (!container) return;
+  maybeLoadMoreWaterfall();
   const focusLine = container.getBoundingClientRect().top + Math.min(container.clientHeight * 0.32, 240);
-  const entries = visibleEntries.value;
+  const entries = renderedEntries.value;
   let topIndex = -1;
   for (const entry of entries) {
     const el = document.getElementById(`quiz-q-${entry.q.id}`);
@@ -343,14 +387,21 @@ function endJumpLock(): void {
   syncWaterfallView(cursor.value, scrollTop);
 }
 
-function onJumpScroll(): void {
+async function onJumpScroll(): Promise<void> {
   if (viewMode.value !== "waterfall" || typeof window === "undefined") return;
-  const container = mainRef.value;
-  if (!container) return;
+  const tick = jumpScrollTick.value;
   if (scrollTimer !== undefined) {
     window.clearTimeout(scrollTimer);
     scrollTimer = undefined;
   }
+  const targetPos = visibleEntries.value.findIndex((e) => e.i === cursor.value);
+  if (targetPos >= 0 && targetPos >= waterfallLimit.value) {
+    waterfallLimit.value = Math.min(visibleEntries.value.length, Math.max(waterfallLimit.value, targetPos + 20));
+    await nextTick();
+    if (tick !== jumpScrollTick.value) return;
+  }
+  const container = mainRef.value;
+  if (!container || viewMode.value !== "waterfall") return;
   const qid = queue.value[cursor.value];
   const card = qid ? document.getElementById(`quiz-q-${qid}`) : null;
   const cardRect = card?.getBoundingClientRect();
@@ -405,6 +456,7 @@ function applyRestoredScroll(): void {
 }
 
 watch(snapshotRestoreTick, () => {
+  resetWaterfallLimit();
   applyingRestore = true;
   skipAnchorRestore.value = true;
   void nextTick(() => {
@@ -431,6 +483,7 @@ function flushWaterfallSync(): void {
     scrollTimer = undefined;
     runWaterfallSync();
   }
+  flushPendingSnapshot();
 }
 
 onDeactivated(() => flushWaterfallSync());
