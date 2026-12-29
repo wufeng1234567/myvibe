@@ -13,7 +13,7 @@
           v-if="inWrongBook && !isUnsubmittedExam"
           type="button"
           class="quiz-icon-btn quiz-remove-wrong-btn"
-          title="仅从错题本移除，保留答题记录"
+          data-tip="仅从错题本移除，保留答题记录"
           @click="emit('remove-wrong', q)"
         >
           移出错题
@@ -22,7 +22,7 @@
           type="button"
           class="quiz-icon-btn"
           :class="{ 'is-fav': favorite }"
-          :title="favorite ? '取消收藏' : '收藏本题'"
+          :data-tip="favorite ? '取消收藏' : '收藏本题'"
           @click="emit('toggle-favorite', q)"
         >
           {{ favorite ? "★ 已收藏" : "☆ 收藏" }}
@@ -31,18 +31,20 @@
           v-if="canRedo"
           type="button"
           class="quiz-icon-btn quiz-card-ghost-act"
-          title="清除本题作答并重新作答"
+          data-tip="清除本题作答并重新作答"
           @click="onRedo"
         >
-          重做
+          <LineIcon name="refresh" :size="12" />
+          <span>重做</span>
         </button>
         <button
           type="button"
           class="quiz-icon-btn quiz-card-ghost-act"
-          title="编辑本题题干/答案/解析"
+          data-tip="编辑本题题干/答案/解析"
           @click="emit('edit', q)"
         >
-          编辑
+          <LineIcon name="edit" :size="12" />
+          <span>编辑</span>
         </button>
         <span v-if="outcome && graded && !missingAnswer" class="quiz-result-chip" :class="outcome.correct ? 'is-correct' : 'is-wrong'">
           {{ outcome.correct ? "✓ 答对" : "✗ 答错" }}
@@ -214,6 +216,7 @@ import {
   optionStateClass
 } from "./quizRoundHelpers.js";
 import { openGlobalLightbox, type LightboxImageItem } from "../../utils/lightboxBus.js";
+import LineIcon from "../icons/LineIcon.vue";
 import type { AnswerModeValue } from "./quizBridge.js";
 
 const props = defineProps<{

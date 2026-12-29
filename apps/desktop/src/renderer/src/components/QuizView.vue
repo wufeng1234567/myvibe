@@ -33,15 +33,21 @@
           <button
             v-if="sideCollapsed"
             type="button"
-            class="btn btn-sm quiz-side-expand-btn"
-            title="展开题库栏"
+            class="quiz-icon-ghost quiz-side-expand-btn"
+            data-tip="展开题库栏"
+            aria-label="展开题库栏"
             @click="sideCollapsed = false"
-          >展开题库</button>
+          >
+            <LineIcon name="chevron-right" :size="15" />
+          </button>
           <div class="quiz-head-text">
             <h1 class="quiz-title" :title="detail.meta.name">{{ detail.meta.name }}</h1>
             <p class="quiz-desc">
               <span class="quiz-desc-text">{{ detail.meta.description || "题库刷题" }}</span>
-              <span v-if="detail.meta.sourceFile" class="quiz-source-file" :title="detail.meta.sourceFile">来源文件：{{ sourceFileBase }}</span>
+              <template v-if="detail.meta.sourceFile">
+                <span class="quiz-desc-sep" aria-hidden="true">·</span>
+                <span class="quiz-source-file" :title="detail.meta.sourceFile">来源：{{ sourceFileBase }}</span>
+              </template>
             </p>
           </div>
           <div class="quiz-head-stats">
@@ -176,7 +182,15 @@
 
       <template v-else>
         <header v-if="sideCollapsed" class="quiz-head quiz-head-empty">
-          <button type="button" class="btn btn-sm quiz-side-expand-btn" title="展开题库栏" @click="sideCollapsed = false">展开题库</button>
+          <button
+            type="button"
+            class="quiz-icon-ghost quiz-side-expand-btn"
+            data-tip="展开题库栏"
+            aria-label="展开题库栏"
+            @click="sideCollapsed = false"
+          >
+            <LineIcon name="chevron-right" :size="15" />
+          </button>
         </header>
         <div class="quiz-empty quiz-main-empty">
           <p>从左侧选择题库开始刷题，或导入你的 JSON 题库。</p>
@@ -267,6 +281,7 @@ import QuizExportModal from "./quiz/QuizExportModal.vue";
 import QuizSummaryPanel from "./quiz/QuizSummaryPanel.vue";
 import QuizEditQuestionModal from "./quiz/QuizEditQuestionModal.vue";
 import PaneResizer from "./common/PaneResizer.vue";
+import LineIcon from "./icons/LineIcon.vue";
 import "./quizView.css";
 
 const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();
@@ -321,7 +336,10 @@ watch([selectedBankId, queue, viewMode], () => {
   if (viewMode.value === "waterfall") resetWaterfallLimit();
 });
 
-const sourceFileBase = computed(() => (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "");
+const sourceFileBase = computed(() => {
+  const base = (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "";
+  return base.replace(/\.(?:docx?|pdf|md|txt|json|xlsx?|csv|pptx?|html?|xml)$/i, "") || base;
+});
 const weakTags = computed(() =>
   detail.value ? computeWeakTagInsights(detail.value.questions, progress.value?.records ?? {}) : []
 );

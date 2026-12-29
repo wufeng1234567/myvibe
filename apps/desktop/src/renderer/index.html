@@ -17,9 +17,161 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256' fill='none'%3E%3Crect x='4' y='4' width='248' height='248' rx='66' fill='%23161D29' stroke='%233A4350' stroke-width='4'/%3E%3Cpath d='M66 190 C66 108 118 62 191 61 C191 138 142 189 66 190 Z' stroke='%23FFFFFF' stroke-width='17' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M70 186 C106 146 140 118 180 94' stroke='%23FFFFFF' stroke-width='17' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='181' cy='182' r='19' fill='%23FFFFFF'/%3E%3C/svg%3E"
     />
+    <style>
+      :root {
+        --boot-canvas: #ffffff;
+        --boot-list: #fcfcfd;
+        --boot-border: #e6e8ec;
+        --boot-sk: #eef0f4;
+        --boot-sk-hi: #f7f8fa;
+      }
+      html[data-theme="dark"] {
+        --boot-canvas: #0f131a;
+        --boot-list: #171d27;
+        --boot-border: #283140;
+        --boot-sk: #1d2430;
+        --boot-sk-hi: #273142;
+      }
+      html,
+      body,
+      #app {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: var(--boot-canvas);
+      }
+      .boot-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        overflow: hidden;
+        background: var(--boot-canvas);
+      }
+      .boot-topbar {
+        height: 42px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--boot-border);
+        background: var(--boot-canvas);
+      }
+      .boot-spacer {
+        flex: 1;
+      }
+      .boot-body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        overflow: hidden;
+      }
+      .boot-side {
+        width: 280px;
+        flex: none;
+        border-right: 1px solid var(--boot-border);
+        background: var(--boot-list);
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        box-sizing: border-box;
+      }
+      .boot-main {
+        flex: 1;
+        min-width: 0;
+        padding: 20px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        box-sizing: border-box;
+      }
+      .boot-sk {
+        border-radius: 6px;
+        background: linear-gradient(90deg, var(--boot-sk) 25%, var(--boot-sk-hi) 50%, var(--boot-sk) 75%);
+        background-size: 200% 100%;
+        animation: boot-shimmer 1.35s ease-in-out infinite;
+      }
+      .boot-brand {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+      }
+      .boot-tab {
+        width: 52px;
+        height: 20px;
+        border-radius: 6px;
+      }
+      .boot-act {
+        width: 64px;
+        height: 24px;
+        border-radius: 7px;
+      }
+      .boot-search {
+        height: 32px;
+        border-radius: 8px;
+        margin-bottom: 4px;
+      }
+      .boot-row {
+        height: 44px;
+        border-radius: 8px;
+      }
+      .boot-h1 {
+        width: 34%;
+        height: 22px;
+      }
+      .boot-line {
+        height: 13px;
+      }
+      .boot-card {
+        height: 112px;
+        border-radius: 10px;
+        margin-top: 6px;
+      }
+      @keyframes boot-shimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-sk { animation: none; }
+      }
+      @media (max-width: 720px) {
+        .boot-side { display: none; }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="boot-shell" aria-busy="true" aria-label="正在启动拾叶">
+        <div class="boot-topbar">
+          <div class="boot-sk boot-brand"></div>
+          <div class="boot-sk boot-tab"></div>
+          <div class="boot-sk boot-tab"></div>
+          <div class="boot-sk boot-tab"></div>
+          <div class="boot-sk boot-tab"></div>
+          <div class="boot-spacer"></div>
+          <div class="boot-sk boot-act"></div>
+        </div>
+        <div class="boot-body">
+          <div class="boot-side">
+            <div class="boot-sk boot-search"></div>
+            <div class="boot-sk boot-row"></div>
+            <div class="boot-sk boot-row"></div>
+            <div class="boot-sk boot-row"></div>
+            <div class="boot-sk boot-row"></div>
+            <div class="boot-sk boot-row"></div>
+          </div>
+          <div class="boot-main">
+            <div class="boot-sk boot-h1"></div>
+            <div class="boot-sk boot-line" style="width: 78%"></div>
+            <div class="boot-sk boot-line" style="width: 64%"></div>
+            <div class="boot-sk boot-card" style="width: 82%"></div>
+            <div class="boot-sk boot-line" style="width: 72%"></div>
+            <div class="boot-sk boot-line" style="width: 52%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -8,21 +8,21 @@
       <div class="interview-list-actions">
         <button
           type="button"
-          class="btn btn-sm btn-icon-only"
-          data-tip="收起题单"
-          aria-label="收起题单"
-          @click="emit('collapse')"
-        >
-          <LineIcon name="chevron-left" :size="14" />
-        </button>
-        <button
-          type="button"
-          class="btn btn-primary btn-sm"
+          class="btn btn-sm interview-gen-btn"
           data-tip="按指定主题生成一道反背诵面试题"
           @click="emit('open-generate')"
         >
           <LineIcon name="sparkles" :size="13" />
           <span>AI 出题</span>
+        </button>
+        <button
+          type="button"
+          class="interview-collapse-btn"
+          data-tip="收起题单"
+          aria-label="收起题单"
+          @click="emit('collapse')"
+        >
+          <LineIcon name="chevron-left" :size="14" />
         </button>
       </div>
     </div>
@@ -34,7 +34,7 @@
           <input
             :value="query"
             class="input"
-            placeholder="搜索题目、考察点或标签..."
+            placeholder="搜索题目或考察点…"
             @input="emit('update:query', ($event.target as HTMLInputElement).value)"
           />
           <button
@@ -129,7 +129,7 @@
       />
     </div>
 
-    <div ref="listRef" class="interview-q-list list-scroll">
+    <div ref="listRef" class="interview-q-list interview-list-scroll list-scroll">
       <div v-if="loading && questions.length === 0" class="interview-q-empty">加载题库中...</div>
       <div v-else-if="questions.length === 0" class="interview-q-empty">
         暂无匹配题目

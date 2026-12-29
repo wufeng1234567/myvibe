@@ -30,7 +30,26 @@
 }
 .interview-list-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
 .interview-list-title { margin: 0; font-size: 13px; font-weight: 700; color: var(--text-1); white-space: nowrap; }
-.interview-list-actions { display: flex; align-items: center; gap: 5px; flex: none; }
+.interview-list-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+
+.interview-collapse-btn {
+  width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px;
+  background: transparent; color: var(--text-3);
+  display: grid; place-items: center; cursor: pointer; flex: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.interview-collapse-btn:hover { background: var(--bg-hover); color: var(--text-1); }
+.interview-collapse-btn:focus { outline: none; }
+.interview-collapse-btn:focus-visible { outline: 2px solid var(--btn-ink); outline-offset: -2px; }
+
+.interview-gen-btn {
+  height: 26px; padding: 0 9px; border-radius: 6px;
+  border-color: var(--border); background: var(--bg-canvas); color: var(--text-1);
+  font-size: 11.5px; font-weight: 500;
+}
+.interview-gen-btn:hover:not(:disabled) {
+  background: var(--bg-hover); border-color: var(--border-strong); color: var(--text-1);
+}
 
 .interview-filter-row {
   position: relative;
@@ -549,9 +568,102 @@
   padding: 11px 14px; border-top: 1px solid var(--border); background: var(--bg-list);
 }
 
+/* ── 悬浮透明 4px 细滚动条（静默隐形，悬停浮现半透明细轨） ── */
+.interview-list-scroll,
+.interview-q-list,
+.interview-feed,
+.interview-chat-feed,
+.interview-report-panel,
+.interview-report-scroll,
+.interview-history-popover,
+.interview-prompt-drawer,
+.interview-filter-panel,
+.interview-filter-chips.is-scrollable {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.interview-list-scroll:hover,
+.interview-q-list:hover,
+.interview-feed:hover,
+.interview-chat-feed:hover,
+.interview-report-panel:hover,
+.interview-report-scroll:hover,
+.interview-history-popover:hover,
+.interview-prompt-drawer:hover,
+.interview-filter-panel:hover,
+.interview-filter-chips.is-scrollable:hover {
+  scrollbar-color: rgba(22, 29, 41, 0.2) transparent;
+}
+.interview-list-scroll::-webkit-scrollbar,
+.interview-q-list::-webkit-scrollbar,
+.interview-feed::-webkit-scrollbar,
+.interview-chat-feed::-webkit-scrollbar,
+.interview-report-panel::-webkit-scrollbar,
+.interview-report-scroll::-webkit-scrollbar,
+.interview-history-popover::-webkit-scrollbar,
+.interview-prompt-drawer::-webkit-scrollbar,
+.interview-filter-panel::-webkit-scrollbar,
+.interview-filter-chips.is-scrollable::-webkit-scrollbar { width: 4px; height: 4px; }
+.interview-list-scroll::-webkit-scrollbar-track,
+.interview-q-list::-webkit-scrollbar-track,
+.interview-feed::-webkit-scrollbar-track,
+.interview-chat-feed::-webkit-scrollbar-track,
+.interview-report-panel::-webkit-scrollbar-track,
+.interview-report-scroll::-webkit-scrollbar-track,
+.interview-history-popover::-webkit-scrollbar-track,
+.interview-prompt-drawer::-webkit-scrollbar-track,
+.interview-filter-panel::-webkit-scrollbar-track,
+.interview-filter-chips.is-scrollable::-webkit-scrollbar-track { background: transparent; }
+.interview-list-scroll::-webkit-scrollbar-thumb,
+.interview-q-list::-webkit-scrollbar-thumb,
+.interview-feed::-webkit-scrollbar-thumb,
+.interview-chat-feed::-webkit-scrollbar-thumb,
+.interview-report-panel::-webkit-scrollbar-thumb,
+.interview-report-scroll::-webkit-scrollbar-thumb,
+.interview-history-popover::-webkit-scrollbar-thumb,
+.interview-prompt-drawer::-webkit-scrollbar-thumb,
+.interview-filter-panel::-webkit-scrollbar-thumb,
+.interview-filter-chips.is-scrollable::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+.interview-list-scroll:hover::-webkit-scrollbar-thumb,
+.interview-q-list:hover::-webkit-scrollbar-thumb,
+.interview-feed:hover::-webkit-scrollbar-thumb,
+.interview-chat-feed:hover::-webkit-scrollbar-thumb,
+.interview-report-panel:hover::-webkit-scrollbar-thumb,
+.interview-report-scroll:hover::-webkit-scrollbar-thumb,
+.interview-history-popover:hover::-webkit-scrollbar-thumb,
+.interview-prompt-drawer:hover::-webkit-scrollbar-thumb,
+.interview-filter-panel:hover::-webkit-scrollbar-thumb,
+.interview-filter-chips.is-scrollable:hover::-webkit-scrollbar-thumb { background: rgba(22, 29, 41, 0.18); }
+.interview-list-scroll::-webkit-scrollbar-thumb:hover,
+.interview-q-list::-webkit-scrollbar-thumb:hover,
+.interview-feed::-webkit-scrollbar-thumb:hover,
+.interview-chat-feed::-webkit-scrollbar-thumb:hover,
+.interview-report-panel::-webkit-scrollbar-thumb:hover,
+.interview-report-scroll::-webkit-scrollbar-thumb:hover { background: rgba(22, 29, 41, 0.3); }
+
 /* ── 深色主题微调 ── */
 html[data-theme="dark"] .interview-popover { box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); }
 html[data-theme="dark"] .interview-report-panel { box-shadow: -10px 0 30px rgba(0, 0, 0, 0.45); }
 html[data-theme="dark"] .interview-modal { box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48); }
 html[data-theme="dark"] .interview-toggle-btn.active { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
 html[data-theme="dark"] .interview-score-ring { background: conic-gradient(var(--ring-color) var(--ring-pct), var(--bg-active) 0); }
+html[data-theme="dark"] .interview-list-scroll:hover,
+html[data-theme="dark"] .interview-q-list:hover,
+html[data-theme="dark"] .interview-feed:hover,
+html[data-theme="dark"] .interview-chat-feed:hover,
+html[data-theme="dark"] .interview-report-panel:hover,
+html[data-theme="dark"] .interview-report-scroll:hover { scrollbar-color: rgba(230, 236, 245, 0.22) transparent; }
+html[data-theme="dark"] .interview-list-scroll:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .interview-q-list:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .interview-feed:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .interview-chat-feed:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .interview-report-panel:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .interview-report-scroll:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .interview-history-popover:hover::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .interview-prompt-drawer:hover::-webkit-scrollbar-thumb { background: rgba(230, 236, 245, 0.22); }
+html[data-theme="dark"] .interview-list-scroll::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .interview-q-list::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .interview-feed::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .interview-chat-feed::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .interview-report-panel::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .interview-report-scroll::-webkit-scrollbar-thumb:hover { background: rgba(230, 236, 245, 0.34); }

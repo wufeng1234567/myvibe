@@ -39,11 +39,11 @@
       </div>
     </div>
     <div class="quiz-sheet-legend">
-      <span><i class="quiz-sheet-dot is-correct" />答对</span>
-      <span><i class="quiz-sheet-dot is-wrong" />答错</span>
-      <span><i class="quiz-sheet-dot is-submitted" />已提交</span>
-      <span v-if="hasPending"><i class="quiz-sheet-dot is-pending" />待补</span>
-      <span><i class="quiz-sheet-dot is-todo" />未答</span>
+      <span class="quiz-sheet-legend-item"><i class="quiz-sheet-dot is-correct" />答对</span>
+      <span class="quiz-sheet-legend-item"><i class="quiz-sheet-dot is-wrong" />答错</span>
+      <span class="quiz-sheet-legend-item"><i class="quiz-sheet-dot is-submitted" />已提交</span>
+      <span v-if="hasPending" class="quiz-sheet-legend-item"><i class="quiz-sheet-dot is-pending" />待补</span>
+      <span class="quiz-sheet-legend-item"><i class="quiz-sheet-dot is-todo" />未答</span>
     </div>
     <div class="quiz-sheet-groups">
       <section v-for="group in groups" :key="group.label" class="quiz-sheet-group">
@@ -67,7 +67,6 @@
         </div>
       </section>
     </div>
-    <div class="quiz-sheet-help">点题号跳转 · 快捷键 ←/→ 切题、A-H 选项、Enter 提交</div>
   </aside>
 </template>
 

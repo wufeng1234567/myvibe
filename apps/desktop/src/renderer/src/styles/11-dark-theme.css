@@ -281,3 +281,193 @@ html[data-theme="dark"] .qn-org-offline {
 html[data-theme="dark"] .qn-org-done-headline {
   color: var(--ok-text);
 }
+
+/* ── 深色模式高频按钮显式兜底：避免变量回退/组件样式覆盖造成亮白按钮 ── */
+html[data-theme="dark"] .btn {
+  background: var(--bg-canvas);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+/* 语义色变体保留强调色，不被基础 .btn 深色兜底抹平 */
+html[data-theme="dark"] .btn.btn-primary {
+  background: var(--btn-ink);
+  border-color: var(--btn-ink);
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .btn.btn-primary:hover:not(:disabled) {
+  background: var(--btn-ink-hover);
+  border-color: var(--btn-ink-hover);
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .btn.btn-danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .btn.btn-danger:hover:not(:disabled) {
+  background: #3a1c20;
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .btn.btn-warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+html[data-theme="dark"] .btn.btn-warn:hover:not(:disabled) {
+  background: #352512;
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+/* 开启态 / 幽灵图标按钮保持原有语义 */
+html[data-theme="dark"] .btn.is-menu-open,
+html[data-theme="dark"] .btn.is-trace-open,
+html[data-theme="dark"] .btn.is-history-open {
+  background: var(--bg-hover);
+  border-color: var(--btn-ink);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .btn.is-sync-active {
+  background: var(--bg-subtle);
+  border-color: var(--btn-ink);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .btn.is-pinned-action {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+html[data-theme="dark"] .btn.is-pinned-action:hover {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+html[data-theme="dark"] .summary-actions .btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+html[data-theme="dark"] .summary-actions .btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text-1);
+}
+
+/* 顶栏：搜索入口与激活页签使用深色石板底 + 清晰描边 */
+html[data-theme="dark"] .topbar-search-btn {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-2);
+}
+
+html[data-theme="dark"] .topbar-search-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .topbar-tab.active {
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+/* 题库：卡片工具按钮、侧栏导入按钮与错题筛选按钮 */
+html[data-theme="dark"] .quiz-icon-btn {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-2);
+}
+
+html[data-theme="dark"] .quiz-icon-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .quiz-icon-btn.is-fav {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+html[data-theme="dark"] .quiz-icon-btn.quiz-card-ghost-act {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+html[data-theme="dark"] .quiz-icon-btn.quiz-card-ghost-act:hover,
+html[data-theme="dark"] .quiz-icon-btn.quiz-card-ghost-act:focus-visible {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .quiz-icon-btn.quiz-remove-wrong-btn {
+  background: var(--bg-subtle);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .quiz-side-import-btn {
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .quiz-side-import-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .quiz-wrong-btn,
+html[data-theme="dark"] .quiz-wrong-btn:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .quiz-wrong-btn:hover:not(:disabled) {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+html[data-theme="dark"] .quiz-wrong-btn.is-wrong-active {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+/* 模拟面试：列表新建按钮 */
+html[data-theme="dark"] .interview-gen-btn {
+  background: var(--bg-canvas);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="dark"] .interview-gen-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}

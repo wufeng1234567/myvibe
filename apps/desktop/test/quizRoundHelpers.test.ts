@@ -584,4 +584,34 @@ describe("quizRoundHelpers", () => {
     ]);
     assert.deepEqual(computeWeakTagInsights(questions, records, 0), []);
   });
+
+  it("excludes generic question-type tags such as 单选题/多选题/判断题/填空题 from weak tag insights", () => {
+    const wrongRec = (questionId: string): QuizProgressRecord => ({
+      questionId,
+      attempts: 2,
+      correctCount: 0,
+      lastCorrect: false,
+      inWrongBook: true
+    });
+
+    const questions: QuizQuestion[] = [
+      makeQuestion({ id: "g1", type: "single", tags: ["单选题", "选择题", "客观题", "操作系统"] }),
+      makeQuestion({ id: "g2", type: "multiple", tags: ["多选题", "计算机网络"] }),
+      makeQuestion({ id: "g3", type: "judge", tags: ["判断题"] }),
+      makeQuestion({ id: "g4", type: "fill", tags: ["填空题", "主观题"] })
+    ];
+
+    const records: Record<string, QuizProgressRecord> = {
+      g1: wrongRec("g1"),
+      g2: wrongRec("g2"),
+      g3: wrongRec("g3"),
+      g4: wrongRec("g4")
+    };
+
+    const insights = computeWeakTagInsights(questions, records, 10);
+    assert.deepEqual(
+      insights.map((item) => item.tag),
+      ["操作系统", "计算机网络"]
+    );
+  });
 });

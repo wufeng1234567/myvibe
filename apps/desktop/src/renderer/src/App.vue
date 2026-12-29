@@ -163,19 +163,20 @@ import AppUpdateBanner from "./components/common/AppUpdateBanner.vue";
 import McpConnectModal from "./components/common/McpConnectModal.vue";
 import GlobalSearchModal from "./components/common/GlobalSearchModal.vue";
 import ImageLightbox from "./components/common/ImageLightbox.vue";
+import TabLoadingSkeleton from "./components/common/TabLoadingSkeleton.vue";
 import type { NoteDraftSeed } from "./components/VaultView.vue";
 
-// 按页签懒加载 10 个重视图，首屏仅加载当前激活页签，避免入口包打包全部视图代码
-const VaultView = defineAsyncComponent(() => import("./components/VaultView.vue"));
-const BricksView = defineAsyncComponent(() => import("./components/BricksView.vue"));
-const NotesView = defineAsyncComponent(() => import("./components/NotesView.vue"));
-const PracticeView = defineAsyncComponent(() => import("./components/PracticeView.vue"));
-const InterviewView = defineAsyncComponent(() => import("./components/InterviewView.vue"));
-const QuizView = defineAsyncComponent(() => import("./components/QuizView.vue"));
-const PersonaView = defineAsyncComponent(() => import("./components/PersonaView.vue"));
-const AgentRulesView = defineAsyncComponent(() => import("./components/AgentRulesView.vue"));
-const AiGatewayView = defineAsyncComponent(() => import("./components/AiGatewayView.vue"));
-const ExportView = defineAsyncComponent(() => import("./components/ExportView.vue"));
+// 按页签懒加载 10 个重视图，首屏仅加载当前激活页签，切换首次加载时展示结构骨架屏避免白屏闪烁
+const VaultView = defineAsyncComponent({ loader: () => import("./components/VaultView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const BricksView = defineAsyncComponent({ loader: () => import("./components/BricksView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const NotesView = defineAsyncComponent({ loader: () => import("./components/NotesView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const PracticeView = defineAsyncComponent({ loader: () => import("./components/PracticeView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const InterviewView = defineAsyncComponent({ loader: () => import("./components/InterviewView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const QuizView = defineAsyncComponent({ loader: () => import("./components/QuizView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const PersonaView = defineAsyncComponent({ loader: () => import("./components/PersonaView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const AgentRulesView = defineAsyncComponent({ loader: () => import("./components/AgentRulesView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const AiGatewayView = defineAsyncComponent({ loader: () => import("./components/AiGatewayView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
+const ExportView = defineAsyncComponent({ loader: () => import("./components/ExportView.vue"), loadingComponent: TabLoadingSkeleton, delay: 40 });
 import { resetAllLayoutProportions } from "./components/common/useResizablePane.js";
 import { getCachedAgentEntries, warmAgentRulesStore } from "./utils/agentRulesStore.js";
 import { runWithErrorToast } from "./utils/errorToast.js";
@@ -251,6 +252,7 @@ const agentInstalledCount = ref<number | null>(
 const personaErrorActive = ref(personaErrorOf(initialCachedPersona));
 let jumpSeq = 0;
 let toastTimer: number | undefined;
+let secondaryBadgesTimer: number | undefined;
 let stopPersonaListener: (() => void) | undefined;
 let stopMicroTip: (() => void) | undefined;
 let stopLayoutResetListener: (() => void) | undefined;
@@ -268,16 +270,20 @@ function showToast(msg: string, isError = false) {
   }, isError ? 4200 : 2800);
 }
 
-async function refreshStatus() {
+async function refreshActiveStatus() {
   const res = await runWithErrorToast(showToast, () => warmWorkbenchStatus({ forceRefresh: true }));
   if (res) status.value = res;
+}
+
+// 次级顶栏徽标（模型网关 / 画像 / Agent 规则）不阻塞当前激活页签首屏，可单独延后拉取
+function refreshSecondaryBadges(forceRefresh = false): void {
   void warmGatewayCatalog()
     .then((cat) => {
       const count = gatewayCountOf(cat);
       if (count !== null) gatewayModelCount.value = count;
     })
     .catch(() => {});
-  void warmPersonaOverview({ forceRefresh: true })
+  void warmPersonaOverview({ forceRefresh })
     .then((ov) => {
       personaErrorActive.value = personaErrorOf(ov);
       personaBadgeCount.value = personaBadgeOf(ov);
@@ -288,6 +294,11 @@ async function refreshStatus() {
       agentInstalledCount.value = list.filter((e) => e.clientInstalled || e.fileExists).length;
     })
     .catch(() => {});
+}
+
+async function refreshStatus() {
+  await refreshActiveStatus();
+  refreshSecondaryBadges(true);
   // 静默预热全部项目级规则，Ctrl+K 打开即可命中
   void warmAllProjectRules().catch(() => {});
 }
@@ -442,7 +453,13 @@ onMounted(() => {
     quickNoteRefreshSeq.value += 1;
     void refreshStatus();
   });
-  void refreshStatus();
+  // 冷启动优先保障当前激活页签首屏 IPC，次级徽标计数延后 300ms 拉取
+  secondaryBadgesTimer = window.setTimeout(() => {
+    secondaryBadgesTimer = undefined;
+    refreshSecondaryBadges();
+    void warmAllProjectRules().catch(() => {});
+  }, 300);
+  void refreshActiveStatus();
 });
 
 onBeforeUnmount(() => {
@@ -454,5 +471,6 @@ onBeforeUnmount(() => {
   stopTrayJumpListener?.();
   stopQuickNoteSavedListener?.();
   if (toastTimer) window.clearTimeout(toastTimer);
+  if (secondaryBadgesTimer) window.clearTimeout(secondaryBadgesTimer);
 });
 </script>

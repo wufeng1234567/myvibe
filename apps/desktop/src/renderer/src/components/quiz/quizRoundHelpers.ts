@@ -14,9 +14,11 @@ export interface WeakTagInsight {
   accuracy: number;
 }
 
-const GENERIC_SUBTYPE_TAGS = new Set(["简答题", "计算题", "设计题"]);
+const GENERIC_SUBTYPE_TAGS = new Set([
+  "单选题", "多选题", "判断题", "填空题", "选择题", "客观题", "主观题", "简答题", "计算题", "设计题"
+]);
 
-/** 按知识点标签聚合已答与错题统计，忽略通用主观题子类型标签，返回最薄弱的前 maxTags 项 */
+/** 按知识点标签聚合已答与错题统计，忽略通用题型标签，返回最薄弱的前 maxTags 项 */
 export function computeWeakTagInsights(
   questions: readonly QuizQuestion[],
   progressRecords: Record<string, QuizProgressRecord>,

@@ -35,7 +35,7 @@
           :data-tab-id="tab.id"
           class="topbar-tab nav-item"
           :class="{ active: activeTab === tab.id }"
-          @click="selectTab(tab.id)"
+          @click="selectTab(tab.id, $event)"
         >
           {{ tab.label }}
         </button>
@@ -52,7 +52,7 @@
           aria-haspopup="menu"
           :aria-expanded="openMenu === 'more'"
           :data-tip="personaError ? '画像提炼异常，点击查看系统管控项' : '开发画像、Agent 规则、模型网关与备份安检'"
-          @click="toggleMenu('more')"
+          @click="toggleMenu('more', $event)"
         >
           <span>{{ activeSecondaryTab ? activeSecondaryTab.label : "更多" }}</span>
           <span v-if="personaError" class="topbar-alert-dot" aria-label="画像提炼异常" />
@@ -68,7 +68,7 @@
             :data-tab-id="item.id"
             class="topbar-menu-item nav-item"
             :class="{ active: activeTab === item.id }"
-            @click="selectTab(item.id)"
+            @click="selectTab(item.id, $event)"
           >
             <LineIcon :name="item.icon" :size="14" />
             <span class="topbar-menu-label">{{ item.label }}</span>
@@ -114,7 +114,7 @@
           aria-haspopup="menu"
           :aria-expanded="openMenu === 'settings'"
           aria-label="应用与视图设置"
-          @click="toggleMenu('settings')"
+          @click="toggleMenu('settings', $event)"
         >
           <LineIcon name="settings" :size="14" />
           <span class="topbar-settings-text">设置</span>
@@ -364,7 +364,10 @@ async function toggleWinContextMenu(): Promise<void> {
   }
 }
 
-function toggleMenu(target: "more" | "settings"): void {
+function toggleMenu(target: "more" | "settings", event?: MouseEvent): void {
+  if (event && event.detail > 0) {
+    (event.currentTarget as HTMLElement | null)?.blur?.();
+  }
   if (props.overlayOpen || document.querySelector(".global-search-mask, .mv-lightbox-backdrop, .modal-mask")) {
     openMenu.value = null;
     return;
@@ -377,7 +380,10 @@ function toggleMenu(target: "more" | "settings"): void {
   }
 }
 
-function selectTab(tab: DesktopTabId): void {
+function selectTab(tab: DesktopTabId, event?: MouseEvent): void {
+  if (event && event.detail > 0) {
+    (event.currentTarget as HTMLElement | null)?.blur?.();
+  }
   openMenu.value = null;
   emit("select-tab", tab);
 }
@@ -449,8 +455,12 @@ function onWindowBlur(): void {
   openMenu.value = null;
 }
 
-watch(() => props.activeTab, () => {
+watch(() => props.activeTab, (nextTab) => {
   openMenu.value = null;
+  const focused = document.activeElement as HTMLElement | null;
+  if (focused?.classList.contains("topbar-tab") && focused.dataset.tabId !== nextTab) {
+    focused.blur();
+  }
 });
 watch(() => props.overlayOpen, (open) => {
   if (open) openMenu.value = null;
@@ -469,3 +479,31 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", onWindowBlur);
 });
 </script>
+
+<style scoped>
+.topbar-tab:focus,
+.topbar-search-btn:focus,
+.topbar-theme-btn:focus,
+.topbar-settings-btn:focus {
+  outline: none;
+}
+
+.topbar-tab:not(.active):not(:hover) {
+  background: transparent;
+  color: var(--text-2);
+}
+
+.topbar-tab:focus-visible,
+.topbar-search-btn:focus-visible,
+.topbar-theme-btn:focus-visible,
+.topbar-settings-btn:focus-visible {
+  outline: 2px solid var(--btn-ink);
+  outline-offset: -2px;
+}
+
+.topbar-tab.active {
+  background: var(--bg-active);
+  color: var(--text-1);
+  font-weight: 600;
+}
+</style>
