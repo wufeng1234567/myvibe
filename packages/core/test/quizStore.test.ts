@@ -8,6 +8,7 @@ import {
   buildQuizRound,
   clearQuizSessionSnapshot,
   deleteQuizBank,
+  deleteQuizQuestion,
   ensureQuizInitialized,
   getQuizAssetPath,
   getQuizBankDetail,
@@ -31,6 +32,7 @@ import {
   updateQuizQuestion,
   type QuizQuestion
 } from "../src/index.js";
+import { materializeQuizImages, type QuizImageBatchCache } from "../src/quiz/quizStore.js";
 
 const tempDirs: string[] = [];
 
@@ -1024,5 +1026,132 @@ describe("quiz missing-answer (allowMissingAnswer) support", () => {
       { key: "F", text: "错", image: judgeImg, explain: "错新解析" }
     ]);
     assert.deepEqual(judgeWithIncoming.answer, ["F"]);
+  });
+});
+
+describe("quiz store Phase 3 high-scale optimizations", () => {
+  it("invalidates readBankQuestionIds cache on bank mutation, external edit, and deletion", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "cache-bank",
+      name: "缓存测试",
+      questions: [makeDraft(1), makeDraft(2)]
+    });
+    submitQuizAnswer(root, { bankId: "cache-bank", questionId: "q-001", response: "A" });
+    submitQuizAnswer(root, { bankId: "cache-bank", questionId: "q-002", response: "A" });
+    assert.equal(listQuizBanks(root)[0].wrong, 2);
+
+    // 删除题目会立即刷新缓存，活跃错题数同步降为 1
+    deleteQuizQuestion(root, { bankId: "cache-bank", questionId: "q-002" });
+    assert.equal(listQuizBanks(root)[0].wrong, 1);
+
+    // 外部改写 bank 文件（文件大小/mtime 变化）触发 stat 失效重读
+    const bankFile = path.join(getQuizDir(root), "bank-cache-bank.json");
+    const parsed = JSON.parse(fs.readFileSync(bankFile, "utf8")) as { questions: QuizQuestion[] };
+    parsed.questions = [];
+    fs.writeFileSync(bankFile, JSON.stringify(parsed), "utf8");
+    assert.equal(listQuizBanks(root)[0].wrong, 0);
+
+    // 删除题库后清除缓存条目，同名重建不会命中旧缓存
+    deleteQuizBank(root, "cache-bank");
+    importQuizBank(root, {
+      id: "cache-bank",
+      name: "重建题库",
+      questions: [makeDraft(1)]
+    });
+    submitQuizAnswer(root, { bankId: "cache-bank", questionId: "q-001", response: "A" });
+    assert.equal(listQuizBanks(root)[0].wrong, 1);
+  });
+
+  it("serializes >50-question banks compactly and round-trips identically via fast-path reader", () => {
+    const root = makeRoot();
+    const drafts = Array.from({ length: 60 }, (_, i) => ({
+      ...makeDraft(i + 1),
+      tags: [`标签${i % 3}`],
+      source: "2026 真题",
+      explanation: `第 ${i + 1} 题详细解析内容`
+    }));
+    const res = importQuizBank(root, { id: "large-bank", name: "大题库", questions: drafts });
+    assert.equal(res.imported, 60);
+
+    const bankRaw = fs.readFileSync(path.join(getQuizDir(root), "bank-large-bank.json"), "utf8");
+    // >50 题采用紧凑单行 JSON（无 2 空格缩进）
+    assert.equal(bankRaw.trimEnd().includes("\n"), false);
+
+    const detail = getQuizBankDetail(root, "large-bank")!;
+    assert.equal(detail.questions.length, 60);
+    assert.equal(detail.questions[0].id, "q-001");
+    assert.equal(detail.questions[59].id, "q-060");
+    assert.equal(detail.questions[59].explanation, "第 60 题详细解析内容");
+    assert.deepEqual(detail.questions[59].tags, ["标签2"]);
+
+    // 进度与会话快照落盘去掉冗余 explanation，但实时返回值仍含解析
+    const out = submitQuizAnswer(root, { bankId: "large-bank", questionId: "q-001", response: "C" });
+    assert.equal(out.explanation, "第 1 题详细解析内容");
+    assert.equal(out.progress.lastOutcome?.explanation, "第 1 题详细解析内容");
+    const progDisk = JSON.parse(fs.readFileSync(path.join(getQuizDir(root), "progress.json"), "utf8")) as {
+      banks: Record<string, Record<string, { lastOutcome?: { explanation?: string } }>>;
+    };
+    assert.equal(progDisk.banks["large-bank"]["q-001"].lastOutcome?.explanation, "");
+
+    saveQuizSessionSnapshot(root, {
+      bankId: "large-bank",
+      questionIds: ["q-001", "q-002"],
+      optionKeys: {},
+      answers: {},
+      fillAnswers: {},
+      outcomes: { "q-001": out },
+      cursor: 0,
+      seed: 1,
+      mode: "ordered",
+      updatedAt: ""
+    });
+    const snapRaw = fs.readFileSync(path.join(getQuizDir(root), "session-large-bank.json"), "utf8");
+    assert.equal(snapRaw.trimEnd().includes("\n"), false);
+    const snapDisk = JSON.parse(snapRaw) as { outcomes: Record<string, { explanation: string }> };
+    assert.equal(snapDisk.outcomes["q-001"].explanation, "");
+  });
+
+  it("deduplicates repeated image specs via batchCache during import and append", () => {
+    const root = makeRoot();
+    const sharedFile = path.join(root, "shared.png");
+    fs.writeFileSync(sharedFile, TINY_PNG);
+    const dataUrl = `data:image/png;base64,${TINY_PNG.toString("base64")}`;
+
+    const imported = importQuizBank(root, {
+      id: "batch-img-bank",
+      name: "批量图片去重",
+      questions: Array.from({ length: 10 }, (_, i) => ({
+        type: "单选题",
+        stem: `图片题 ${i + 1}`,
+        options: [
+          { key: "A", text: "图甲", image: sharedFile },
+          { key: "B", text: "图乙" }
+        ],
+        answer: "A",
+        images: [sharedFile, dataUrl]
+      }))
+    });
+    assert.equal(imported.imported, 10);
+    assert.equal(imported.issues.length, 0);
+
+    const detail = getQuizBankDetail(root, "batch-img-bank")!;
+    const rel = detail.questions[0].images[0];
+    assert.match(rel, /^assets\/batch-img-bank\/[a-f0-9]{24}\.png$/);
+    for (const q of detail.questions) {
+      assert.deepEqual(q.images, [rel]);
+      assert.equal(q.options[0].image, rel);
+    }
+
+    // 直接验证 batchCache 命中：删除源文件后，命中 specToRel 缓存仍无需二次读盘
+    const cache: QuizImageBatchCache = { specToRel: new Map(), existingFiles: new Set() };
+    const issues: string[] = [];
+    const first = materializeQuizImages(root, "batch-img-bank", [sharedFile], issues, cache);
+    assert.deepEqual(first, [rel]);
+    assert.equal(cache.dirCreated, true);
+    fs.rmSync(sharedFile, { force: true });
+    const second = materializeQuizImages(root, "batch-img-bank", [sharedFile], issues, cache);
+    assert.deepEqual(second, [rel]);
+    assert.equal(issues.length, 0);
   });
 });

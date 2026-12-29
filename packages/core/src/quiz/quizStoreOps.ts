@@ -40,6 +40,7 @@ import {
   getQuizSessionSnapshot,
   loadProgress,
   materializeQuizImages,
+  type QuizImageBatchCache,
   readBankIndex,
   saveProgress,
   saveQuizSessionSnapshot,
@@ -352,6 +353,7 @@ export function appendQuizQuestions(
   const appended: QuizQuestion[] = [];
   let duplicates = 0;
 
+  const imgCache: QuizImageBatchCache = { specToRel: new Map(), existingFiles: new Set() };
   normalized.questions.forEach((q) => {
     const fingerprint = quizQuestionFingerprint(q);
     if (seenFingerprints.has(fingerprint)) {
@@ -365,10 +367,10 @@ export function appendQuizQuestions(
     usedIds.add(id);
 
     const imgIssues: string[] = [];
-    const images = materializeQuizImages(root, bankId, q.images, imgIssues);
+    const images = materializeQuizImages(root, bankId, q.images, imgIssues, imgCache);
     const options = q.options.map((o) => {
       if (!o.image) return o;
-      const got = materializeQuizImages(root, bankId, [o.image], imgIssues);
+      const got = materializeQuizImages(root, bankId, [o.image], imgIssues, imgCache);
       return got.length === 0 ? { ...o, image: undefined } : { ...o, image: got[0] };
     });
     if (imgIssues.length) issues.push({ index: appended.length, message: imgIssues.join("；") });

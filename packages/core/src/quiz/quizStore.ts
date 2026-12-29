@@ -81,13 +81,52 @@ export function writeBankIndex(root: string, banks: QuizBankMeta[]): void {
   writeFileAtomicSync(path.join(getQuizDir(root), BANKS_FILE), `${JSON.stringify({ version: 1, banks }, null, 2)}\n`);
 }
 
+const bankQuestionIdsCache = new Map<string, { mtimeMs: number; size: number; ids: Set<string> }>();
+const QUIZ_TYPES = new Set(["single", "multiple", "judge", "fill", "short"]);
+
+function isFastValidQuizQuestion(item: unknown): item is QuizQuestion {
+  if (!item || typeof item !== "object") return false;
+  const q = item as Record<string, unknown>;
+  if (
+    typeof q.id !== "string" || !q.id || q.id.length > 120 ||
+    typeof q.type !== "string" || !QUIZ_TYPES.has(q.type) ||
+    typeof q.stem !== "string" || !q.stem || q.stem.length > 20000 ||
+    !Array.isArray(q.options) || q.options.length > 16 ||
+    !Array.isArray(q.answer) || q.answer.length > 16 ||
+    !Array.isArray(q.images) || q.images.length > 16 ||
+    !Array.isArray(q.tags) || q.tags.length > 16 ||
+    typeof q.order !== "number" || !Number.isInteger(q.order) || q.order < 0 ||
+    typeof q.explanation !== "string" || q.explanation.length > 20000 ||
+    typeof q.source !== "string" || q.source.length > 300 ||
+    (q.fillBlanks !== undefined && (typeof q.fillBlanks !== "number" || !Number.isInteger(q.fillBlanks) || q.fillBlanks < 2 || q.fillBlanks > 16))
+  ) return false;
+  for (const o of q.options) {
+    if (!o || typeof o !== "object") return false;
+    const { key, text, image, explain } = o as Record<string, unknown>;
+    if (typeof key !== "string" || !key || key.length > 16 || typeof text !== "string" || !text || text.length > 4000) return false;
+    if ((image !== undefined && (typeof image !== "string" || image.length > 500)) || (explain !== undefined && (typeof explain !== "string" || explain.length > 4000))) return false;
+  }
+  return (
+    q.answer.every((a) => typeof a === "string" && a.length > 0 && a.length <= 500) &&
+    q.images.every((i) => typeof i === "string" && i.length > 0 && i.length <= 500) &&
+    q.tags.every((t) => typeof t === "string" && t.length > 0 && t.length <= 40)
+  );
+}
+
 /** 写入单题库文件（元数据 + 题目列表）；banks.json 索引由调用方维护 */
 export function writeBankFile(root: string, meta: QuizBankMeta, questions: readonly QuizQuestion[]): void {
   ensureQuizInitialized(root);
-  writeFileAtomicSync(
-    bankFilePath(root, meta.id),
-    `${JSON.stringify({ version: 1, ...meta, questions }, null, 2)}\n`
-  );
+  const fp = bankFilePath(root, meta.id);
+  const body = { version: 1, ...meta, questions };
+  const json = questions.length > 50 ? JSON.stringify(body) : JSON.stringify(body, null, 2);
+  writeFileAtomicSync(fp, `${json}\n`);
+  try {
+    const st = fs.statSync(fp);
+    if (bankQuestionIdsCache.size > 256) bankQuestionIdsCache.clear();
+    bankQuestionIdsCache.set(fp, { mtimeMs: st.mtimeMs, size: st.size, ids: new Set(questions.map((q) => q.id)) });
+  } catch {
+    bankQuestionIdsCache.delete(fp);
+  }
 }
 
 export type ProgressMap = Record<string, Record<string, QuizProgressRecord>>;
@@ -112,14 +151,28 @@ export function loadProgress(root: string): ProgressMap {
 
 export function saveProgress(root: string, map: ProgressMap): void {
   ensureQuizInitialized(root);
-  writeFileAtomicSync(path.join(getQuizDir(root), PROGRESS_FILE), `${JSON.stringify({ version: 1, banks: map }, null, 2)}\n`);
+  let total = 0;
+  const slim: ProgressMap = Object.create(null) as ProgressMap;
+  for (const [bankId, qmap] of Object.entries(map)) {
+    const inner: Record<string, QuizProgressRecord> = Object.create(null) as Record<string, QuizProgressRecord>;
+    for (const [qid, rec] of Object.entries(qmap)) {
+      total += 1;
+      inner[qid] = rec.lastOutcome?.explanation ? { ...rec, lastOutcome: { ...rec.lastOutcome, explanation: "" } } : rec;
+    }
+    slim[bankId] = inner;
+  }
+  const body = { version: 1, banks: slim };
+  const json = total > 30 ? JSON.stringify(body) : JSON.stringify(body, null, 2);
+  writeFileAtomicSync(path.join(getQuizDir(root), PROGRESS_FILE), `${json}\n`);
 }
 
 export function readBankQuestions(root: string, bankId: string): QuizQuestion[] {
-  const raw = safeReadJson<{ questions?: unknown }>(bankFilePath(root, bankId), {});
+  const raw = safeReadJson<{ version?: unknown; questions?: unknown }>(bankFilePath(root, bankId), {});
   const list = Array.isArray(raw.questions) ? raw.questions : [];
+  const fast = raw.version === 1;
   const out: QuizQuestion[] = [];
   for (const item of list) {
+    if (fast && isFastValidQuizQuestion(item)) { out.push(item); continue; }
     const p = QuizQuestionSchema.safeParse(item);
     if (p.success) out.push(p.data);
   }
@@ -151,16 +204,21 @@ export function summarize(
   };
 }
 
-/** 轻量读取题库当前有效题号集合（排除已删除题目的孤儿错题计数） */
+/** 轻量读取题库当前有效题号集合（stat 缓存命中直接返回，排除已删除题目的孤儿错题计数） */
 function readBankQuestionIds(root: string, bankId: string): Set<string> {
-  const raw = safeReadJson<{ questions?: unknown }>(bankFilePath(root, bankId), {});
+  const fp = bankFilePath(root, bankId);
+  let st: fs.Stats;
+  try { st = fs.statSync(fp); } catch { bankQuestionIdsCache.delete(fp); return new Set(); }
+  const hit = bankQuestionIdsCache.get(fp);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.ids;
+  const raw = safeReadJson<{ questions?: unknown }>(fp, {});
   const list = Array.isArray(raw.questions) ? raw.questions : [];
   const ids = new Set<string>();
   for (const item of list) {
-    if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
-      ids.add((item as { id: string }).id);
-    }
+    if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") ids.add((item as { id: string }).id);
   }
+  if (bankQuestionIdsCache.size > 256) bankQuestionIdsCache.clear();
+  bankQuestionIdsCache.set(fp, { mtimeMs: st.mtimeMs, size: st.size, ids });
   return ids;
 }
 
@@ -195,22 +253,10 @@ function newBankId(root: string): string {
 
 /** 用文件头识别图片类型（拒绝 SVG / HTML 伪装） */
 export function sniffQuizImageExt(buf: Buffer): { ext: string; mimeType: string } | null {
-  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    return { ext: "png", mimeType: "image/png" };
-  }
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return { ext: "jpg", mimeType: "image/jpeg" };
-  }
-  if (buf.length >= 6 && buf.subarray(0, 6).toString("ascii").startsWith("GIF8")) {
-    return { ext: "gif", mimeType: "image/gif" };
-  }
-  if (
-    buf.length >= 12 &&
-    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-    buf.subarray(8, 12).toString("ascii") === "WEBP"
-  ) {
-    return { ext: "webp", mimeType: "image/webp" };
-  }
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: "png", mimeType: "image/png" };
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: "jpg", mimeType: "image/jpeg" };
+  if (buf.length >= 6 && buf.subarray(0, 6).toString("ascii").startsWith("GIF8")) return { ext: "gif", mimeType: "image/gif" };
+  if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return { ext: "webp", mimeType: "image/webp" };
   return null;
 }
 
@@ -244,23 +290,29 @@ function readImageSpec(spec: string): Buffer | null {
   }
 }
 
+export interface QuizImageBatchCache {
+  dirCreated?: boolean;
+  specToRel: Map<string, string>;
+  existingFiles?: Set<string>;
+}
+
 export function materializeQuizImages(
   root: string,
   bankId: string,
   images: readonly string[],
-  issues: string[]
+  issues: string[],
+  batchCache?: QuizImageBatchCache
 ): string[] {
+  if (images.length === 0) return [];
   const out: string[] = [];
   const assetDir = path.join(getQuizDir(root), "assets", bankId);
   for (const spec of images) {
     if (spec.startsWith(`assets/${bankId}/`)) {
-      // 只认 MyVibe 自己写出的 `<24位sha>.<ext>` 规范名，拒绝目录内二次穿越
       const rest = spec.slice(`assets/${bankId}/`.length);
       if (/^[a-f0-9]{24}\.(png|jpg|gif|webp)$/.test(rest)) {
-        // 磁盘上已缺失的死路径不能继续写进题库
-        if (!fs.existsSync(path.join(assetDir, rest))) {
-          issues.push(`图片文件缺失：${spec}`);
-          continue;
+        if (!batchCache?.existingFiles?.has(rest)) {
+          if (!fs.existsSync(path.join(assetDir, rest))) { issues.push(`图片文件缺失：${spec}`); continue; }
+          batchCache?.existingFiles?.add(rest);
         }
         out.push(spec);
         continue;
@@ -268,22 +320,21 @@ export function materializeQuizImages(
       issues.push(`图片路径不合法：${spec.slice(0, 80)}`);
       continue;
     }
+    const cached = batchCache?.specToRel.get(spec);
+    if (cached) { if (!out.includes(cached)) out.push(cached); continue; }
     const buf = readImageSpec(spec);
-    if (!buf) {
-      issues.push(`图片无法读取或被拒绝：${spec.slice(0, 80)}`);
-      continue;
-    }
+    if (!buf) { issues.push(`图片无法读取或被拒绝：${spec.slice(0, 80)}`); continue; }
     const sniff = sniffQuizImageExt(buf);
-    if (!sniff) {
-      issues.push(`图片格式不受支持（仅 png/jpg/gif/webp）：${spec.slice(0, 80)}`);
-      continue;
+    if (!sniff) { issues.push(`图片格式不受支持（仅 png/jpg/gif/webp）：${spec.slice(0, 80)}`); continue; }
+    const fileName = `${crypto.createHash("sha256").update(buf).digest("hex").slice(0, 24)}.${sniff.ext}`;
+    if (!batchCache?.dirCreated) { fs.mkdirSync(assetDir, { recursive: true }); if (batchCache) batchCache.dirCreated = true; }
+    if (!batchCache?.existingFiles?.has(fileName)) {
+      const abs = path.join(assetDir, fileName);
+      if (!fs.existsSync(abs)) fs.writeFileSync(abs, buf);
+      batchCache?.existingFiles?.add(fileName);
     }
-    const sha = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 24);
-    const fileName = `${sha}.${sniff.ext}`;
-    const abs = path.join(assetDir, fileName);
-    fs.mkdirSync(assetDir, { recursive: true });
-    if (!fs.existsSync(abs)) fs.writeFileSync(abs, buf);
     const rel = `assets/${bankId}/${fileName}`;
+    batchCache?.specToRel.set(spec, rel);
     if (!out.includes(rel)) out.push(rel);
   }
   return out;
@@ -331,14 +382,14 @@ export function importQuizBank(root: string, payload: QuizImportBankPayload): Qu
     throw new Error(`没有可用题目（全部被清洗丢弃）：${first}`);
   }
 
+  const imgCache: QuizImageBatchCache = { specToRel: new Map(), existingFiles: new Set() };
   const questions: QuizQuestion[] = normalized.questions.map((q) => {
     const imgIssues: string[] = [];
-    const images = materializeQuizImages(root, bankId, q.images, imgIssues);
+    const images = materializeQuizImages(root, bankId, q.images, imgIssues, imgCache);
     const options = q.options.map((o) => {
       if (!o.image) return o;
-      const got = materializeQuizImages(root, bankId, [o.image], imgIssues);
-      if (got.length === 0) return { ...o, image: undefined };
-      return { ...o, image: got[0] };
+      const got = materializeQuizImages(root, bankId, [o.image], imgIssues, imgCache);
+      return got.length === 0 ? { ...o, image: undefined } : { ...o, image: got[0] };
     });
     if (imgIssues.length) issues.push({ index: q.order, message: imgIssues.join("；") });
     return { ...q, images, options };
@@ -387,11 +438,9 @@ export function deleteQuizBank(root: string, bankId: string): { deleted: boolean
   const existing = readBankIndex(root);
   if (!existing.some((b) => b.id === bankId)) return { deleted: false };
   writeBankIndex(root, existing.filter((b) => b.id !== bankId));
-  try {
-    fs.rmSync(bankFilePath(root, bankId), { force: true });
-  } catch {
-    /* ignore */
-  }
+  const fp = bankFilePath(root, bankId);
+  bankQuestionIdsCache.delete(fp);
+  try { fs.rmSync(fp, { force: true }); } catch { /* ignore */ }
   const progress = loadProgress(root);
   delete progress[bankId];
   saveProgress(root, progress);
@@ -513,45 +562,40 @@ function favoriteSlot(questionId: string): QuizProgressRecord {
 
 /** 记录里是否存在任何作答痕迹（有则可被 reset 计数） */
 function hasAnswerTrace(rec: QuizProgressRecord): boolean {
-  return (
-    rec.attempts > 0 ||
-    rec.lastCorrect !== null ||
-    Boolean(rec.lastResponse?.length) ||
-    Boolean(rec.lastOutcome)
-  );
+  return rec.attempts > 0 || rec.lastCorrect !== null || Boolean(rec.lastResponse?.length) || Boolean(rec.lastOutcome);
+}
+
+function resetBankProgressMap(qmap: Record<string, QuizProgressRecord>): { kept: Record<string, QuizProgressRecord>; count: number } {
+  let count = 0;
+  const kept: Record<string, QuizProgressRecord> = Object.create(null) as Record<string, QuizProgressRecord>;
+  for (const [qid, rec] of Object.entries(qmap)) {
+    if (rec.favorite === true) {
+      if (hasAnswerTrace(rec)) count += 1;
+      kept[qid] = favoriteSlot(qid);
+    } else count += 1;
+  }
+  return { kept, count };
 }
 
 /**
  * 清空作答进度；`favorite === true` 的收藏星标始终保留（仅清作答记录）。
  * 返回被清掉作答记录的条数。
  */
-export function resetQuizProgress(
-  root: string,
-  payload: { bankId?: string; questionId?: string }
-): { reset: number } {
+export function resetQuizProgress(root: string, payload: { bankId?: string; questionId?: string }): { reset: number } {
   const all = loadProgress(root);
   if (payload.bankId) clearQuizSessionSnapshot(root, payload.bankId);
   if (!payload.bankId) {
     try {
       for (const name of fs.readdirSync(getQuizDir(root))) {
-        if (name.startsWith("session-") && name.endsWith(".json")) {
-          fs.rmSync(path.join(getQuizDir(root), name), { force: true });
-        }
+        if (name.startsWith("session-") && name.endsWith(".json")) fs.rmSync(path.join(getQuizDir(root), name), { force: true });
       }
-    } catch {
-      /* ignore */
-    }
+    } catch { /* ignore */ }
     let count = 0;
     const kept: ProgressMap = Object.create(null) as ProgressMap;
     for (const [bankId, qmap] of Object.entries(all)) {
-      const inner: Record<string, QuizProgressRecord> = Object.create(null) as Record<string, QuizProgressRecord>;
-      for (const [qid, rec] of Object.entries(qmap)) {
-        if (rec.favorite === true) {
-          if (hasAnswerTrace(rec)) count += 1;
-          inner[qid] = favoriteSlot(qid);
-        } else count += 1;
-      }
-      if (Object.keys(inner).length > 0) kept[bankId] = inner;
+      const res = resetBankProgressMap(qmap);
+      count += res.count;
+      if (Object.keys(res.kept).length > 0) kept[bankId] = res.kept;
     }
     saveProgress(root, kept);
     return { reset: count };
@@ -568,20 +612,11 @@ export function resetQuizProgress(
     saveProgress(root, all);
     return { reset: cleared ? 1 : 0 };
   }
-  let count = 0;
-  const keptBank: Record<string, QuizProgressRecord> = Object.create(null) as Record<string, QuizProgressRecord>;
-  for (const [qid, rec] of Object.entries(bankProgress)) {
-    if (rec.favorite === true) {
-      keptBank[qid] = favoriteSlot(qid);
-      if (hasAnswerTrace(rec)) count += 1;
-    } else {
-      count += 1;
-    }
-  }
-  if (Object.keys(keptBank).length > 0) all[payload.bankId] = keptBank;
+  const res = resetBankProgressMap(bankProgress);
+  if (Object.keys(res.kept).length > 0) all[payload.bankId] = res.kept;
   else delete all[payload.bankId];
   saveProgress(root, all);
-  return { reset: count };
+  return { reset: res.count };
 }
 
 /** 单题库进度摘要 + 错题 id 列表（错题 = 持久化 inWrongBook 标记，答对不自动移除） */
@@ -630,22 +665,36 @@ export function getQuizSessionSnapshot(root: string, bankId: string): QuizSessio
   const raw = safeReadJson<unknown>(quizSessionFilePath(root, bankId), null);
   const parsed = QuizSessionSnapshotSchema.safeParse(raw);
   if (!parsed.success || parsed.data.bankId !== bankId) return null;
-  const validIds = new Set(readBankQuestions(root, bankId).map((q) => q.id));
+  const validIds = readBankQuestionIds(root, bankId);
   const questionIds = parsed.data.questionIds.filter((id) => validIds.has(id));
   if (questionIds.length === 0) return null;
-  return {
-    ...parsed.data,
-    questionIds,
-    cursor: Math.max(0, Math.min(parsed.data.cursor, questionIds.length - 1))
-  };
+  return { ...parsed.data, questionIds, cursor: Math.max(0, Math.min(parsed.data.cursor, questionIds.length - 1)) };
+}
+
+function trimOutcomeExplanations(outcomes: QuizSessionSnapshot["outcomes"]): QuizSessionSnapshot["outcomes"] {
+  const out: QuizSessionSnapshot["outcomes"] = {};
+  for (const [qid, o] of Object.entries(outcomes)) {
+    const progress = o.progress.lastOutcome?.explanation
+      ? { ...o.progress, lastOutcome: { ...o.progress.lastOutcome, explanation: "" } }
+      : o.progress;
+    out[qid] = o.explanation || progress !== o.progress ? { ...o, explanation: "", progress } : o;
+  }
+  return out;
 }
 
 /** 保存某题库的「刷题现场」快照（每次作答/跳题/翻页后调用） */
 export function saveQuizSessionSnapshot(root: string, snapshot: QuizSessionSnapshot): QuizSessionSnapshot {
   if (!QUIZ_BANK_ID_RE.test(snapshot.bankId)) throw new Error(`bankId 不合法：${snapshot.bankId}`);
   const parsed = QuizSessionSnapshotSchema.parse({ ...snapshot, updatedAt: new Date().toISOString() });
+  const toPersist: QuizSessionSnapshot = {
+    ...parsed,
+    outcomes: trimOutcomeExplanations(parsed.outcomes),
+    ...(parsed.savedNormalRound
+      ? { savedNormalRound: { ...parsed.savedNormalRound, outcomes: trimOutcomeExplanations(parsed.savedNormalRound.outcomes) } }
+      : {})
+  };
   ensureQuizInitialized(root);
-  writeFileAtomicSync(quizSessionFilePath(root, parsed.bankId), `${JSON.stringify(parsed, null, 2)}\n`);
+  writeFileAtomicSync(quizSessionFilePath(root, parsed.bankId), `${JSON.stringify(toPersist)}\n`);
   return parsed;
 }
 
@@ -653,11 +702,7 @@ export function clearQuizSessionSnapshot(root: string, bankId: string): { cleare
   if (!QUIZ_BANK_ID_RE.test(bankId)) return { cleared: false };
   const fp = quizSessionFilePath(root, bankId);
   const existed = fs.existsSync(fp);
-  try {
-    fs.rmSync(fp, { force: true });
-  } catch {
-    /* ignore */
-  }
+  try { fs.rmSync(fp, { force: true }); } catch { /* ignore */ }
   return { cleared: existed };
 }
 
