@@ -1,5 +1,6 @@
 {
   "name": "@myvibe/desktop",
+  "productName": "MyVibe",
   "version": "0.1.8",
   "private": true,
   "type": "module",

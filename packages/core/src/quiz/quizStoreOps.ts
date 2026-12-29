@@ -25,6 +25,7 @@ import {
 import {
   CANONICAL_JUDGE_OPTIONS,
   cleanQuizText,
+  gradeQuizResponse,
   normalizeQuizAnswers,
   normalizeQuizOptions,
   normalizeQuizQuestionDrafts,
@@ -700,4 +701,78 @@ export function clearQuizWrongBook(
   }
   const remaining = detail.questions.filter((q) => isQuestionInWrongBook(bankProgress[q.id])).length;
   return { cleared, remaining };
+}
+
+/**
+ * 模拟考试批量交卷：题库与进度各只读一次，内存逐题判分后只写一次 progress.json。
+ * 判分与进度语义与 submitQuizAnswer 完全一致（待补答案题不判错、收藏保留、错题本不回退）。
+ * 未知 questionId 跳过判分并记入 missing，便于前端提示。
+ */
+export function submitQuizExam(
+  root: string,
+  payload: { bankId: string; items: Array<{ questionId: string; response: string | string[] }> }
+): { outcomes: Record<string, QuizAnswerOutcome>; missing: string[] } {
+  const detail = getQuizBankDetail(root, payload.bankId);
+  if (!detail) throw new Error(`未找到题库：${payload.bankId}`);
+  const questionById = new Map(detail.questions.map((q) => [q.id, q]));
+  const progressAll = loadProgress(root);
+  const bankProgress = progressAll[payload.bankId] ?? {};
+  const outcomes: Record<string, QuizAnswerOutcome> = {};
+  const missing: string[] = [];
+  const now = new Date().toISOString();
+  let touched = false;
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  for (const item of items) {
+    const question = questionById.get(item.questionId);
+    if (!question) {
+      if (!missing.includes(item.questionId)) missing.push(item.questionId);
+      continue;
+    }
+    const pendingAnswer = question.answer.length === 0;
+    const grade = gradeQuizResponse(question, item.response);
+    const prev = bankProgress[item.questionId];
+    const wasInWrong = isQuestionInWrongBook(prev);
+    const nextInWrong = pendingAnswer
+      ? prev?.inWrongBook ?? (prev?.lastCorrect === false ? true : undefined)
+      : !grade.correct
+        ? true
+        : wasInWrong
+          ? true
+          : prev?.inWrongBook;
+    const record: QuizProgressRecord = {
+      questionId: item.questionId,
+      attempts: (prev?.attempts ?? 0) + (pendingAnswer ? 0 : 1),
+      correctCount: (prev?.correctCount ?? 0) + (!pendingAnswer && grade.correct ? 1 : 0),
+      lastCorrect: pendingAnswer ? null : grade.correct,
+      lastAnsweredAt: now,
+      lastResponse: grade.normalizedResponse.slice(0, 16),
+      ...(prev?.favorite === true ? { favorite: true } : {}),
+      ...(typeof nextInWrong === "boolean" ? { inWrongBook: nextInWrong } : {}),
+      ...(pendingAnswer
+        ? {}
+        : {
+            lastOutcome: {
+              correct: grade.correct,
+              expected: grade.expected,
+              normalizedResponse: grade.normalizedResponse,
+              explanation: question.explanation
+            }
+          })
+    };
+    bankProgress[item.questionId] = record;
+    touched = true;
+    outcomes[item.questionId] = {
+      ...grade,
+      bankId: payload.bankId,
+      questionId: item.questionId,
+      explanation: question.explanation,
+      progress: record,
+      ...(pendingAnswer ? { pendingAnswer: true } : {})
+    };
+  }
+  if (touched) {
+    progressAll[payload.bankId] = bankProgress;
+    saveProgress(root, progressAll);
+  }
+  return { outcomes, missing };
 }

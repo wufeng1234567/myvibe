@@ -296,6 +296,7 @@ export function createCoreIpcHandlers(
     [IPC_CHANNELS.QUIZ_UPDATE_BANK_META]: (payload) => core.updateQuizBankMeta(root, payload),
     [IPC_CHANNELS.QUIZ_START_ROUND]: (payload) => core.startQuizRound(root, payload),
     [IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]: (payload) => core.submitQuizAnswer(root, payload),
+    [IPC_CHANNELS.QUIZ_SUBMIT_EXAM]: (payload) => core.submitQuizExam(root, payload),
     [IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER]: (payload) => core.submitQuizShortAnswer(root, payload),
     [IPC_CHANNELS.QUIZ_SELF_ASSESS_SHORT]: (payload) => core.selfAssessQuizShortAnswer(root, payload),
     [IPC_CHANNELS.QUIZ_TOGGLE_FAVORITE]: (payload) => core.toggleQuizFavorite(root, payload),

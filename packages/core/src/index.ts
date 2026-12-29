@@ -509,6 +509,7 @@ export {
   startQuizRound,
   stripQuizQuestionNumber,
   submitQuizAnswer,
+  submitQuizExam,
   submitQuizShortAnswer,
   toggleQuizFavorite,
   updateQuizBankMeta,

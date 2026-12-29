@@ -36,6 +36,7 @@ export const QUIZ_IPC_CHANNELS = {
   QUIZ_UPDATE_BANK_META: "quiz:updateBankMeta",
   QUIZ_START_ROUND: "quiz:startRound",
   QUIZ_SUBMIT_ANSWER: "quiz:submitAnswer",
+  QUIZ_SUBMIT_EXAM: "quiz:submitExam",
   QUIZ_SUBMIT_SHORT_ANSWER: "quiz:submitShortAnswer",
   QUIZ_SELF_ASSESS_SHORT: "quiz:selfAssessShort",
   QUIZ_TOGGLE_FAVORITE: "quiz:toggleFavorite",
@@ -111,6 +112,15 @@ export interface QuizIpcContract {
   [QUIZ_IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]: {
     args: [payload: { bankId: string; questionId: string; response: string | string[] }];
     result: QuizAnswerOutcome;
+  };
+  [QUIZ_IPC_CHANNELS.QUIZ_SUBMIT_EXAM]: {
+    args: [
+      payload: {
+        bankId: string;
+        items: Array<{ questionId: string; response: string | string[] }>;
+      }
+    ];
+    result: { outcomes: Record<string, QuizAnswerOutcome>; missing: string[] };
   };
   [QUIZ_IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER]: {
     args: [payload: { bankId: string; questionId: string; response: string }];

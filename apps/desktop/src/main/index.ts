@@ -52,9 +52,15 @@ import { createTrayWindowManager, type TrayWindowManager } from "./trayWindow.js
 
 // 必须在 app ready 前声明自定义协议权限
 registerAssetSchemePrivileges();
+// setName 会切换默认 userData 目录，先保留旧路径再回写，避免丢失已有本地存储与单实例锁目录
+const preservedUserData = app.getPath("userData");
+// 提前固定应用标识，防止 Windows/macOS 窗口标题或系统菜单回退为 "Electron"
+app.setName("拾叶 · MyVibe");
+app.setPath("userData", preservedUserData);
 
-// 命名避开 electron-vite 打包注入的 ESM shim 常量 __dirname，防止重复声明语法错误
-const MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
+// 命名避开 electron-vite 打包注入的 ESM shim 常量 __dirname，防止重复声明语法错误；若落入 chunks 子目录则回退到 out/main
+const RAW_MAIN_DIR = path.dirname(fileURLToPath(import.meta.url));
+const MAIN_DIR = path.basename(RAW_MAIN_DIR) === "chunks" ? path.dirname(RAW_MAIN_DIR) : RAW_MAIN_DIR;
 const IS_SMOKE_MODE = process.env.MYVIBE_SMOKE_TEST === "1";
 const IS_QUICK_NOTE_LAUNCH = hasQuickNoteArg(process.argv);
 
@@ -280,9 +286,14 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
     app.on("second-instance", (_event, argv) => {
       if (hasQuickNoteArg(argv)) {
         quickNoteWindowManager?.open();
-      } else {
-        mainWinCtrl.showMainWindow();
+        return;
       }
+      // 主窗口尚未就绪或应用未完成 ready 时延后到 ready 再拉起，避免过早 show 造成空引用
+      if (app.isReady() && mainWinCtrl.getMainWindow()) {
+        mainWinCtrl.showMainWindow();
+        return;
+      }
+      void app.whenReady().then(() => mainWinCtrl.showMainWindow());
     });
   }
 
@@ -300,11 +311,6 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
           log: appendMainCrashLog
         });
       }
-
-      vaultWatcher = core.startVaultFolderWatcher(MYVIBE_HOME, (report) => {
-        broadcastToAllWindows(VAULT_AUTO_SYNCED_EVENT, report);
-      });
-      personaWatchers = startPersonaWatchers(MYVIBE_HOME, broadcastPersonaUpdated);
 
       const warmupTimer = setTimeout(() => {
         try {
@@ -358,15 +364,6 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
           onOpenDataDir: () => void shell.openPath(MYVIBE_HOME),
           onQuit: quitApplication
         });
-        personaRecovery = startPersonaRecoveryMonitor({
-          root: MYVIBE_HOME,
-          onProgress: broadcastPersonaProgress,
-          onStateChanged: broadcastPersonaUpdated,
-          onReflectingChange: (reflecting) => {
-            isPersonaReflectingMain = reflecting;
-            trayManager?.refresh();
-          }
-        });
       }
 
       mainWinCtrl.createWindow(undefined, {
@@ -375,6 +372,26 @@ if (!HAS_SINGLE_INSTANCE_LOCK) {
       if (IS_QUICK_NOTE_LAUNCH) {
         quickNoteWindowManager?.open();
       }
+      // 文件夹监听、人设监听与恢复监控均非首屏必需：延后到主窗口创建后启动，避免抢占冷启动磁盘与事件循环
+      const backgroundWatchersTimer = setTimeout(() => {
+        if (isQuitting) return;
+        vaultWatcher = core.startVaultFolderWatcher(MYVIBE_HOME, (report) => {
+          broadcastToAllWindows(VAULT_AUTO_SYNCED_EVENT, report);
+        });
+        personaWatchers = startPersonaWatchers(MYVIBE_HOME, broadcastPersonaUpdated);
+        if (!IS_SMOKE_MODE) {
+          personaRecovery = startPersonaRecoveryMonitor({
+            root: MYVIBE_HOME,
+            onProgress: broadcastPersonaProgress,
+            onStateChanged: broadcastPersonaUpdated,
+            onReflectingChange: (reflecting) => {
+              isPersonaReflectingMain = reflecting;
+              trayManager?.refresh();
+            }
+          });
+        }
+      }, 150);
+      if (typeof backgroundWatchersTimer.unref === "function") backgroundWatchersTimer.unref();
       // 非首帧必需的磁盘对账与人设规则同步延后至主窗口展示后执行，避免阻塞冷启动首屏
       const startupMaintenanceTimer = setTimeout(() => {
         if (isQuitting) return;

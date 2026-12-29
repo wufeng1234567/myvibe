@@ -18,6 +18,7 @@ import {
   saveQuizSessionSnapshot,
   selfAssessQuizShortAnswer,
   submitQuizAnswer,
+  submitQuizExam,
   submitQuizShortAnswer,
   toggleQuizFavorite,
   updateQuizBankMeta,
@@ -497,5 +498,90 @@ describe("quiz ops: savedNormalRound purge & image guards", () => {
     assert.deepEqual(big, []);
     assert.equal(bigIssues.length, 1);
     assert.ok(bigIssues[0].includes("图片无法读取或被拒绝"));
+  });
+});
+
+describe("quiz ops: submitQuizExam atomic batch submit", () => {
+  it("grades a mixed batch in one call and persists progress, wrong book, favorites and pendingAnswer", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "exam-bank",
+      name: "模拟考试批量交卷测试",
+      allowMissingAnswer: true,
+      questions: [
+        { id: "s1", type: "single", stem: "单选题", options: ["A. 甲", "B. 乙"], answer: "A" },
+        { id: "m1", type: "multiple", stem: "多选题", options: ["A. 甲", "B. 乙", "C. 丙"], answer: ["A", "C"] },
+        { id: "f1", type: "fill", fillBlanks: 2, stem: "填空题", answer: ["x", "y"] },
+        { id: "j1", type: "judge", stem: "判断题", answer: "T" },
+        { id: "p1", type: "single", stem: "待补答案题", options: ["A. 1", "B. 2"] }
+      ]
+    });
+    // 预置收藏，并先把判断题做错进错题本
+    toggleQuizFavorite(root, { bankId: "exam-bank", questionId: "s1", favorite: true });
+    submitQuizAnswer(root, { bankId: "exam-bank", questionId: "j1", response: "F" });
+    assert.deepEqual(getQuizProgressSummary(root, "exam-bank")!.wrongQuestionIds, ["j1"]);
+
+    const res = submitQuizExam(root, {
+      bankId: "exam-bank",
+      items: [
+        { questionId: "s1", response: ["A"] },
+        { questionId: "m1", response: ["A", "B"] },
+        { questionId: "f1", response: ["x", "y"] },
+        { questionId: "j1", response: "T" },
+        { questionId: "p1", response: ["A"] }
+      ]
+    });
+    assert.equal(res.outcomes.s1.correct, true);
+    assert.equal(res.outcomes.m1.correct, false);
+    assert.equal(res.outcomes.f1.correct, true);
+    assert.equal(res.outcomes.j1.correct, true);
+    assert.equal(res.outcomes.p1.pendingAnswer, true);
+    assert.equal(res.outcomes.p1.correct, false);
+    assert.deepEqual(res.missing, []);
+
+    const summary = getQuizProgressSummary(root, "exam-bank")!;
+    assert.equal(summary.answered, 4);
+    assert.equal(summary.correct, 3);
+    assert.equal(summary.records.s1.favorite, true);
+    assert.equal(summary.records.s1.attempts, 1);
+    assert.equal(summary.records.s1.correctCount, 1);
+    assert.equal(summary.records.m1.inWrongBook, true);
+    assert.equal(summary.records.m1.correctCount, 0);
+    assert.equal(summary.records.j1.attempts, 2);
+    assert.equal(summary.records.j1.correctCount, 1);
+    assert.equal(summary.records.j1.inWrongBook, true);
+    assert.equal(summary.records.p1.lastCorrect, null);
+    assert.equal(summary.records.p1.attempts, 0);
+    assert.deepEqual(summary.wrongQuestionIds, ["m1", "j1"]);
+
+    // 核对 progress.json 落盘字段
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(getQuizDir(root), "progress.json"), "utf8")
+    ) as {
+      banks: Record<
+        string,
+        Record<string, { inWrongBook?: boolean; correctCount?: number; favorite?: boolean; lastCorrect?: boolean | null }>
+      >;
+    };
+    const p = persisted.banks["exam-bank"];
+    assert.equal(p.s1.favorite, true);
+    assert.equal(p.m1.inWrongBook, true);
+    assert.equal(p.m1.correctCount, 0);
+    assert.equal(p.j1.correctCount, 1);
+    assert.equal(p.j1.inWrongBook, true);
+    assert.equal(p.p1.inWrongBook, undefined);
+    assert.equal(p.p1.lastCorrect, null);
+
+    // 未知题目 ID 记入 missing 并跳过判分，不影响有效题目
+    const withGhost = submitQuizExam(root, {
+      bankId: "exam-bank",
+      items: [
+        { questionId: "ghost-q", response: ["A"] },
+        { questionId: "s1", response: ["A"] }
+      ]
+    });
+    assert.deepEqual(withGhost.missing, ["ghost-q"]);
+    assert.deepEqual(Object.keys(withGhost.outcomes), ["s1"]);
+    assert.equal(withGhost.outcomes.s1.correct, true);
   });
 });

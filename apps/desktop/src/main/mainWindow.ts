@@ -120,6 +120,13 @@ export function createMainWindowController(opts: MainWindowControllerOptions): M
     mainWindow = win;
     mainWindowReady = false;
 
+    win.on("page-title-updated", (e, title) => {
+      if (/electron/i.test(title)) {
+        e.preventDefault();
+        win.setTitle("拾叶 · MyVibe");
+      }
+    });
+
     win.webContents.on("did-start-loading", () => {
       if (mainWindow === win) mainWindowReady = false;
     });

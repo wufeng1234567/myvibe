@@ -403,6 +403,8 @@ const api = {
     invokeIpc(IPC_CHANNELS.QUIZ_START_ROUND, payload),
   submitQuizAnswer: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_SUBMIT_ANSWER]["args"][0]) =>
     invokeIpc(IPC_CHANNELS.QUIZ_SUBMIT_ANSWER, payload),
+  submitQuizExam: (payload: IpcContract[typeof IPC_CHANNELS.QUIZ_SUBMIT_EXAM]["args"][0]) =>
+    invokeIpc(IPC_CHANNELS.QUIZ_SUBMIT_EXAM, payload),
   submitQuizShortAnswer: (
     payload: IpcContract[typeof IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER]["args"][0]
   ) => invokeIpc(IPC_CHANNELS.QUIZ_SUBMIT_SHORT_ANSWER, payload),

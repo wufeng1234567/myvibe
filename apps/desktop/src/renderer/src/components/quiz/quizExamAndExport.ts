@@ -176,7 +176,9 @@ export function createQuizExamAndExport(ctx: QuizExamAndExportCtx) {
     if (unanswered > 0 && typeof window.confirm === "function" && !window.confirm(`还有 ${unanswered} 道可判分题未作答，确认交卷？`)) return;
     ctx.examSubmitting.value = true;
     const bankId = ctx.detail.value.meta.id;
+    let missingCount = 0;
     try {
+      const batch: Array<{ questionId: string; response: string | string[] }> = [];
       for (const id of ctx.queue.value) {
         if (ctx.detail.value?.meta.id !== bankId) return;
         if (ctx.outcomes.value[id]) continue;
@@ -192,15 +194,27 @@ export function createQuizExamAndExport(ctx: QuizExamAndExportCtx) {
           continue;
         }
         const response = q.type === "fill" ? fillPayloadFor(q, ctx.fillAnswers.value) : Array.from(ctx.answers.value[id] || []);
-        const outcome = await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId, questionId: id, response }));
+        batch.push({ questionId: id, response });
+      }
+      // 交卷批量判分：一次 IPC + 一次 progress.json 原子写入
+      if (batch.length > 0) {
+        const res = await window.myvibe.submitQuizExam(toIpcPlain({ bankId, items: batch }));
         if (ctx.detail.value?.meta.id !== bankId) return;
-        if (!outcome.pendingAnswer) ctx.outcomes.value = { ...ctx.outcomes.value, [id]: outcome };
+        missingCount = res.missing?.length ?? 0;
+        const next = { ...ctx.outcomes.value };
+        for (const [qid, outcome] of Object.entries(res.outcomes)) {
+          if (!outcome.pendingAnswer) next[qid] = outcome;
+        }
+        ctx.outcomes.value = next;
       }
       await ctx.refreshProgressOnly(bankId);
       ctx.examElapsedSeconds.value = calcElapsedSeconds();
       ctx.examSubmitted.value = true;
       ctx.persistSnapshot();
       ctx.notify("交卷完成，已生成成绩单");
+      if (missingCount > 0) {
+        ctx.notify(`有 ${missingCount} 道题未在题库中找到，已跳过判分`);
+      }
     } catch (err) {
       ctx.notify(`交卷失败：${errText(err)}`, true);
     } finally {

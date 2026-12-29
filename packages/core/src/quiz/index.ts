@@ -44,6 +44,7 @@ export {
   deleteQuizQuestion,
   exportQuizBankJson,
   selfAssessQuizShortAnswer,
+  submitQuizExam,
   toggleQuizFavorite,
   updateQuizBankMeta,
   updateQuizQuestion
