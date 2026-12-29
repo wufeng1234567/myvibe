@@ -4,6 +4,7 @@
  * - 所有供宿主模型读取的运行时字段（title / description / describe / 报错文本）严格保持英文，源码注释保持中文
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import path from "node:path";
 import {
   archiveQuickNote,
   createQuickNote,
@@ -45,7 +46,7 @@ function buildFolderDeleteKey(sourceMode: "managed" | "linked", dirPath: string)
   const clean =
     sourceMode === "managed"
       ? String(dirPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
-      : String(dirPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+      : path.resolve(String(dirPath || "")).replace(/\\/g, "/").replace(/\/+$/, "");
   return `${sourceMode}:${clean.toLowerCase()}`;
 }
 
@@ -151,7 +152,7 @@ export function registerVaultCrudTools(server: McpServer, root: string): void {
     },
     async ({ id, includeContent, maxChars, charOffset }) => {
       try {
-        const detail = await getVaultFileDetail(root, id);
+        const detail = await getVaultFileDetail(root, id, { includePreview: false });
         const a = detail.asset;
         const leanAsset = {
           id: a.id,
@@ -196,7 +197,7 @@ export function registerVaultCrudTools(server: McpServer, root: string): void {
           asset: leanAsset,
           companionMarkdown: detail.companionMarkdown,
           chunks: detail.chunks,
-          ...(includeContent || !isInline ? { content, totalChars, truncated, charOffset, nextOffset } : {}),
+          ...(isInline && includeContent ? { content, totalChars, truncated, charOffset, nextOffset } : {}),
           ...(readHint ? { readHint } : {})
         });
       } catch (err) {

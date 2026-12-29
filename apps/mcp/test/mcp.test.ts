@@ -653,6 +653,71 @@ else runEmit();
       assert.ok(recallAllText.includes("媒体运营实战课.pptx"), recallAllText);
       assert.ok(recallAllText.includes("[Past Dialogue]"), recallAllText);
       assert.ok(recallAllText.includes(`conversation://${antigravitySessionId}`), recallAllText);
+
+      // 回归：quiz_start_round 支持 missingAnswerOnly 并仅返回待补答案题
+      const missingAnswerImport = parseJson(
+        await client.callTool({
+          name: "quiz_import_bank",
+          arguments: {
+            bankId: "mcp-missing-answer-regression",
+            name: "MCP Missing Answer Regression",
+            allowMissingAnswer: true,
+            questions: [
+              { type: "single", stem: "Which number is prime?", options: ["A. 4", "B. 5"], answer: "B" },
+              { type: "single", stem: "Pending-answer question", options: ["A. alpha", "B. beta"] }
+            ]
+          }
+        })
+      );
+      assert.equal(missingAnswerImport.imported, 2);
+      const missingBank = parseJson(
+        await client.callTool({
+          name: "quiz_get_bank",
+          arguments: { bankId: "mcp-missing-answer-regression" }
+        })
+      );
+      const pendingQuestion = (missingBank.questions as Array<{ id: string; answer: unknown[] }>).find(
+        (q) => Array.isArray(q.answer) && q.answer.length === 0
+      );
+      assert.ok(pendingQuestion, JSON.stringify(missingBank.questions));
+      const pendingRound = parseJson(
+        await client.callTool({
+          name: "quiz_start_round",
+          arguments: { bankId: "mcp-missing-answer-regression", missingAnswerOnly: true, mode: "ordered" }
+        })
+      );
+      assert.deepEqual(pendingRound.questionIds, [pendingQuestion.id]);
+
+      // 回归：重型文档 includeContent=false 时不泄露 content/totalChars 字段
+      const heavyFileDetail = parseJson(
+        await client.callTool({
+          name: "get_vault_file",
+          arguments: { id: pptxAssetId, includeContent: false }
+        })
+      );
+      assert.equal(Object.prototype.hasOwnProperty.call(heavyFileDetail, "content"), false);
+      assert.equal(Object.prototype.hasOwnProperty.call(heavyFileDetail, "totalChars"), false);
+      assert.ok(String(heavyFileDetail.readHint || "").includes("read_file_chunk"));
+
+      // 回归：list_vault_files 的 folder 过滤同时支持托管前缀与外链路径，且 total 与 items 数一致
+      const folderDoc = parseJson(
+        await client.callTool({
+          name: "create_vault_file",
+          arguments: { name: "regression-note.md", content: "# Folder Filter Regression\n", folder: "回归测试/子目录" }
+        })
+      );
+      const managedFolderList = parseJson(
+        await client.callTool({ name: "list_vault_files", arguments: { folder: "回归测试" } })
+      );
+      assert.ok(managedFolderList.items.some((it: { id: string }) => it.id === folderDoc.id));
+      assert.equal(managedFolderList.total, managedFolderList.items.length);
+
+      const linkedFolderList = parseJson(
+        await client.callTool({ name: "list_vault_files", arguments: { folder: path.basename(extDir) } })
+      );
+      assert.ok(linkedFolderList.items.some((it: { id: string }) => it.id === docAsset.id));
+      assert.ok(linkedFolderList.items.every((it: { sourceMode: string }) => it.sourceMode === "linked"));
+      assert.equal(linkedFolderList.total, linkedFolderList.items.length);
     } finally {
       await client.close().catch(() => {});
       mockGateway.close();

@@ -87,7 +87,9 @@ export function registerVaultTools(server: McpServer, root: string): void {
         folder: z
           .string()
           .optional()
-          .describe("Optional managed folder prefix filter (e.g. '速记' or '学习笔记')"),
+          .describe(
+            "Optional folder filter: managed folder prefix (e.g. '速记' or '学习笔记') or linked directory path/segment"
+          ),
         status: z
           .enum(["ready", "pending", "unsupported_binary", "scanned_no_text", "missing_source", "error"])
           .optional()
@@ -100,14 +102,34 @@ export function registerVaultTools(server: McpServer, root: string): void {
           .replace(/\\/g, "/")
           .replace(/^\/+|\/+$/g, "")
           .toLowerCase();
-        if (!cleanFolder) return okJson(res);
+        if (!cleanFolder) return okJson({ ...res, total: res.items.length });
         const prefix = `${cleanFolder}/`;
-        const items = res.items.filter(
-          (item) =>
-            item.sourceMode === "managed" &&
-            String(item.title || "").replace(/\\/g, "/").toLowerCase().startsWith(prefix)
-        );
-        return okJson({ allTotal: res.allTotal, items });
+        const normalizeLinkedDir = (raw: string) => {
+          const norm = String(raw || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+          const lastSlash = norm.lastIndexOf("/");
+          return lastSlash > 0 ? norm.slice(0, lastSlash) : "";
+        };
+        const matchesFolder = (item: (typeof res.items)[number]): boolean => {
+          if (item.sourceMode === "managed") {
+            return String(item.title || "")
+              .replace(/\\/g, "/")
+              .toLowerCase()
+              .startsWith(prefix);
+          }
+          const dirCandidates = [
+            normalizeLinkedDir(item.resolvedPath || ""),
+            normalizeLinkedDir(item.filePath || "")
+          ].filter(Boolean);
+          return dirCandidates.some(
+            (dir) =>
+              dir === cleanFolder ||
+              dir.startsWith(prefix) ||
+              dir.includes(`/${cleanFolder}/`) ||
+              dir.endsWith(`/${cleanFolder}`)
+          );
+        };
+        const items = res.items.filter(matchesFolder);
+        return okJson({ allTotal: res.allTotal, total: items.length, items });
       } catch (err) {
         return errText(err);
       }

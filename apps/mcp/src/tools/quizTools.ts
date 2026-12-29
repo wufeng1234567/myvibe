@@ -132,7 +132,7 @@ export function registerQuizTools(server: McpServer, root: string): void {
       title: "Start a Quiz Round",
       description:
         "Build one drill round: returns questionIds in the order to answer and optionKeys (per-question display order after option shuffle). " +
-        "mode='random' shuffles (default), 'ordered' follows original order. Use wrongOnly=true to drill only last-wrong questions, favoriteOnly=true for starred questions, untouchedOnly=true for never-answered questions, and types/tags to filter by question type or tag. Same seed reproduces the same round.",
+        "mode='random' shuffles (default), 'ordered' follows original order. Use wrongOnly=true to drill only last-wrong questions, favoriteOnly=true for starred questions, untouchedOnly=true for never-answered questions, missingAnswerOnly=true for pending-answer questions, and types/tags to filter by question type or tag. Same seed reproduces the same round.",
       inputSchema: {
         bankId: z.string(),
         mode: z.enum(["random", "ordered"]).optional(),
@@ -145,6 +145,10 @@ export function registerQuizTools(server: McpServer, root: string): void {
         tags: z.array(z.string()).optional().describe("Only include questions having any of these tags"),
         favoriteOnly: z.boolean().optional().describe("Only starred (favorite) questions"),
         untouchedOnly: z.boolean().optional().describe("Only questions with no attempt yet"),
+        missingAnswerOnly: z
+          .boolean()
+          .optional()
+          .describe("Only questions with empty answer waiting to be backfilled"),
         seed: z.number().int().min(0).max(2147483647).optional(),
         shuffleOptions: z.boolean().optional()
       }
@@ -160,6 +164,7 @@ export function registerQuizTools(server: McpServer, root: string): void {
           tags: args.tags,
           favoriteOnly: args.favoriteOnly,
           untouchedOnly: args.untouchedOnly,
+          missingAnswerOnly: args.missingAnswerOnly,
           seed: args.seed,
           shuffleOptions: args.shuffleOptions
         });

@@ -88,8 +88,12 @@ export function listVaultFiles(
   };
 }
 
-/** 读取文件详情与按需富预览数据；若外部原件缺失或体积/mtime 已变更，自动更新断链或增量重建索引 */
-export async function getVaultFileDetail(root: string, id: string): Promise<VaultFileDetail> {
+/** 读取文件详情与按需富预览数据；若外部原件缺失或体积/mtime 已变更，自动更新断链或增量重建索引；includePreview=false 时跳过高开销预览生成 */
+export async function getVaultFileDetail(
+  root: string,
+  id: string,
+  options: { includePreview?: boolean } = {}
+): Promise<VaultFileDetail> {
   const db = getDatabase(root);
   let row = querySingleBatchedRow(db, id);
   if (!row) {
@@ -124,7 +128,9 @@ export async function getVaultFileDetail(root: string, id: string): Promise<Vaul
     if (asset.openMode === "inline_edit") {
       inlineContent = fs.readFileSync(asset.resolvedPath, "utf8");
     }
-    preview = await buildVaultRichPreview(asset.resolvedPath);
+    if (options.includePreview !== false) {
+      preview = await buildVaultRichPreview(asset.resolvedPath);
+    }
   }
 
   const chunkRows = db
