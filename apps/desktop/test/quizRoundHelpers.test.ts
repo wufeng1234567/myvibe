@@ -19,6 +19,7 @@ import {
   userAnswerDisplay
 } from "../src/renderer/src/components/quiz/quizRoundHelpers.js";
 import { collectMistakeItems } from "../src/renderer/src/components/quiz/quizIOActions.js";
+import { nextQuizShuffleSeed, reshuffleOptionKeys } from "../src/renderer/src/components/quizViewHelpers.js";
 
 function makeQuestion(overrides: Partial<QuizQuestion> = {}): QuizQuestion {
   return {
@@ -445,5 +446,31 @@ describe("quizRoundHelpers", () => {
     assert.match(md, /- \*\*正确答案 \/ 参考答案\*\*：A \/ C/);
     assert.match(md, /题库新解析/);
     assert.doesNotMatch(md, /快照旧解析/);
+  });
+
+  it("rotates shuffle seed and produces fresh option orders on repeated reshuffles", () => {
+    // 即使随机数碰撞到旧 seed，也保证返回不同的非零 32 位种子
+    const fixedSame = nextQuizShuffleSeed(12345, () => 12345 / 0x7fffffff);
+    assert.notEqual(fixedSame, 12345);
+    assert.ok(fixedSame > 0);
+
+    const canonical = ["A", "B", "C", "D"];
+    let seed = 1001;
+    let prev: string[] = canonical;
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i += 1) {
+      seed = nextQuizShuffleSeed(seed, () => ((i + 1) * 0.137) % 1);
+      const next = reshuffleOptionKeys(canonical, seed, [canonical, prev]);
+      assert.notDeepEqual(next, canonical);
+      assert.notDeepEqual(next, prev);
+      assert.deepEqual([...next].sort(), canonical);
+      seen.add(next.join(","));
+      prev = next;
+    }
+    assert.ok(seen.size >= 3, `expected varied permutations across toggles, got: ${[...seen].join(" | ")}`);
+
+    // 2 选项判断题保持纯随机洗牌，不强行偏置为固定反转
+    const twoA = reshuffleOptionKeys(["T", "F"], 7, [["T", "F"]]);
+    assert.deepEqual([...twoA].sort(), ["F", "T"]);
   });
 });

@@ -67,6 +67,34 @@ export function shuffleOptionKeys(keys: string[], seed = 1): string[] {
   return arr;
 }
 
+function isSameOptionOrder(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, idx) => item === b[idx]);
+}
+
+/** 生成与上一轮不同的非零 32 位随机种子 */
+export function nextQuizShuffleSeed(prevSeed = 0, rng: () => number = Math.random): number {
+  const prev = prevSeed >>> 0;
+  let next = (Math.floor(rng() * 0x7fffffff) || 1) >>> 0;
+  if (next === prev) next = ((next % 0x7fffffff) + 1) >>> 0;
+  return next;
+}
+
+/** 重新洗牌选项：选项数 >= 3 时避开指定旧顺序（原序/上次乱序），避免重勾看起来没变化 */
+export function reshuffleOptionKeys(
+  keys: string[],
+  seed: number,
+  avoidOrders: readonly (readonly string[])[] = []
+): string[] {
+  const baseSeed = seed >>> 0 || 1;
+  let candidate = shuffleOptionKeys(keys, baseSeed);
+  if (keys.length < 3 || avoidOrders.length === 0) return candidate;
+  for (let attempt = 1; attempt <= 12; attempt += 1) {
+    if (!avoidOrders.some((order) => isSameOptionOrder(candidate, order))) return candidate;
+    candidate = shuffleOptionKeys(keys, (baseSeed + Math.imul(attempt, 0x9e3779b1)) >>> 0 || attempt);
+  }
+  return candidate;
+}
+
 /** 展示位置序号 → A/B/C/D（超过 26 个顺延 AA/AB） */
 export function displayLetterAt(index: number): string {
   let n = Math.max(0, Math.floor(index));

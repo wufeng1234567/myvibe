@@ -9,7 +9,7 @@ import type {
 } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
-import { shuffleOptionKeys } from "../quizViewHelpers.js";
+import { nextQuizShuffleSeed, reshuffleOptionKeys } from "../quizViewHelpers.js";
 import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from "./quizBridge.js";
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
 import { openBankById, refreshBankProgress, removeBankById, runImportAction, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
@@ -67,6 +67,7 @@ export function useQuizController(notify: NotifyFn) {
   const editingQuestion = ref<QuizQuestion | null>(null);
   const submittingIds = new Set<string>();
   let snapshotChain: Promise<unknown> = Promise.resolve();
+  let lastShuffledOptionKeys: Record<string, string[]> = {};
   let timerId: ReturnType<typeof setInterval> | null = null;
 
   const questionById = computed(() => new Map((detail.value?.questions ?? []).map((q) => [q.id, q])));
@@ -151,7 +152,7 @@ export function useQuizController(notify: NotifyFn) {
   const { redrawRound, retryRoundWrong } = wrongDrill;
 
   function resetSessionState(): void {
-    queue.value = []; optionKeys.value = {}; answers.value = {}; fillAnswers.value = {};
+    queue.value = []; optionKeys.value = {}; lastShuffledOptionKeys = {}; answers.value = {}; fillAnswers.value = {};
     outcomes.value = {}; shortSubmittedIds.value = []; cursor.value = 0;
     examSubmitted.value = false; examStartedAt.value = ""; examElapsedSeconds.value = 0; wrongOnlyActive.value = false; roundNotice.value = "";
     wrongDrill.clearSaved();
@@ -275,20 +276,21 @@ export function useQuizController(notify: NotifyFn) {
     }
   }
 
-  function rebuildCurrentOptionOrder(save = true): void {
+  function rebuildCurrentOptionOrder(save = true, prevShuffled?: Record<string, string[]>): void {
     const next: Record<string, string[]> = {};
     queue.value.forEach((id, idx) => {
       const q = questionById.value.get(id);
       if (!q) return;
       const keys = q.options.map((o) => o.key);
-      next[id] = settings.value.shuffleOptions ? shuffleOptionKeys(keys, (roundSeed.value || 1) + idx * 7919) : keys;
+      const avoid = prevShuffled ? [keys, ...(prevShuffled[id] ? [prevShuffled[id]] : [])] : [];
+      next[id] = settings.value.shuffleOptions ? reshuffleOptionKeys(keys, (roundSeed.value || 1) + idx * 7919, avoid) : keys;
     });
     optionKeys.value = next;
     if (save) persistSnapshot();
   }
 
   async function selectBank(bankId: string): Promise<void> {
-    if (selectedBankId.value !== bankId) wrongDrill.clearSaved();
+    if (selectedBankId.value !== bankId) { wrongDrill.clearSaved(); lastShuffledOptionKeys = {}; }
     patchUiSessionState({ quiz: { selectedBankId: bankId } });
     await openBankById(bankId, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify });
   }
@@ -367,7 +369,18 @@ export function useQuizController(notify: NotifyFn) {
   async function toggleFavoriteFilter(): Promise<void> { favoriteOnly.value = !favoriteOnly.value; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
   async function toggleMissingFilter(): Promise<void> { missingAnswerOnly.value = !missingAnswerOnly.value; await beginRound(false, { preserveState: !isExam.value }); }
   async function setTagFilter(tag: string): Promise<void> { tagFilter.value = tag; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
-  async function onShuffleOptionsChange(): Promise<void> { await persistSettings({ shuffleOptions: settings.value.shuffleOptions }); rebuildCurrentOptionOrder(true); }
+  async function onShuffleOptionsChange(): Promise<void> {
+    const enabled = settings.value.shuffleOptions;
+    if (!enabled) lastShuffledOptionKeys = { ...optionKeys.value };
+    await persistSettings({ shuffleOptions: enabled });
+    if (enabled) {
+      roundSeed.value = nextQuizShuffleSeed(roundSeed.value);
+      rebuildCurrentOptionOrder(true, lastShuffledOptionKeys);
+      lastShuffledOptionKeys = { ...optionKeys.value };
+    } else {
+      rebuildCurrentOptionOrder(true);
+    }
+  }
   async function onShuffleQuestionsChange(): Promise<void> { await persistSettings({ shuffleQuestions: settings.value.shuffleQuestions }); await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
 
   function canSubmitFor(q: QuizQuestion): boolean {
