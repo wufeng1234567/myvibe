@@ -5,7 +5,8 @@
  */
 import crypto from "node:crypto";
 import { DEFAULT_MAGPIE_MODEL, getAiGatewayConfig } from "../ai/gatewayStore.js";
-import { fetchGatewayModels, invokeGatewayChat, isFlashTierModel } from "../ai/magpieGateway.js";
+import { createAbortedError, fetchGatewayModels, invokeGatewayChat, isFlashTierModel } from "../ai/magpieGateway.js";
+import { extractJsonObject } from "../persona/personaReflectPrompt.js";
 import {
   InterviewEvaluationSchema,
   InterviewEvaluatePayloadSchema,
@@ -60,19 +61,6 @@ export async function resolveInterviewModel(root: string, explicitModel?: string
   const cfg = getAiGatewayConfig(root);
   const fallback = cfg.defaultTextModel?.trim() || DEFAULT_MAGPIE_MODEL;
   return /glm-5\.4/i.test(fallback) ? DEFAULT_MAGPIE_MODEL : fallback;
-}
-
-/** 从模型输出中容错提取首个 JSON 对象（兼容 ```json 围栏与前后杂文） */
-function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced?.[1]?.trim() || trimmed;
-  const firstBrace = candidate.indexOf("{");
-  const lastBrace = candidate.lastIndexOf("}");
-  if (firstBrace < 0 || lastBrace <= firstBrace) {
-    throw new Error("模型未返回合法 JSON 对象");
-  }
-  return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
 }
 
 function buildInterviewerSystemPrompt(question: InterviewQuestion, strictness: InterviewStrictness, round: number): string {
@@ -158,8 +146,10 @@ function buildGenerateQuestionSystemPrompt(
 export async function submitInterviewTurn(
   root: string,
   rawPayload: InterviewSubmitTurnPayload,
-  onProgress?: (progress: InterviewStreamProgress) => void
+  onProgress?: (progress: InterviewStreamProgress) => void,
+  signal?: AbortSignal
 ): Promise<{ session: InterviewSession; model: string }> {
+  if (signal?.aborted) throw createAbortedError();
   const startedAt = performance.now();
   const payload = InterviewSubmitTurnPayloadSchema.parse(rawPayload);
   const question = getInterviewQuestionById(root, payload.questionId);
@@ -205,7 +195,6 @@ export async function submitInterviewTurn(
     updatedAt: nowIso,
     elapsedSeconds: Math.max(session.elapsedSeconds, payload.elapsedSeconds ?? 0)
   };
-  upsertInterviewSession(root, session);
 
   const candidateRounds = session.turns.filter((t) => t.role === "candidate").length;
   // 完整记录持久化上限放宽到 200 条，但发给模型的上下文只保留首轮题面 + 最近 30 条，避免超长对话拖慢响应与推高成本
@@ -223,7 +212,7 @@ export async function submitInterviewTurn(
   ];
 
   const emit = (patch: Omit<InterviewStreamProgress, "kind" | "model" | "elapsedMs" | "requestId">) => {
-    if (!onProgress) return;
+    if (!onProgress || signal?.aborted) return;
     onProgress({
       ...(payload.requestId ? { requestId: payload.requestId } : {}),
       kind: "reply",
@@ -244,6 +233,7 @@ export async function submitInterviewTurn(
       messages,
       temperature: 0.4,
       maxTokens: INTERVIEW_MAX_TOKENS,
+      ...(signal ? { signal } : {}),
       onStream: (stream) => {
         const now = performance.now();
         const phase: "thinking" | "streaming" = stream.phase === "thinking" ? "thinking" : "streaming";
@@ -253,6 +243,7 @@ export async function submitInterviewTurn(
         emit({ phase, partialContent: stream.content, reasoningContent: stream.reasoningContent });
       }
     });
+    if (signal?.aborted) throw createAbortedError();
 
     const replyText = res.content.trim() || "请进一步说明你在数据量扩大 100 倍或下游超时时的具体兜底方案。";
     const replyAt = new Date().toISOString();
@@ -283,8 +274,10 @@ export async function submitInterviewTurn(
 export async function evaluateInterviewSession(
   root: string,
   rawPayload: InterviewEvaluatePayload,
-  onProgress?: (progress: InterviewStreamProgress) => void
+  onProgress?: (progress: InterviewStreamProgress) => void,
+  signal?: AbortSignal
 ): Promise<{ session: InterviewSession; evaluation: InterviewEvaluation; model: string }> {
+  if (signal?.aborted) throw createAbortedError();
   const startedAt = performance.now();
   const payload = InterviewEvaluatePayloadSchema.parse(rawPayload);
   const session = getInterviewSession(root, payload.sessionId);
@@ -305,7 +298,7 @@ export async function evaluateInterviewSession(
     .join("\n\n");
 
   const emit = (patch: Omit<InterviewStreamProgress, "kind" | "model" | "elapsedMs" | "requestId">) => {
-    if (!onProgress) return;
+    if (!onProgress || signal?.aborted) return;
     onProgress({
       ...(payload.requestId ? { requestId: payload.requestId } : {}),
       kind: "evaluate",
@@ -327,6 +320,7 @@ export async function evaluateInterviewSession(
       ],
       temperature: 0.2,
       maxTokens: INTERVIEW_MAX_TOKENS,
+      ...(signal ? { signal } : {}),
       onStream: (stream) => {
         const now = performance.now();
         if (now - lastEmitAt < STREAM_EMIT_INTERVAL_MS) return;
@@ -338,13 +332,15 @@ export async function evaluateInterviewSession(
         });
       }
     });
+    if (signal?.aborted) throw createAbortedError();
 
-    const parsedRaw = extractJsonObject(res.content) as Record<string, unknown>;
+    const parsedRaw = extractJsonObject(res.content, "模型未返回合法 JSON 对象") as Record<string, unknown>;
     const evaluation = InterviewEvaluationSchema.parse({
       ...parsedRaw,
       evaluatedAt: new Date().toISOString(),
       model
     });
+    if (signal?.aborted) throw createAbortedError();
 
     const completed: InterviewSession = {
       ...session,
@@ -367,8 +363,10 @@ export async function evaluateInterviewSession(
 export async function generateInterviewQuestion(
   root: string,
   rawPayload: InterviewGenerateQuestionPayload,
-  onProgress?: (progress: InterviewStreamProgress) => void
+  onProgress?: (progress: InterviewStreamProgress) => void,
+  signal?: AbortSignal
 ): Promise<{ question: InterviewQuestion; model: string }> {
+  if (signal?.aborted) throw createAbortedError();
   const startedAt = performance.now();
   const payload = InterviewGenerateQuestionPayloadSchema.parse(rawPayload);
   const reasoningEffort =
@@ -376,7 +374,7 @@ export async function generateInterviewQuestion(
   const model = await resolveInterviewModel(root, payload.model);
 
   const emit = (patch: Omit<InterviewStreamProgress, "kind" | "model" | "elapsedMs" | "requestId">) => {
-    if (!onProgress) return;
+    if (!onProgress || signal?.aborted) return;
     onProgress({
       ...(payload.requestId ? { requestId: payload.requestId } : {}),
       kind: "generate",
@@ -398,6 +396,7 @@ export async function generateInterviewQuestion(
       ],
       temperature: 0.4,
       maxTokens: INTERVIEW_MAX_TOKENS,
+      ...(signal ? { signal } : {}),
       onStream: (stream) => {
         const now = performance.now();
         if (now - lastEmitAt < STREAM_EMIT_INTERVAL_MS) return;
@@ -409,8 +408,9 @@ export async function generateInterviewQuestion(
         });
       }
     });
+    if (signal?.aborted) throw createAbortedError();
 
-    const rawObj = extractJsonObject(res.content) as Record<string, unknown>;
+    const rawObj = extractJsonObject(res.content, "模型未返回合法 JSON 对象") as Record<string, unknown>;
     const rawSlug = String(rawObj.slug || "custom-topic")
       .toLowerCase()
       .replace(/[^a-z0-9-]+/g, "-")
@@ -433,6 +433,7 @@ export async function generateInterviewQuestion(
       createdAt: new Date().toISOString()
     });
 
+    if (signal?.aborted) throw createAbortedError();
     const saved = saveCustomInterviewQuestion(root, question);
     emit({ phase: "done", partialContent: saved.title, reasoningContent: res.reasoningContent ?? "" });
     return { question: saved, model };

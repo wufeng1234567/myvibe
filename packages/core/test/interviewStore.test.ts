@@ -16,6 +16,7 @@ import {
   listInterviewQuestions,
   saveCustomInterviewQuestion,
   saveInterviewSettings,
+  submitInterviewTurn,
   upsertInterviewSession,
   type InterviewEvaluation,
   type InterviewQuestion,
@@ -319,5 +320,30 @@ describe("interview builtin bank and interviewStore", () => {
 
     // Unknown sessions fail loudly instead of writing a half-empty note
     assert.throws(() => exportInterviewPitfall(root, { sessionId: "ivs_missing_session" }), /未找到面试记录/);
+  });
+
+  it("rejects submitInterviewTurn with AbortError when the signal is already aborted and leaves no session on disk", async () => {
+    const root = makeTempDir("myvibe-interview-abort-");
+    const questionId = builtinId("eng-boundary-topk-512m");
+    const controller = new AbortController();
+    controller.abort();
+
+    const phases: string[] = [];
+    await assert.rejects(
+      submitInterviewTurn(
+        root,
+        { questionId, answer: "先按 key 分桶，再在每个桶内用 512MB 预算的小顶堆维护 Top-K。", elapsedSeconds: 15 },
+        (progress) => phases.push(progress.phase),
+        controller.signal
+      ),
+      (err: unknown) => err instanceof Error && err.name === "AbortError" && err.message === "已取消当前生成"
+    );
+
+    // 取消的请求不应落盘任何会话/进度，也不应继续广播流式进度
+    const interviewDir = getInterviewDir(root);
+    assert.equal(fs.existsSync(path.join(interviewDir, "sessions.json")), false);
+    assert.equal(fs.existsSync(path.join(interviewDir, "progress.json")), false);
+    assert.equal(listInterviewQuestions(root, { status: "drilling" }).length, 0);
+    assert.deepEqual(phases, []);
   });
 });
