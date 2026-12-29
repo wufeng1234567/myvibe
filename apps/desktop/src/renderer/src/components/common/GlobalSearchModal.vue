@@ -8,7 +8,7 @@
             ref="inputRef"
             :value="query"
             class="global-search-input"
-            placeholder="搜索文件、笔记、轮子、历史对话、画像或模型..."
+            placeholder="搜索文件、笔记、轮子、题库、面试题、历史对话、画像或模型..."
             @compositionstart="composing = true"
             @compositionend="onCompositionEnd(($event.target as HTMLInputElement).value)"
             @input="onInput(($event.target as HTMLInputElement).value)"
@@ -94,6 +94,7 @@ import {
   getFileCategoryIcon,
   type LineIconName
 } from "../../utils/i18nLabels.js";
+import { patchUiSessionState } from "../../utils/uiSessionStore.js";
 import {
   getCachedAllProjectRules,
   getCachedBricks,
@@ -111,6 +112,15 @@ import {
   warmVaultItems,
   type RecentVisitItem
 } from "../../utils/workbenchSwrStore.js";
+import {
+  buildInterviewSearchItems,
+  buildQuizSearchItems,
+  fetchGlobalSearchExtras,
+  NAVIGATE_TAB_EVENT,
+  SELECT_INTERVIEW_QUESTION_EVENT,
+  SELECT_QUIZ_BANK_EVENT,
+  type GlobalSearchExtrasData
+} from "./globalSearchExtras.js";
 import LineIcon from "../icons/LineIcon.vue";
 
 type SearchKind =
@@ -121,7 +131,9 @@ type SearchKind =
   | "persona"
   | "agent"
   | "project-rule"
-  | "ai";
+  | "ai"
+  | "quiz"
+  | "interview";
 
 interface SearchEntryItem {
   uid: string;
@@ -154,6 +166,7 @@ const emit = defineEmits<{
   (e: "jump-agent", agentId: string): void;
   (e: "jump-project-rule", payload: { repoPath: string; fileKey: ProjectRuleFileKey }): void;
   (e: "jump-ai", modelId: string): void;
+  (e: "navigate", tab: "quiz" | "interview"): void;
 }>();
 
 const RECENT_UID_PREFIX = "recent:";
@@ -171,9 +184,13 @@ const personaItems = ref<SearchEntryItem[]>([]);
 const agentItems = ref<SearchEntryItem[]>([]);
 const projectRuleItems = ref<SearchEntryItem[]>([]);
 const aiItems = ref<SearchEntryItem[]>([]);
+const quizItems = ref<SearchEntryItem[]>([]);
+const interviewItems = ref<SearchEntryItem[]>([]);
 const activeUid = ref("");
 let debounceTimer: number | undefined;
 let searchSeq = 0;
+let extraCache: GlobalSearchExtrasData | null = null;
+let extraSeq = 0;
 
 const groupedSections = computed(() => {
   const defs: Array<{ key: string; label: string; items: SearchEntryItem[] }> = [
@@ -186,7 +203,9 @@ const groupedSections = computed(() => {
     { key: "persona", label: "开发画像", items: query.value.trim() ? personaItems.value : [] },
     { key: "agents", label: "Agent 规则", items: agentItems.value },
     { key: "project-rules", label: "项目规则", items: projectRuleItems.value },
-    { key: "ai", label: "模型网关", items: aiItems.value }
+    { key: "ai", label: "模型网关", items: aiItems.value },
+    { key: "quiz", label: "题库刷题", items: quizItems.value },
+    { key: "interview", label: "模拟面试", items: interviewItems.value }
   ];
   return defs.filter((s) => s.items.length > 0);
 });
@@ -268,6 +287,27 @@ function includesQ(hay: string, lowerQ: string): boolean {
   if (lowerHay.includes(clean)) return true;
   const terms = extractMatchLeafTerms(clean);
   return terms.length > 0 && terms.every((t) => lowerHay.includes(t));
+}
+
+function applyExtraMatches(q: string) {
+  const lowerQ = q.toLowerCase();
+  quizItems.value = extraCache ? buildQuizSearchItems(extraCache.quizBanks, lowerQ, includesQ) : [];
+  interviewItems.value = extraCache ? buildInterviewSearchItems(extraCache.interviewQuestions, lowerQ, includesQ) : [];
+}
+
+function loadExtras() {
+  const seq = ++extraSeq;
+  extraCache = null;
+  applyExtraMatches(query.value.trim());
+  void fetchGlobalSearchExtras()
+    .then((res) => {
+      if (seq !== extraSeq) return;
+      extraCache = res;
+      if (!props.visible) return;
+      applyExtraMatches(query.value.trim());
+      ensureActive();
+    })
+    .catch(() => {});
 }
 
 // ───────── 条目映射 ─────────
@@ -527,6 +567,7 @@ function paintFromCache(q: string) {
   applyAgentMatches(getCachedAgentEntries(), q);
   applyProjectRuleMatches(getCachedAllProjectRules(), q);
   applyAiMatches(getCachedGatewayCatalog(), q);
+  applyExtraMatches(q);
   ensureActive();
 }
 
@@ -634,7 +675,7 @@ function moveActive(delta: number) {
 }
 
 function rememberVisit(item: SearchEntryItem) {
-  if (item.kind === "persona" || item.kind === "ai" || item.kind === "dialogue") return;
+  if (item.kind === "persona" || item.kind === "ai" || item.kind === "dialogue" || item.kind === "quiz" || item.kind === "interview") return;
   const baseUid = item.uid.startsWith(RECENT_UID_PREFIX) ? item.uid.slice(RECENT_UID_PREFIX.length) : item.uid;
   recordRecentVisit({
     uid: baseUid,
@@ -646,6 +687,27 @@ function rememberVisit(item: SearchEntryItem) {
     repoPath: item.repoPath,
     fileKey: item.fileKey
   });
+}
+
+function switchTab(tab: "quiz" | "interview"): void {
+  emit("navigate", tab);
+  patchUiSessionState({ activeTab: tab });
+  window.dispatchEvent(new CustomEvent(NAVIGATE_TAB_EVENT, { detail: tab }));
+  if (typeof document === "undefined") return;
+  const navBtn = document.querySelector<HTMLButtonElement>(`button[data-tab-id="${tab}"]`);
+  if (navBtn && !navBtn.classList.contains("active")) navBtn.click();
+}
+
+function openQuizBank(id: string): void {
+  patchUiSessionState({ quiz: { selectedBankId: id } });
+  switchTab("quiz");
+  window.dispatchEvent(new CustomEvent(SELECT_QUIZ_BANK_EVENT, { detail: id }));
+}
+
+function openInterviewQuestion(id: string): void {
+  patchUiSessionState({ interview: { selectedId: id } });
+  switchTab("interview");
+  window.dispatchEvent(new CustomEvent(SELECT_INTERVIEW_QUESTION_EVENT, { detail: id }));
 }
 
 function selectEntry(item: SearchEntryItem) {
@@ -672,6 +734,10 @@ function selectEntry(item: SearchEntryItem) {
     }
   } else if (item.kind === "ai") {
     emit("jump-ai", item.id);
+  } else if (item.kind === "quiz") {
+    openQuizBank(item.id);
+  } else if (item.kind === "interview") {
+    openInterviewQuestion(item.id);
   } else {
     emit("jump-brick", item.id);
   }
@@ -688,6 +754,7 @@ watch(
     if (!open) return;
     activeUid.value = "";
     paintFromCache(query.value.trim());
+    loadExtras();
     warmAuxSources();
     void runSearch();
     void nextTick(() => {

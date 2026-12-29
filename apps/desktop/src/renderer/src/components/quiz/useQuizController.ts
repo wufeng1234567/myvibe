@@ -2,7 +2,7 @@
  * QuizView 主控制器：题库与轮次状态、快照恢复、模拟考试计时与交卷、
  * 主观题本轮重做与自评改评、背题/筛选/收藏/编辑/导入/错题导出与键盘快捷键。
  */
-import { computed, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from "vue";
 import type {
   QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
   QuizImportResult, QuizQuestion, QuizQuestionType, QuizSettings
@@ -10,6 +10,7 @@ import type {
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import { nextQuizShuffleSeed, reshuffleOptionKeys } from "../quizViewHelpers.js";
+import { SELECT_QUIZ_BANK_EVENT } from "../common/globalSearchExtras.js";
 import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from "./quizBridge.js";
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
 import { openBankById, refreshBankProgress, removeBankById, runImportAction, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
@@ -663,7 +664,15 @@ export function useQuizController(notify: NotifyFn) {
     flushPendingSnapshot();
   });
 
+  // 全局搜索跳转题库事件挂在常驻控制器上，避免侧边栏收起卸载后监听失效
+  const onSelectQuizBankEvent = (event: Event): void => {
+    const bankId = (event as CustomEvent<unknown>).detail;
+    if (typeof bankId === "string" && bankId) void selectBank(bankId);
+  };
+  onMounted(() => window.addEventListener(SELECT_QUIZ_BANK_EVENT, onSelectQuizBankEvent));
+
   onBeforeUnmount(() => {
+    window.removeEventListener(SELECT_QUIZ_BANK_EVENT, onSelectQuizBankEvent);
     flushPendingSnapshot();
   });
 

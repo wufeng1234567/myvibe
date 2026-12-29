@@ -7,6 +7,7 @@ import {
   BUILTIN_INTERVIEW_QUESTIONS,
   InterviewQuestionSchema,
   InterviewSessionSchema,
+  InterviewSubmitTurnPayloadSchema,
   closeAllDatabases,
   deleteCustomInterviewQuestion,
   ensureInterviewInitialized,
@@ -345,5 +346,13 @@ describe("interview builtin bank and interviewStore", () => {
     assert.equal(fs.existsSync(path.join(interviewDir, "progress.json")), false);
     assert.equal(listInterviewQuestions(root, { status: "drilling" }).length, 0);
     assert.deepEqual(phases, []);
+  });
+
+  it("validates replaceLastTurn flag on submit-turn payload schema", () => {
+    const base = { questionId: builtinId("eng-boundary-topk-512m"), answer: "先分桶再桶内小顶堆维护 Top-K。" };
+    assert.equal(InterviewSubmitTurnPayloadSchema.parse(base).replaceLastTurn, undefined);
+    assert.equal(InterviewSubmitTurnPayloadSchema.parse({ ...base, replaceLastTurn: true }).replaceLastTurn, true);
+    assert.equal(InterviewSubmitTurnPayloadSchema.parse({ ...base, replaceLastTurn: false }).replaceLastTurn, false);
+    assert.throws(() => InterviewSubmitTurnPayloadSchema.parse({ ...base, replaceLastTurn: "yes" }));
   });
 });

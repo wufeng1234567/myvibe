@@ -41,7 +41,7 @@
           <button
             v-if="listCollapsed"
             type="button"
-            class="btn btn-sm btn-icon-only"
+            class="interview-collapse-btn"
             data-tip="展开题单"
             aria-label="展开题单"
             @click="listCollapsed = false"
@@ -124,9 +124,9 @@
                   :disabled="gatewayModels.length === 0"
                   @change="setDefaultModel(($event.target as HTMLSelectElement).value)"
                 >
-                  <option v-if="gatewayModels.length === 0" value="" disabled>加载中...</option>
-                  <option v-for="m in gatewayModels" :key="m.id" :value="m.id">
-                    {{ m.displayName || m.id }}
+                  <option v-if="modelOptions.length === 0" value="" disabled>加载中...</option>
+                  <option v-for="opt in modelOptions" :key="opt.id" :value="opt.id">
+                    {{ opt.label }}
                   </option>
                 </select>
               </div>
@@ -347,7 +347,7 @@
         </div>
       </div>
 
-      <div ref="feedRef" class="interview-chat-feed detail-scroll">
+      <div ref="feedRef" class="interview-chat-feed interview-feed detail-scroll">
         <div class="interview-chat-inner">
           <template v-if="activeSession && activeSession.turns.length > 0">
             <div
@@ -360,6 +360,16 @@
                 <span class="interview-turn-role">
                   {{ turn.role === "interviewer" ? "技术面试官" : "我的回答" }}
                 </span>
+                <button
+                  v-if="canRegenerateTurn(turn.role, $index)"
+                  type="button"
+                  class="interview-collapse-btn"
+                  data-tip="复用上一条回答，重新生成面试官追问"
+                  style="width: auto; height: 18px; padding: 0 5px; font-size: 10.5px; font-family: inherit; opacity: 0.6;"
+                  @click="regenerateLastReply"
+                >
+                  重答
+                </button>
               </div>
               <div class="interview-md md-body" v-html="renderChatMarkdown(turn.content)" />
             </div>
@@ -458,8 +468,12 @@
         v-if="reportOpen"
         :evaluation="activeSession?.evaluation ?? null"
         :exporting="exporting"
+        :question-id="detail?.question.id || ''"
+        :mastery-status="detail?.progress.status || 'unseen'"
         @close="reportOpen = false"
         @export-pitfall="exportCurrentPitfall"
+        @mastery-changed="onMasteryChanged"
+        @mastery-error="(msg) => emit('notify', '更新掌握度失败：' + msg, true)"
       />
     </section>
 
@@ -474,7 +488,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import type { GatewayModelInfo, InterviewMasteryStatus } from "@myvibe/core";
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import PaneResizer from "./common/PaneResizer.vue";
@@ -554,7 +569,7 @@ const {
   setStrictness,
   setDefaultModel,
   setReasoningEffort,
-  submitAnswer,
+  submitAnswer, regenerateLastReply,
   evaluateCurrentSession,
   handleGenerateQuestion,
   deleteCustomQuestion,
@@ -576,10 +591,41 @@ const strictnessShortLabel = computed(() => {
   return "高压";
 });
 
+const ROUTE_GROUP_LABELS: Record<string, string> = {
+  auto: "自动路由", workbuddy: "WorkBuddy", openrouter: "OpenRouter",
+  openai: "OpenAI", anthropic: "Anthropic", google: "Google", deepseek: "DeepSeek"
+};
+
+function formatProviderTag(m: GatewayModelInfo): string {
+  const raw = (m.providerGroup || (m.id.includes("/") ? m.id.slice(0, m.id.indexOf("/")) : "")).trim();
+  return raw ? (ROUTE_GROUP_LABELS[raw.toLowerCase()] || raw) : m.id;
+}
+
+const modelOptions = computed<Array<{ id: string; label: string }>>(() => {
+  const baseCounts = new Map<string, number>();
+  for (const m of gatewayModels.value) {
+    const key = (m.displayName || m.id).trim().toLowerCase();
+    baseCounts.set(key, (baseCounts.get(key) ?? 0) + 1);
+  }
+  const staged = gatewayModels.value.map((m) => {
+    const base = (m.displayName || m.id).trim();
+    const label = (baseCounts.get(base.toLowerCase()) ?? 0) > 1 ? `${base} · ${formatProviderTag(m)}` : base;
+    return { id: m.id, base, label };
+  });
+  const stagedCounts = new Map<string, number>();
+  for (const item of staged) {
+    const key = item.label.toLowerCase();
+    stagedCounts.set(key, (stagedCounts.get(key) ?? 0) + 1);
+  }
+  return staged.map((item) => ({
+    id: item.id,
+    label: (stagedCounts.get(item.label.toLowerCase()) ?? 0) > 1 ? `${item.base} · ${item.id}` : item.label
+  }));
+});
+
 const activeModelLabel = computed(() => {
   const id = settings.value.defaultModel;
-  const matched = gatewayModels.value.find((m) => m.id === id);
-  const name = matched?.displayName || id || "";
+  const name = modelOptions.value.find((m) => m.id === id)?.label || id || "";
   if (!name) return "";
   if (availableReasoningLevels.value.length > 0 && settings.value.reasoningEffort) {
     return `${name} · ${formatReasoningLevelLabel(settings.value.reasoningEffort)}`;
@@ -637,6 +683,10 @@ onMounted(() => {
   document.addEventListener("keydown", onDocKeyDown);
 });
 
+onDeactivated(() => {
+  closePopovers();
+});
+
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocPointerDown);
   document.removeEventListener("keydown", onDocKeyDown);
@@ -666,13 +716,31 @@ const canEvaluate = computed(() => {
   return candidateTurnCount.value > 0;
 });
 
+function canRegenerateTurn(role: string, index: number): boolean {
+  const turns = activeSession.value?.turns ?? [];
+  return role === "interviewer" && index === turns.length - 1 && turns.slice(0, index).some((t) => t.role === "candidate") && !submitting.value && !evaluating.value && activeSession.value?.status === "in_progress";
+}
+
+function onMasteryChanged(status: InterviewMasteryStatus): void {
+  const id = detail.value?.question.id;
+  if (detail.value) detail.value.progress.status = status;
+  const item = id ? questions.value.find((q) => q.id === id) : undefined;
+  if (item) item.status = status;
+  emit("notify", status === "mastered" ? "已标记为掌握" : "已加入待复习");
+}
+
 const feedAnchor = useScrollAnchor(
   () => (selectedId.value ? `interview:feed:${selectedId.value}` : ""),
   feedRef,
   { skipRestore: () => submitting.value || evaluating.value }
 );
 
+watch(generateModalOpen, (open) => {
+  if (open) closePopovers();
+});
+
 watch(referenceOpen, (open) => {
+  if (open) closePopovers();
   patchUiSessionState({ interview: { referenceOpen: open } });
 });
 

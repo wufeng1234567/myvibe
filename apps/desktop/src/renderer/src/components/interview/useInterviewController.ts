@@ -17,6 +17,7 @@ import type {
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import { getCachedGatewayCatalog, warmGatewayCatalog } from "../../utils/workbenchSwrStore.js";
+import { SELECT_INTERVIEW_QUESTION_EVENT } from "../common/globalSearchExtras.js";
 import { buildInterviewTopicOptions, matchesInterviewTopic } from "./interviewTopicGroups.js";
 
 const DIFFICULTY_ORDER: Record<InterviewDifficulty, number> = { easy: 0, medium: 1, hard: 2 };
@@ -442,8 +443,9 @@ export function useInterviewController(
     await updateSettings({ reasoningEffort });
   }
 
-  async function submitAnswer(): Promise<void> {
-    const answer = draftAnswer.value.trim();
+  async function submitAnswer(opts?: { answerOverride?: string; replaceLastTurn?: boolean }): Promise<void> {
+    const answer = (opts?.answerOverride ?? draftAnswer.value).trim();
+    const replaceLastTurn = opts?.replaceLastTurn === true;
     if (
       !answer ||
       !detail.value ||
@@ -470,6 +472,10 @@ export function useInterviewController(
       content: answer,
       createdAt: nowIso
     };
+    // 重生成时乐观裁掉末尾「候选人 + 面试官」两轮，与服务端替换语义保持一致
+    const prevTurns = prevSession?.status === "in_progress" ? prevSession.turns : [];
+    const canReplaceLast = replaceLastTurn && prevTurns.length >= 2 &&
+      prevTurns[prevTurns.length - 1]?.role === "interviewer" && prevTurns[prevTurns.length - 2]?.role === "candidate";
     const optimisticSession: InterviewSession =
       !prevSession || prevSession.status !== "in_progress"
         ? {
@@ -492,7 +498,7 @@ export function useInterviewController(
           }
         : {
             ...prevSession,
-            turns: [...prevSession.turns, candidateTurn],
+            turns: [...(canReplaceLast ? prevSession.turns.slice(0, -2) : prevSession.turns), candidateTurn],
             updatedAt: nowIso
           };
 
@@ -505,7 +511,7 @@ export function useInterviewController(
       reasoning: "",
       optimisticSession,
       prevSession,
-      draftAnswer: answer
+      ...(replaceLastTurn ? {} : { draftAnswer: answer })
     };
 
     // 会话 ID 必须基于快照，避免把乐观临时 ID 误传为后端 sessionId
@@ -521,6 +527,7 @@ export function useInterviewController(
         model: settings.value.defaultModel || undefined,
         reasoningEffort: settings.value.reasoningEffort || undefined,
         elapsedSeconds: elapsedSeconds.value,
+        ...(replaceLastTurn ? { replaceLastTurn: true } : {}),
         requestId: reqId
       });
       if (canceledRequestIds.has(reqId)) return;
@@ -535,7 +542,7 @@ export function useInterviewController(
       // 仅当用户仍停留在原题且未恢复时回滚视图与输入框，避免误改其他题目的编辑区
       if (selectedId.value === questionId && activeSession.value === optimisticSession) {
         activeSession.value = prevSession;
-        if (!draftAnswer.value.trim()) draftAnswer.value = answer;
+        draftAnswer.value = "";
       }
       if (!wasCanceled) notify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -544,6 +551,17 @@ export function useInterviewController(
         delete questionStreams.value[questionId];
       }
     }
+  }
+
+  async function regenerateLastReply(): Promise<void> {
+    const session = activeSession.value;
+    if (!session || session.status !== "in_progress" || submitting.value || evaluating.value) return;
+    const turns = session.turns;
+    const last = turns[turns.length - 1];
+    const candidate = turns[turns.length - 2];
+    if (!last || last.role !== "interviewer" || !candidate || candidate.role !== "candidate") return;
+    // 交由服务端裁掉末尾旧问答后重新生成，避免本地后处理与持久化会话不一致
+    await submitAnswer({ answerOverride: candidate.content, replaceLastTurn: true });
   }
 
   async function evaluateCurrentSession(): Promise<void> {
@@ -681,7 +699,13 @@ export function useInterviewController(
     }
   }
 
+  const onSelectInterviewQuestion = (event: Event): void => {
+    const id = (event as CustomEvent<unknown>).detail;
+    if (typeof id === "string" && id) void selectQuestion(id);
+  };
+
   onMounted(async () => {
+    window.addEventListener(SELECT_INTERVIEW_QUESTION_EVENT, onSelectInterviewQuestion);
     unsubscribeStream = window.myvibe.onInterviewStreamProgress((progress) => {
       if (!progress.requestId) return;
       if (progress.kind === "generate") {
@@ -745,17 +769,14 @@ export function useInterviewController(
   onBeforeUnmount(() => {
     resumeTimerOnActivate = false;
     stopTimer(true);
+    window.removeEventListener(SELECT_INTERVIEW_QUESTION_EVENT, onSelectInterviewQuestion);
     unsubscribeStream?.();
   });
 
   return {
-    questions, filteredQuestions, listLoading, detailLoading, selectedId, detail, activeSession,
-    category, difficulty, statusFilter, selectedTags, tagOptions, activeFilterCount, query,
-    toggleTag, resetFilters, listCollapsed, settings, gatewayModels, availableReasoningLevels,
-    draftAnswer, submitting, evaluating, exporting, generating, reportOpen, generateModalOpen,
-    streamContent, streamReasoning, streamPhase, streamKind, elapsedSeconds, timerRunning, isTimerTight,
-    selectQuestion, selectSession, deleteSessionById, cancelActiveStream, startFreshSession,
-    setStrictness, setDefaultModel, setReasoningEffort,
-    submitAnswer, evaluateCurrentSession, handleGenerateQuestion, deleteCustomQuestion, exportCurrentPitfall
+    questions, filteredQuestions, listLoading, detailLoading, selectedId, detail, activeSession, category, difficulty, statusFilter, selectedTags, tagOptions, activeFilterCount, query,
+    toggleTag, resetFilters, listCollapsed, settings, gatewayModels, availableReasoningLevels, draftAnswer, submitting, evaluating, exporting, generating, reportOpen, generateModalOpen,
+    streamContent, streamReasoning, streamPhase, streamKind, elapsedSeconds, timerRunning, isTimerTight, selectQuestion, selectSession, deleteSessionById, cancelActiveStream, startFreshSession,
+    setStrictness, setDefaultModel, setReasoningEffort, submitAnswer, regenerateLastReply, evaluateCurrentSession, handleGenerateQuestion, deleteCustomQuestion, exportCurrentPitfall
   };
 }

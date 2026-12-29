@@ -179,6 +179,8 @@ export const InterviewSubmitTurnPayloadSchema = z.object({
   model: z.string().max(160).optional(),
   reasoningEffort: z.string().trim().max(32).optional(),
   elapsedSeconds: z.number().int().min(0).optional(),
+  /** 重生成上一条追问：由服务端裁掉末尾旧问答后再写入，避免重复轮次 */
+  replaceLastTurn: z.boolean().optional(),
   requestId: z.string().max(80).optional()
 });
 export type InterviewSubmitTurnPayload = z.infer<typeof InterviewSubmitTurnPayloadSchema>;

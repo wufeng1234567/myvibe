@@ -1,7 +1,21 @@
 <template>
   <aside v-if="evaluation" class="interview-report-panel" aria-label="面试评估报告">
     <div class="interview-report-head">
-      <h3 class="interview-report-title">面试评估报告</h3>
+      <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+        <h3 class="interview-report-title">面试评估报告</h3>
+        <button
+          v-if="questionId"
+          type="button"
+          class="interview-status-pill"
+          :class="`is-${masteryStatus}`"
+          :disabled="masteryBusy"
+          data-tip="点击切换掌握度：已掌握 / 待复习"
+          style="cursor: pointer; font-family: inherit;"
+          @click="toggleMastery"
+        >
+          {{ masteryStatus === "mastered" ? "已掌握" : "待复习" }}
+        </button>
+      </div>
       <button
         type="button"
         class="interview-report-close"
@@ -85,8 +99,8 @@
 </template>
 
 <script setup lang="ts">
-import type { InterviewEvaluation } from "@myvibe/core";
-import { computed } from "vue";
+import type { InterviewEvaluation, InterviewMasteryStatus } from "@myvibe/core";
+import { computed, ref } from "vue";
 import LineIcon from "../icons/LineIcon.vue";
 import { INTERVIEW_RUBRIC_ITEMS, INTERVIEW_VERDICT_LABELS } from "./interviewLabels.js";
 import { renderMarkdown } from "../../utils/markdown.js";
@@ -94,12 +108,32 @@ import { renderMarkdown } from "../../utils/markdown.js";
 const props = defineProps<{
   evaluation: InterviewEvaluation | null;
   exporting: boolean;
+  questionId: string;
+  masteryStatus: InterviewMasteryStatus;
 }>();
 
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "export-pitfall"): void;
+  (e: "mastery-changed", status: InterviewMasteryStatus): void;
+  (e: "mastery-error", message: string): void;
 }>();
+
+const masteryBusy = ref(false);
+
+async function toggleMastery(): Promise<void> {
+  if (!props.questionId || masteryBusy.value || !props.evaluation) return;
+  const next: InterviewMasteryStatus = props.masteryStatus === "mastered" ? "needs_review" : "mastered";
+  masteryBusy.value = true;
+  try {
+    const saved = await window.myvibe.updateInterviewMastery(props.questionId, next);
+    emit("mastery-changed", saved?.status ?? next);
+  } catch (err) {
+    emit("mastery-error", err instanceof Error ? err.message : String(err));
+  } finally {
+    masteryBusy.value = false;
+  }
+}
 
 const ringColor = computed(() => {
   if (!props.evaluation) return "var(--btn-ink)";

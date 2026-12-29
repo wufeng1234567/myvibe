@@ -188,14 +188,23 @@ export async function submitInterviewTurn(
     content: payload.answer,
     createdAt: nowIso
   };
+  // 重生成上一条追问：仅当末尾是「候选人 + 面试官」两轮时裁掉，避免 sessions.json 留存重复轮次
+  const prevTurns = session.turns;
+  const canReplaceLast =
+    payload.replaceLastTurn === true &&
+    prevTurns.length >= 2 &&
+    prevTurns[prevTurns.length - 1]?.role === "interviewer" &&
+    prevTurns[prevTurns.length - 2]?.role === "candidate";
+  const baseTurns = canReplaceLast ? prevTurns.slice(0, -2) : prevTurns;
   session = {
     ...session,
     strictness,
-    turns: [...session.turns, candidateTurn],
+    turns: [...baseTurns, candidateTurn],
     updatedAt: nowIso,
     elapsedSeconds: Math.max(session.elapsedSeconds, payload.elapsedSeconds ?? 0)
   };
 
+  // 轮次按裁掉旧问答后的真实轮次计算，避免同轮重复追问
   const candidateRounds = session.turns.filter((t) => t.role === "candidate").length;
   // 完整记录持久化上限放宽到 200 条，但发给模型的上下文只保留首轮题面 + 最近 30 条，避免超长对话拖慢响应与推高成本
   const firstTurn = session.turns[0];
