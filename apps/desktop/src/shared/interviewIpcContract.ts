@@ -31,7 +31,8 @@ export const INTERVIEW_IPC_CHANNELS = {
   INTERVIEW_UPDATE_MASTERY: "interview:updateMastery",
   INTERVIEW_EXPORT_PITFALL: "interview:exportPitfall",
   INTERVIEW_GET_SETTINGS: "interview:getSettings",
-  INTERVIEW_SAVE_SETTINGS: "interview:saveSettings"
+  INTERVIEW_SAVE_SETTINGS: "interview:saveSettings",
+  INTERVIEW_CANCEL_STREAM: "interview:cancelStream"
 } as const;
 
 export const INTERVIEW_STREAM_PROGRESS_EVENT = "interview:streamProgress";
@@ -80,5 +81,9 @@ export interface InterviewIpcContract {
   [INTERVIEW_IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS]: {
     args: [patch: Partial<InterviewSettings>];
     result: InterviewSettings;
+  };
+  [INTERVIEW_IPC_CHANNELS.INTERVIEW_CANCEL_STREAM]: {
+    args: [requestId: string];
+    result: { canceled: boolean };
   };
 }

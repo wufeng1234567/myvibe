@@ -193,10 +193,42 @@
 .interview-stage-tags { display: flex; align-items: center; gap: 4px; flex: none; }
 .interview-stage-controls { display: flex; align-items: center; gap: 7px; flex: none; flex-wrap: wrap; }
 
+.interview-mode-pill {
+  height: 26px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-subtle); color: var(--text-2);
+  font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; white-space: nowrap;
+}
+.interview-mode-pill.is-mode-guided { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok-text); }
+.interview-mode-pill.is-mode-standard { background: var(--bg-canvas); border-color: var(--border-strong); color: var(--text-1); }
+.interview-mode-pill.is-mode-pressure { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+
+.interview-menu-wrap { position: relative; flex: none; }
+.interview-menu-wrap .is-active-btn { border-color: var(--btn-ink); color: var(--text-1); background: var(--bg-subtle); }
+.interview-popover {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 65;
+  background: var(--bg-canvas); color: var(--text-1);
+  border: 1px solid var(--border-strong); border-radius: 9px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+}
+.interview-settings-popover {
+  width: 248px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+}
+.interview-pop-field { display: flex; flex-direction: column; gap: 5px; }
+.interview-pop-label { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.interview-pop-select {
+  width: 100%; height: 28px; padding: 2px 8px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-list);
+  color: var(--text-1); font-size: 12px; font-family: inherit; cursor: pointer;
+}
+.interview-pop-select:hover { border-color: var(--border-strong); }
+.interview-pop-select:focus { outline: none; border-color: var(--btn-ink); }
+
 .interview-toggle-group {
   display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 2px;
   border: 1px solid var(--border); border-radius: 7px; background: var(--bg-subtle);
 }
+.interview-toggle-group.is-full { width: 100%; }
+.interview-toggle-group.is-full .interview-toggle-btn { flex: 1; text-align: center; }
 .interview-toggle-btn {
   height: 22px; padding: 0 9px; border: none; border-radius: 5px; background: transparent;
   color: var(--text-2); font-size: 11.5px; font-family: inherit; cursor: pointer; white-space: nowrap;
@@ -217,12 +249,44 @@
 .interview-timer-pill.is-tight { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
 .interview-stage-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 
-/* ── 精简提示条 + 可折叠参考抽屉（默认收起防剧透） ── */
+/* ── 精简提示条 + 历史会话切换 + 可折叠参考抽屉（默认收起防剧透） ── */
 .interview-hint-bar {
   flex: none; padding: 7px 16px; border-bottom: 1px solid var(--border); background: var(--bg-canvas);
 }
 .interview-hint-bar-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.interview-hint-meta { font-size: 12px; color: var(--text-3); }
+.interview-hint-bar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.interview-hint-meta { font-size: 12px; color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.interview-history-popover {
+  width: 248px; max-height: 280px; overflow-y: auto; padding: 5px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.interview-history-row {
+  display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 6px;
+  transition: background 0.12s ease;
+}
+.interview-history-row:hover { background: var(--bg-subtle); }
+.interview-history-row.is-active { background: var(--bg-subtle); box-shadow: inset 2px 0 0 var(--btn-ink); }
+.interview-history-main {
+  flex: 1; min-width: 0; border: none; background: transparent; padding: 5px 4px;
+  display: flex; align-items: center; gap: 5px; font-size: 12px; font-family: inherit;
+  color: var(--text-2); cursor: pointer; text-align: left; white-space: nowrap;
+}
+.interview-history-row.is-active .interview-history-main { color: var(--text-1); font-weight: 600; }
+.interview-history-index { font-variant-numeric: tabular-nums; color: var(--text-1); font-weight: 600; }
+.interview-history-sep { color: var(--text-3); }
+.interview-history-score.is-scored { color: var(--ok-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.interview-history-score.is-ongoing { color: var(--warn-text); }
+.interview-history-del {
+  width: 22px; height: 22px; border: 1px solid transparent; border-radius: 5px;
+  background: transparent; color: var(--text-3); display: grid; place-items: center; cursor: pointer; flex: none;
+  opacity: 0; transition: opacity 0.12s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.interview-history-row:hover .interview-history-del,
+.interview-history-row.is-active .interview-history-del,
+.interview-history-del:focus-visible { opacity: 1; }
+.interview-history-del:hover { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
+.interview-history-confirm { display: flex; align-items: center; gap: 3px; flex: none; }
 .interview-prompt-drawer {
   margin-top: 9px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--bg-list); display: flex; flex-direction: column; gap: 12px;
@@ -333,18 +397,15 @@
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 7px 10px 8px 12px; border-top: 1px solid var(--border);
 }
-.interview-composer-controls {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0;
+.interview-composer-model {
+  font-size: 11.5px; color: var(--text-3); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.interview-composer-select {
-  height: 26px; max-width: 190px; padding: 2px 7px;
-  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-list);
-  color: var(--text-2); font-size: 11.5px; font-family: inherit; cursor: pointer;
-}
-.interview-composer-select.is-effort { max-width: 112px; }
-.interview-composer-select:hover { border-color: var(--border-strong); color: var(--text-1); }
-.interview-composer-select:focus { outline: none; border-color: var(--btn-ink); color: var(--text-1); }
 .interview-composer-btns { display: flex; align-items: center; gap: 6px; flex: none; }
+.interview-stop-btn {
+  border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text); font-weight: 600;
+}
+.interview-stop-btn:hover { filter: brightness(0.97); }
 
 /* ── 结构化评估报告抽屉 ── */
 .interview-report-panel {
@@ -489,6 +550,7 @@
 }
 
 /* ── 深色主题微调 ── */
+html[data-theme="dark"] .interview-popover { box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); }
 html[data-theme="dark"] .interview-report-panel { box-shadow: -10px 0 30px rgba(0, 0, 0, 0.45); }
 html[data-theme="dark"] .interview-modal { box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48); }
 html[data-theme="dark"] .interview-toggle-btn.active { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }

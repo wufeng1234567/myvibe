@@ -159,6 +159,24 @@ export function myvibeDevApiPlugin(): Plugin {
 
       // 在中间件外部一次性构造处理器表，避免每次 POST 请求重复分配百余个闭包
       const coreHandlers = createCoreIpcHandlers(root, core);
+      const activeInterviewStreams = new Map<string, AbortController>();
+      async function runTrackedInterviewStream<T>(
+        requestId: string | undefined,
+        task: (signal?: AbortSignal) => Promise<T>
+      ): Promise<T> {
+        const id = typeof requestId === "string" ? requestId.trim() : "";
+        if (!id) return task(undefined);
+        activeInterviewStreams.get(id)?.abort();
+        const controller = new AbortController();
+        activeInterviewStreams.set(id, controller);
+        try {
+          return await task(controller.signal);
+        } finally {
+          if (activeInterviewStreams.get(id) === controller) {
+            activeInterviewStreams.delete(id);
+          }
+        }
+      }
       const handlers: Record<string, (...params: any[]) => unknown | Promise<unknown>> = {
         ...coreHandlers,
         [IPC_CHANNELS.PERSONA_SAVE_CONFIG]: (patch) => {
@@ -170,11 +188,25 @@ export function myvibeDevApiPlugin(): Plugin {
         [IPC_CHANNELS.PRACTICE_GENERATE]: (payload) =>
           core.generatePracticeFromSources(root, payload),
         [IPC_CHANNELS.INTERVIEW_SUBMIT_TURN]: (payload) =>
-          core.submitInterviewTurn(root, payload),
+          runTrackedInterviewStream(payload?.requestId, (signal) =>
+            core.submitInterviewTurn(root, payload, undefined, signal)
+          ),
         [IPC_CHANNELS.INTERVIEW_EVALUATE]: (payload) =>
-          core.evaluateInterviewSession(root, payload),
+          runTrackedInterviewStream(payload?.requestId, (signal) =>
+            core.evaluateInterviewSession(root, payload, undefined, signal)
+          ),
         [IPC_CHANNELS.INTERVIEW_GENERATE_QUESTION]: (payload) =>
-          core.generateInterviewQuestion(root, payload),
+          runTrackedInterviewStream(payload?.requestId, (signal) =>
+            core.generateInterviewQuestion(root, payload, undefined, signal)
+          ),
+        [IPC_CHANNELS.INTERVIEW_CANCEL_STREAM]: (requestId: string) => {
+          const id = typeof requestId === "string" ? requestId.trim() : "";
+          const controller = id ? activeInterviewStreams.get(id) : undefined;
+          if (!controller) return { canceled: false };
+          activeInterviewStreams.delete(id);
+          controller.abort();
+          return { canceled: true };
+        },
         [IPC_CHANNELS.PERSONA_LIST_AGENT_RULES]: async (opts?: { forceRefresh?: boolean }) =>
           enrichAgentEntriesWithIcons(root, core.listAgentGlobalRuleFiles(root), {
             forceRefresh: opts?.forceRefresh

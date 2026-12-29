@@ -17,15 +17,68 @@ export interface InterviewIpcDeps {
   broadcastInterviewProgress: (progress: InterviewStreamProgress) => void;
 }
 
-/** 注册需要主进程流式广播 AI 面试进度的 IPC 通道 */
+/** 注册需要主进程流式广播 AI 面试进度的 IPC 通道，并支持按 requestId 主动中止流 */
 export function registerInterviewIpc(handleIpc: HandleIpcFn, deps: InterviewIpcDeps): void {
+  const activeStreams = new Map<string, AbortController>();
+
+  async function runTrackedStream<T>(
+    requestId: string | undefined,
+    task: (signal?: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    const id = typeof requestId === "string" ? requestId.trim() : "";
+    if (!id) return task(undefined);
+    const prev = activeStreams.get(id);
+    if (prev) {
+      activeStreams.delete(id);
+      prev.abort();
+    }
+    const controller = new AbortController();
+    activeStreams.set(id, controller);
+    try {
+      return await task(controller.signal);
+    } finally {
+      if (activeStreams.get(id) === controller) {
+        activeStreams.delete(id);
+      }
+    }
+  }
+
   handleIpc(IPC_CHANNELS.INTERVIEW_SUBMIT_TURN, (payload) =>
-    submitInterviewTurn(deps.root, payload, (progress) => deps.broadcastInterviewProgress(progress))
+    runTrackedStream(payload.requestId, (signal) =>
+      submitInterviewTurn(
+        deps.root,
+        payload,
+        (progress) => deps.broadcastInterviewProgress(progress),
+        signal
+      )
+    )
   );
   handleIpc(IPC_CHANNELS.INTERVIEW_EVALUATE, (payload) =>
-    evaluateInterviewSession(deps.root, payload, (progress) => deps.broadcastInterviewProgress(progress))
+    runTrackedStream(payload.requestId, (signal) =>
+      evaluateInterviewSession(
+        deps.root,
+        payload,
+        (progress) => deps.broadcastInterviewProgress(progress),
+        signal
+      )
+    )
   );
   handleIpc(IPC_CHANNELS.INTERVIEW_GENERATE_QUESTION, (payload) =>
-    generateInterviewQuestion(deps.root, payload, (progress) => deps.broadcastInterviewProgress(progress))
+    runTrackedStream(payload.requestId, (signal) =>
+      generateInterviewQuestion(
+        deps.root,
+        payload,
+        (progress) => deps.broadcastInterviewProgress(progress),
+        signal
+      )
+    )
   );
+  handleIpc(IPC_CHANNELS.INTERVIEW_CANCEL_STREAM, (requestId) => {
+    const id = typeof requestId === "string" ? requestId.trim() : "";
+    const controller = id ? activeStreams.get(id) : undefined;
+    if (!controller) return { canceled: false };
+    activeStreams.delete(id);
+    controller.abort();
+    return { canceled: true };
+  });
 }

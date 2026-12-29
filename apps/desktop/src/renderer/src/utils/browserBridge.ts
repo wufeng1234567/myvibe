@@ -212,6 +212,7 @@ export function ensureBrowserBridge(): void {
     exportInterviewPitfall: (payload) => postBridge(IPC_CHANNELS.INTERVIEW_EXPORT_PITFALL, payload),
     getInterviewSettings: () => postBridge(IPC_CHANNELS.INTERVIEW_GET_SETTINGS),
     saveInterviewSettings: (patch) => postBridge(IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS, patch),
+    cancelInterviewStream: (requestId) => postBridge(IPC_CHANNELS.INTERVIEW_CANCEL_STREAM, requestId),
     onInterviewStreamProgress: () => () => {},
 
     listQuizBanks: () => postBridge(IPC_CHANNELS.QUIZ_LIST),

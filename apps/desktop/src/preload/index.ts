@@ -368,6 +368,8 @@ const api = {
   saveInterviewSettings: (
     patch: Parameters<typeof invokeIpc<typeof IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS>>[1]
   ) => invokeIpc(IPC_CHANNELS.INTERVIEW_SAVE_SETTINGS, patch),
+  cancelInterviewStream: (requestId: string) =>
+    invokeIpc(IPC_CHANNELS.INTERVIEW_CANCEL_STREAM, requestId),
   onInterviewStreamProgress: (
     callback: (progress: InterviewStreamProgress) => void
   ): (() => void) => {
@@ -535,4 +537,6 @@ const api = {
 };
 
 contextBridge.exposeInMainWorld("myvibe", api);
-export type MyVibeBridge = typeof api;
+export type MyVibeBridge = Omit<typeof api, "cancelInterviewStream"> & {
+  cancelInterviewStream?: (typeof api)["cancelInterviewStream"];
+};

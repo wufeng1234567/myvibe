@@ -60,39 +60,92 @@
         </div>
 
         <div class="interview-stage-controls">
-          <div class="interview-toggle-group" role="group" aria-label="面试官模式">
-            <button
-              type="button"
-              class="interview-toggle-btn"
-              :class="{ active: settings.strictness === 'guided' }"
-              data-tip="小白带练：用大白话和类比一步步带你理清思路，不会也能答"
-              @click="setStrictness('guided')"
-            >
-              小白带练
-            </button>
-            <button
-              type="button"
-              class="interview-toggle-btn"
-              :class="{ active: settings.strictness === 'standard' }"
-              data-tip="标准模式：先简评你的思路，再针对性追问"
-              @click="setStrictness('standard')"
-            >
-              标准模式
-            </button>
-            <button
-              type="button"
-              class="interview-toggle-btn"
-              :class="{ active: settings.strictness === 'pressure' }"
-              data-tip="高压追问：反背诵模式，直击盲区与极端边界"
-              @click="setStrictness('pressure')"
-            >
-              高压追问
-            </button>
-          </div>
+          <span
+            class="interview-mode-pill"
+            :class="`is-mode-${settings.strictness}`"
+          >
+            {{ strictnessShortLabel }}
+          </span>
 
           <span class="interview-timer-pill" :class="{ 'is-tight': isTimerTight }">
             {{ formatTimerSeconds(elapsedSeconds) }}
           </span>
+
+          <div ref="settingsMenuRef" class="interview-menu-wrap">
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="{ 'is-active-btn': openPopover === 'settings' }"
+              :aria-expanded="openPopover === 'settings'"
+              @click="togglePopover('settings')"
+            >
+              面试设置 ▾
+            </button>
+            <div v-if="openPopover === 'settings'" class="interview-popover interview-settings-popover">
+              <div class="interview-pop-field">
+                <span class="interview-pop-label">面试官模式</span>
+                <div class="interview-toggle-group is-full" role="group" aria-label="面试官模式">
+                  <button
+                    type="button"
+                    class="interview-toggle-btn"
+                    :class="{ active: settings.strictness === 'guided' }"
+                    data-tip="用大白话与类比逐步引导思路"
+                    @click="setStrictness('guided')"
+                  >
+                    带练
+                  </button>
+                  <button
+                    type="button"
+                    class="interview-toggle-btn"
+                    :class="{ active: settings.strictness === 'standard' }"
+                    data-tip="简评思路后针对性追问"
+                    @click="setStrictness('standard')"
+                  >
+                    标准
+                  </button>
+                  <button
+                    type="button"
+                    class="interview-toggle-btn"
+                    :class="{ active: settings.strictness === 'pressure' }"
+                    data-tip="反背诵直击盲区与边界"
+                    @click="setStrictness('pressure')"
+                  >
+                    高压
+                  </button>
+                </div>
+              </div>
+
+              <div class="interview-pop-field">
+                <label class="interview-pop-label" for="interview-model-select">模型</label>
+                <select
+                  id="interview-model-select"
+                  :value="settings.defaultModel"
+                  class="interview-pop-select"
+                  :disabled="gatewayModels.length === 0"
+                  @change="setDefaultModel(($event.target as HTMLSelectElement).value)"
+                >
+                  <option v-if="gatewayModels.length === 0" value="" disabled>加载中...</option>
+                  <option v-for="m in gatewayModels" :key="m.id" :value="m.id">
+                    {{ m.displayName || m.id }}
+                  </option>
+                </select>
+              </div>
+
+              <div v-if="availableReasoningLevels.length > 0" class="interview-pop-field">
+                <label class="interview-pop-label" for="interview-effort-select">思考强度</label>
+                <select
+                  id="interview-effort-select"
+                  :value="settings.reasoningEffort"
+                  class="interview-pop-select"
+                  @change="setReasoningEffort(($event.target as HTMLSelectElement).value)"
+                >
+                  <option v-for="lv in availableReasoningLevels" :key="lv" :value="lv">
+                    {{ formatReasoningLevelLabel(lv) }}
+                  </option>
+                </select>
+              </div>
+            </div>
+          </div>
 
           <div class="interview-stage-actions">
             <button
@@ -107,7 +160,7 @@
               type="button"
               class="btn btn-sm"
               :disabled="submitting || evaluating"
-              @click="startFreshSession"
+              @click="onStartFreshSession"
             >
               新开一轮
             </button>
@@ -144,14 +197,83 @@
           <span class="interview-hint-meta">
             {{ roundSummaryText }}
           </span>
-          <button
-            type="button"
-            class="btn btn-sm"
-            data-tip="看不懂题目时先点这里：看大白话解释、术语翻译与口述步骤"
-            @click="referenceOpen = !referenceOpen"
-          >
-            {{ referenceOpen ? "收起速懂卡" : "小白速懂 / 提示" }}
-          </button>
+          <div class="interview-hint-bar-actions">
+            <div
+              v-if="(detail.sessions?.length ?? 0) > 1"
+              ref="historyMenuRef"
+              class="interview-menu-wrap"
+            >
+              <button
+                type="button"
+                class="btn btn-sm"
+                :class="{ 'is-active-btn': openPopover === 'history' }"
+                :aria-expanded="openPopover === 'history'"
+                :disabled="submitting || evaluating"
+                @click="togglePopover('history')"
+              >
+                历史会话 ({{ detail.sessions.length }}) ▾
+              </button>
+              <div v-if="openPopover === 'history'" class="interview-popover interview-history-popover detail-scroll">
+                <div
+                  v-for="(sess, idx) in detail.sessions"
+                  :key="sess.id"
+                  class="interview-history-row"
+                  :class="{ 'is-active': activeSession?.id === sess.id }"
+                >
+                  <button
+                    type="button"
+                    class="interview-history-main"
+                    @click="onSelectHistorySession(sess.id)"
+                  >
+                    <span class="interview-history-index">#{{ detail.sessions.length - idx }}</span>
+                    <span class="interview-history-sep">·</span>
+                    <span>{{ formatSessionDate(sess.startedAt || sess.updatedAt) }}</span>
+                    <span class="interview-history-sep">·</span>
+                    <span
+                      class="interview-history-score"
+                      :class="sess.evaluation ? 'is-scored' : 'is-ongoing'"
+                    >
+                      {{ sess.evaluation ? `${sess.evaluation.overallScore}分` : "进行中" }}
+                    </span>
+                  </button>
+                  <div v-if="confirmDeleteSessionId === sess.id" class="interview-history-confirm">
+                    <button
+                      type="button"
+                      class="interview-mini-btn"
+                      @click.stop="confirmDeleteSessionId = null"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      class="interview-mini-btn is-danger"
+                      @click.stop="onDeleteHistorySession(sess.id)"
+                    >
+                      删除
+                    </button>
+                  </div>
+                  <button
+                    v-else
+                    type="button"
+                    class="interview-history-del"
+                    aria-label="删除该次历史会话"
+                    data-tip="删除该次历史会话"
+                    @click.stop="confirmDeleteSessionId = sess.id"
+                  >
+                    <LineIcon name="trash" :size="12" />
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-tip="查看大白话解释、术语翻译与答题步骤"
+              @click="referenceOpen = !referenceOpen"
+            >
+              {{ referenceOpen ? "收起速懂卡" : "小白速懂 / 提示" }}
+            </button>
+          </div>
         </div>
 
         <div v-if="referenceOpen" class="interview-prompt-drawer detail-scroll">
@@ -298,34 +420,9 @@
             @keydown.ctrl.enter.prevent="submitAnswer"
           />
           <div class="interview-composer-row">
-            <div class="interview-composer-controls">
-              <select
-                :value="settings.defaultModel"
-                class="interview-composer-select"
-                aria-label="面试官模型"
-                data-tip="选择面试官大模型（已选配置自动持久化）"
-                :disabled="gatewayModels.length === 0"
-                @change="setDefaultModel(($event.target as HTMLSelectElement).value)"
-              >
-                <option v-if="gatewayModels.length === 0" value="" disabled>加载模型中...</option>
-                <option v-for="m in gatewayModels" :key="m.id" :value="m.id">
-                  {{ m.displayName || m.id }}
-                </option>
-              </select>
-
-              <select
-                v-if="availableReasoningLevels.length > 0"
-                :value="settings.reasoningEffort"
-                class="interview-composer-select is-effort"
-                aria-label="模型思考强度"
-                data-tip="调节大模型深度思考强度（关闭/低/高/最高等）"
-                @change="setReasoningEffort(($event.target as HTMLSelectElement).value)"
-              >
-                <option v-for="lv in availableReasoningLevels" :key="lv" :value="lv">
-                  思考：{{ formatReasoningLevelLabel(lv) }}
-                </option>
-              </select>
-            </div>
+            <span class="interview-composer-model" :title="activeModelLabel">
+              {{ activeModelLabel }}
+            </span>
             <div class="interview-composer-btns">
               <button
                 type="button"
@@ -336,12 +433,21 @@
                 {{ evaluating ? "评分中..." : "结束并评分" }}
               </button>
               <button
+                v-if="submitting || evaluating"
+                type="button"
+                class="btn btn-sm interview-stop-btn"
+                @click="cancelActiveStream"
+              >
+                停止生成
+              </button>
+              <button
+                v-else
                 type="button"
                 class="btn btn-primary btn-sm"
-                :disabled="submitting || evaluating || !draftAnswer.trim()"
+                :disabled="!draftAnswer.trim()"
                 @click="submitAnswer"
               >
-                {{ submitting ? "追问中..." : "发送回答" }}
+                发送回答
               </button>
             </div>
           </div>
@@ -368,7 +474,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getUiSessionState, patchUiSessionState } from "../utils/uiSessionStore.js";
 import { useScrollAnchor } from "../utils/useScrollAnchor.js";
 import PaneResizer from "./common/PaneResizer.vue";
@@ -441,6 +547,9 @@ const {
   elapsedSeconds,
   isTimerTight,
   selectQuestion,
+  selectSession,
+  deleteSessionById,
+  cancelActiveStream,
   startFreshSession,
   setStrictness,
   setDefaultModel,
@@ -456,6 +565,82 @@ const {
 );
 
 const confirmHeaderDeleteId = ref<string | null>(null);
+const openPopover = ref<"settings" | "history" | null>(null);
+const confirmDeleteSessionId = ref<string | null>(null);
+const settingsMenuRef = ref<HTMLElement | null>(null);
+const historyMenuRef = ref<HTMLElement | null>(null);
+
+const strictnessShortLabel = computed(() => {
+  if (settings.value.strictness === "guided") return "带练";
+  if (settings.value.strictness === "standard") return "标准";
+  return "高压";
+});
+
+const activeModelLabel = computed(() => {
+  const id = settings.value.defaultModel;
+  const matched = gatewayModels.value.find((m) => m.id === id);
+  const name = matched?.displayName || id || "";
+  if (!name) return "";
+  if (availableReasoningLevels.value.length > 0 && settings.value.reasoningEffort) {
+    return `${name} · ${formatReasoningLevelLabel(settings.value.reasoningEffort)}`;
+  }
+  return name;
+});
+
+function formatSessionDate(iso?: string): string {
+  if (!iso) return "--/--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--/--";
+  return `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function togglePopover(target: "settings" | "history"): void {
+  openPopover.value = openPopover.value === target ? null : target;
+  confirmDeleteSessionId.value = null;
+}
+
+function closePopovers(): void {
+  openPopover.value = null;
+  confirmDeleteSessionId.value = null;
+}
+
+function onSelectHistorySession(sessionId: string): void {
+  selectSession(sessionId);
+  closePopovers();
+}
+
+async function onDeleteHistorySession(sessionId: string): Promise<void> {
+  confirmDeleteSessionId.value = null;
+  await deleteSessionById(sessionId);
+  if ((detail.value?.sessions?.length ?? 0) <= 1) closePopovers();
+}
+
+function onStartFreshSession(): void {
+  closePopovers();
+  startFreshSession();
+}
+
+function onDocPointerDown(event: PointerEvent): void {
+  if (!openPopover.value) return;
+  const target = event.target as Node | null;
+  if (!target) return;
+  if (settingsMenuRef.value?.contains(target) || historyMenuRef.value?.contains(target)) return;
+  closePopovers();
+}
+
+function onDocKeyDown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && openPopover.value) closePopovers();
+}
+
+onMounted(() => {
+  document.addEventListener("pointerdown", onDocPointerDown);
+  document.addEventListener("keydown", onDocKeyDown);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onDocPointerDown);
+  document.removeEventListener("keydown", onDocKeyDown);
+});
 
 function onConfirmHeaderDelete(id: string): void {
   confirmHeaderDeleteId.value = null;
@@ -501,6 +686,7 @@ watch(
 watch(selectedId, (nextId, prevId) => {
   if (prevId && nextId !== prevId) referenceOpen.value = false;
   confirmHeaderDeleteId.value = null;
+  closePopovers();
 });
 
 watch(

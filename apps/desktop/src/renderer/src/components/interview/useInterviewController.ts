@@ -19,11 +19,7 @@ import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionSto
 import { getCachedGatewayCatalog, warmGatewayCatalog } from "../../utils/workbenchSwrStore.js";
 import { buildInterviewTopicOptions, matchesInterviewTopic } from "./interviewTopicGroups.js";
 
-const DIFFICULTY_ORDER: Record<InterviewDifficulty, number> = {
-  easy: 0,
-  medium: 1,
-  hard: 2
-};
+const DIFFICULTY_ORDER: Record<InterviewDifficulty, number> = { easy: 0, medium: 1, hard: 2 };
 const INTERVIEW_CATEGORY_VALUES: readonly InterviewCategory[] = [
   "engineering_boundary", "ai_engineering", "fullstack_core",
   "observability_security", "data_collection", "nestjs", "algo_handwrite", "system_design"
@@ -41,6 +37,12 @@ function isFlashModelEntry(m: GatewayModelInfo): boolean {
   return /flash|\blite\b|\bmini\b/.test(hay);
 }
 
+function isAbortError(err: unknown): boolean {
+  if (err instanceof Error && err.name === "AbortError") return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /AbortError|已取消当前生成/i.test(msg);
+}
+
 interface QuestionStreamState {
   requestId: string;
   kind: "reply" | "evaluate";
@@ -48,6 +50,8 @@ interface QuestionStreamState {
   content: string;
   reasoning: string;
   optimisticSession?: InterviewSession;
+  prevSession?: InterviewSession | null;
+  draftAnswer?: string;
 }
 
 export function useInterviewController(
@@ -156,6 +160,7 @@ export function useInterviewController(
   let resumeTimerOnActivate = false;
   let unsubscribeStream: (() => void) | null = null;
   let reqSeq = 0;
+  const canceledRequestIds = new Set<string>();
   let pendingElapsedRestore: { id: string; seconds: number } | null =
     savedSelectedId && savedElapsed > 0 ? { id: savedSelectedId, seconds: savedElapsed } : null;
   let pendingReportRestoreId: string | null =
@@ -167,7 +172,6 @@ export function useInterviewController(
   }
 
   const tagOptions = computed(() => buildInterviewTopicOptions(questions.value));
-
   const activeFilterCount = computed(
     () =>
       (category.value !== "all" ? 1 : 0) +
@@ -177,12 +181,9 @@ export function useInterviewController(
   );
 
   function toggleTag(tag: string): void {
-    const idx = selectedTags.value.indexOf(tag);
-    if (idx >= 0) {
-      selectedTags.value = selectedTags.value.filter((t) => t !== tag);
-    } else {
-      selectedTags.value = [...selectedTags.value, tag];
-    }
+    selectedTags.value = selectedTags.value.includes(tag)
+      ? selectedTags.value.filter((t) => t !== tag)
+      : [...selectedTags.value, tag];
   }
 
   function resetFilters(): void {
@@ -201,16 +202,10 @@ export function useInterviewController(
         if (difficulty.value !== "all" && item.difficulty !== difficulty.value) return false;
         if (statusFilter.value !== "all" && item.status !== statusFilter.value) return false;
         if (activeTags.length > 0 && !activeTags.some((t) => matchesInterviewTopic(item.tags, t))) return false;
-        if (q) {
-          const hay = `${item.title} ${item.targetAbility} ${item.tags.join(" ")}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
+        if (q && !`${item.title} ${item.targetAbility} ${item.tags.join(" ")}`.toLowerCase().includes(q)) return false;
         return true;
       })
-      .sort(
-        (a, b) =>
-          (DIFFICULTY_ORDER[a.difficulty] ?? 1) - (DIFFICULTY_ORDER[b.difficulty] ?? 1)
-      );
+      .sort((a, b) => (DIFFICULTY_ORDER[a.difficulty] ?? 1) - (DIFFICULTY_ORDER[b.difficulty] ?? 1));
   });
 
   const isTimerTight = computed(() => elapsedSeconds.value >= (settings.value.timerMinutes || 3) * 60);
@@ -353,6 +348,62 @@ export function useInterviewController(
     startTimer();
   }
 
+  function selectSession(sessionId: string): void {
+    if (submitting.value || evaluating.value) return;
+    const target = detail.value?.sessions.find((s) => s.id === sessionId);
+    if (!target) return;
+    stopTimer(false);
+    activeSession.value = target;
+    elapsedSeconds.value = target.elapsedSeconds || 0;
+    persistElapsedSeconds();
+    if (!target.evaluation) reportOpen.value = false;
+  }
+
+  async function deleteSessionById(sessionId: string): Promise<void> {
+    if (!sessionId || submitting.value || evaluating.value) return;
+    const qId = detail.value?.question.id || selectedId.value;
+    try {
+      const res = await window.myvibe.deleteInterviewSession(sessionId);
+      if (!res?.deleted) {
+        notify("未找到可删除的历史会话", true);
+        return;
+      }
+      await refreshList(true);
+      if (qId && selectedId.value === qId) {
+        const refreshed = await window.myvibe.getInterviewDetail(qId);
+        if (selectedId.value === qId) {
+          detail.value = refreshed;
+          if (activeSession.value?.id === sessionId) {
+            const fallback = refreshed?.sessions[0] ?? null;
+            activeSession.value = fallback;
+            stopTimer(false);
+            elapsedSeconds.value = fallback?.elapsedSeconds || 0;
+            persistElapsedSeconds();
+            if (!fallback?.evaluation) reportOpen.value = false;
+          }
+        }
+      }
+      notify("已删除历史会话");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), true);
+    }
+  }
+
+  function cancelActiveStream(): void {
+    const stream = activeStream.value;
+    const qId = selectedId.value;
+    if (!stream || !qId) return;
+    const reqId = stream.requestId;
+    canceledRequestIds.add(reqId);
+    delete questionStreams.value[qId];
+    if (stream.kind === "reply") {
+      activeSession.value = stream.prevSession ?? null;
+      if (!draftAnswer.value.trim() && stream.draftAnswer) draftAnswer.value = stream.draftAnswer;
+    }
+    void window.myvibe.cancelInterviewStream?.(reqId)?.catch(() => {});
+    notify("已停止生成");
+  }
+
   async function updateSettings(patch: Partial<InterviewSettings>): Promise<void> {
     const next = { ...settings.value, ...patch };
     settings.value = next;
@@ -452,7 +503,9 @@ export function useInterviewController(
       phase: "thinking",
       content: "",
       reasoning: "",
-      optimisticSession
+      optimisticSession,
+      prevSession,
+      draftAnswer: answer
     };
 
     // 会话 ID 必须基于快照，避免把乐观临时 ID 误传为后端 sessionId
@@ -470,22 +523,23 @@ export function useInterviewController(
         elapsedSeconds: elapsedSeconds.value,
         requestId: reqId
       });
+      if (canceledRequestIds.has(reqId)) return;
       await refreshList(true);
       if (selectedId.value === questionId) {
         activeSession.value = res.session;
         const refreshed = await window.myvibe.getInterviewDetail(questionId);
-        if (selectedId.value === questionId && refreshed) {
-          detail.value = refreshed;
-        }
+        if (selectedId.value === questionId && refreshed) detail.value = refreshed;
       }
     } catch (err) {
-      // 仅当用户仍停留在原题时恢复视图与输入框，避免误改其他题目的编辑区
-      if (selectedId.value === questionId) {
+      const wasCanceled = canceledRequestIds.has(reqId) || isAbortError(err);
+      // 仅当用户仍停留在原题且未恢复时回滚视图与输入框，避免误改其他题目的编辑区
+      if (selectedId.value === questionId && activeSession.value === optimisticSession) {
         activeSession.value = prevSession;
         if (!draftAnswer.value.trim()) draftAnswer.value = answer;
       }
-      notify(err instanceof Error ? err.message : String(err), true);
+      if (!wasCanceled) notify(err instanceof Error ? err.message : String(err), true);
     } finally {
+      canceledRequestIds.delete(reqId);
       if (questionStreams.value[questionId]?.requestId === reqId) {
         delete questionStreams.value[questionId];
       }
@@ -516,21 +570,22 @@ export function useInterviewController(
         elapsedSeconds: elapsedSeconds.value,
         requestId: reqId
       });
+      if (canceledRequestIds.has(reqId)) return;
       await refreshList(true);
       if (selectedId.value === questionId) {
         activeSession.value = res.session;
         reportOpen.value = true;
         const refreshed = await window.myvibe.getInterviewDetail(questionId);
-        if (selectedId.value === questionId && refreshed) {
-          detail.value = refreshed;
-        }
+        if (selectedId.value === questionId && refreshed) detail.value = refreshed;
         notify(`评估完成：${res.evaluation.overallScore} 分`);
       } else {
         notify(`「${questionTitle || "上一题"}」评估完成：${res.evaluation.overallScore} 分`);
       }
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err), true);
+      const wasCanceled = canceledRequestIds.has(reqId) || isAbortError(err);
+      if (!wasCanceled) notify(err instanceof Error ? err.message : String(err), true);
     } finally {
+      canceledRequestIds.delete(reqId);
       if (questionStreams.value[questionId]?.requestId === reqId) {
         delete questionStreams.value[questionId];
       }
@@ -587,7 +642,9 @@ export function useInterviewController(
       }
       questions.value = questions.value.filter((q) => q.id !== id);
       if (questionStreams.value[id]) {
+        const activeReqId = questionStreams.value[id].requestId;
         delete questionStreams.value[id];
+        void window.myvibe.cancelInterviewStream?.(activeReqId).catch(() => {});
       }
       if (selectedId.value === id) {
         stopTimer();
@@ -692,49 +749,13 @@ export function useInterviewController(
   });
 
   return {
-    questions,
-    filteredQuestions,
-    listLoading,
-    detailLoading,
-    selectedId,
-    detail,
-    activeSession,
-    category,
-    difficulty,
-    statusFilter,
-    selectedTags,
-    tagOptions,
-    activeFilterCount,
-    query,
-    toggleTag,
-    resetFilters,
-    listCollapsed,
-    settings,
-    gatewayModels,
-    availableReasoningLevels,
-    draftAnswer,
-    submitting,
-    evaluating,
-    exporting,
-    generating,
-    reportOpen,
-    generateModalOpen,
-    streamContent,
-    streamReasoning,
-    streamPhase,
-    streamKind,
-    elapsedSeconds,
-    timerRunning,
-    isTimerTight,
-    selectQuestion,
-    startFreshSession,
-    setStrictness,
-    setDefaultModel,
-    setReasoningEffort,
-    submitAnswer,
-    evaluateCurrentSession,
-    handleGenerateQuestion,
-    deleteCustomQuestion,
-    exportCurrentPitfall
+    questions, filteredQuestions, listLoading, detailLoading, selectedId, detail, activeSession,
+    category, difficulty, statusFilter, selectedTags, tagOptions, activeFilterCount, query,
+    toggleTag, resetFilters, listCollapsed, settings, gatewayModels, availableReasoningLevels,
+    draftAnswer, submitting, evaluating, exporting, generating, reportOpen, generateModalOpen,
+    streamContent, streamReasoning, streamPhase, streamKind, elapsedSeconds, timerRunning, isTimerTight,
+    selectQuestion, selectSession, deleteSessionById, cancelActiveStream, startFreshSession,
+    setStrictness, setDefaultModel, setReasoningEffort,
+    submitAnswer, evaluateCurrentSession, handleGenerateQuestion, deleteCustomQuestion, exportCurrentPitfall
   };
 }
