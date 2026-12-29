@@ -23,6 +23,7 @@ import {
   updateQuizBankMeta,
   updateQuizQuestion
 } from "../src/index.js";
+import { materializeQuizImages } from "../src/quiz/quizStore.js";
 
 const tempDirs: string[] = [];
 
@@ -359,5 +360,142 @@ describe("quiz ops: deleteQuizQuestion / exportQuizBankJson / allowMissingAnswer
     const ok = clearQuizWrongBook(root, { bankId: "valid-bank", questionId: " v1 " });
     assert.equal(ok.cleared, 1);
     assert.equal(ok.remaining, 0);
+  });
+});
+
+describe("quiz ops: savedNormalRound purge & image guards", () => {
+  it("purges deleted questionId from savedNormalRound and touchedIds", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "saved-round-bank",
+      name: "错题专练暂存清理测试",
+      questions: [
+        { id: "n1", type: "single", stem: "题1", options: ["A. 1", "B. 2"], answer: "A" },
+        { id: "n2", type: "single", stem: "题2", options: ["A. 1", "B. 2"], answer: "B" },
+        { id: "n3", type: "short", stem: "主观题", answer: ["参考"] }
+      ]
+    });
+    saveQuizSessionSnapshot(root, {
+      bankId: "saved-round-bank",
+      questionIds: ["n1", "n2"],
+      optionKeys: { n1: ["A", "B"], n2: ["A", "B"] },
+      answers: { n1: ["A"], n2: ["B"] },
+      fillAnswers: { "n2#0": "x" },
+      outcomes: {},
+      shortSubmittedIds: ["n2"],
+      cursor: 1,
+      seed: 2,
+      mode: "ordered",
+      updatedAt: "",
+      wrongOnly: true,
+      touchedIds: ["n2", "n1"],
+      savedNormalRound: {
+        bankId: "saved-round-bank",
+        queue: ["n1", "n2", "n3"],
+        optionKeys: { n1: ["A", "B"], n2: ["A", "B"], n3: [] },
+        cursor: 2,
+        answers: { n1: ["A"], n2: ["B"], n3: [] },
+        fillAnswers: { "n1#0": "a", "n2#0": "x", "n2#1": "y", "n3#0": "z" },
+        outcomes: {},
+        shortSubmittedIds: ["n2", "n3"],
+        roundSeed: 7
+      }
+    });
+
+    const del = deleteQuizQuestion(root, { bankId: "saved-round-bank", questionId: "n2" });
+    assert.equal(del.deleted, true);
+    assert.equal(del.questionCount, 2);
+
+    const snap = getQuizSessionSnapshot(root, "saved-round-bank")!;
+    assert.deepEqual(snap.questionIds, ["n1"]);
+    assert.deepEqual(snap.touchedIds, ["n1"]);
+    assert.ok(snap.savedNormalRound);
+    const saved = snap.savedNormalRound!;
+    assert.deepEqual(saved.queue, ["n1", "n3"]);
+    assert.equal(saved.optionKeys.n2, undefined);
+    assert.equal(saved.answers.n2, undefined);
+    assert.equal(saved.outcomes.n2, undefined);
+    assert.equal(saved.fillAnswers["n2#0"], undefined);
+    assert.equal(saved.fillAnswers["n2#1"], undefined);
+    assert.equal(saved.fillAnswers["n1#0"], "a");
+    assert.equal(saved.fillAnswers["n3#0"], "z");
+    assert.deepEqual(saved.shortSubmittedIds, ["n3"]);
+    assert.equal(saved.cursor, 1);
+    assert.equal(saved.roundSeed, 7);
+  });
+
+  it("sets savedNormalRound to null when its queue only contained the deleted question", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "saved-empty-bank",
+      name: "暂存轮次清空测试",
+      questions: [
+        { id: "a1", type: "single", stem: "题1", options: ["A. 1", "B. 2"], answer: "A" },
+        { id: "a2", type: "single", stem: "题2", options: ["A. 1", "B. 2"], answer: "B" }
+      ]
+    });
+    saveQuizSessionSnapshot(root, {
+      bankId: "saved-empty-bank",
+      questionIds: ["a1", "a2"],
+      optionKeys: { a1: ["A", "B"], a2: ["A", "B"] },
+      answers: {},
+      fillAnswers: {},
+      outcomes: {},
+      cursor: 1,
+      seed: 1,
+      mode: "ordered",
+      updatedAt: "",
+      wrongOnly: true,
+      touchedIds: ["a2"],
+      savedNormalRound: {
+        bankId: "saved-empty-bank",
+        queue: ["a2"],
+        optionKeys: { a2: ["A", "B"] },
+        cursor: 0,
+        answers: { a2: ["B"] },
+        fillAnswers: { "a2#0": "x" },
+        outcomes: {},
+        shortSubmittedIds: ["a2"],
+        roundSeed: 3
+      }
+    });
+
+    deleteQuizQuestion(root, { bankId: "saved-empty-bank", questionId: "a2" });
+    const snap = getQuizSessionSnapshot(root, "saved-empty-bank")!;
+    assert.deepEqual(snap.questionIds, ["a1"]);
+    assert.deepEqual(snap.touchedIds, []);
+    assert.equal(snap.savedNormalRound, null);
+  });
+
+  it("rejects missing asset paths and oversized base64 data URLs in materializeQuizImages", () => {
+    const root = makeRoot();
+    const missingRel = `assets/img-guard-bank/${"c".repeat(24)}.png`;
+    const res = importQuizBank(root, {
+      id: "img-guard-bank",
+      name: "图片校验测试",
+      questions: [
+        { id: "g1", type: "single", stem: "缺图题", options: ["A. 1", "B. 2"], answer: "A", images: [missingRel] }
+      ]
+    });
+    assert.equal(res.imported, 1);
+    assert.deepEqual(getQuizBankDetail(root, "img-guard-bank")!.questions[0].images, []);
+    assert.ok(res.issues.some((i) => i.message.includes(`图片文件缺失：${missingRel}`)));
+
+    // 磁盘上真实存在的规范资源名照常保留
+    const assetDir = path.join(getQuizDir(root), "assets", "img-guard-bank");
+    const existingRel = `assets/img-guard-bank/${"b".repeat(24)}.png`;
+    fs.mkdirSync(assetDir, { recursive: true });
+    fs.writeFileSync(path.join(assetDir, `${"b".repeat(24)}.png`), TINY_PNG);
+    const keepIssues: string[] = [];
+    assert.deepEqual(materializeQuizImages(root, "img-guard-bank", [existingRel], keepIssues), [existingRel]);
+    assert.equal(keepIssues.length, 0);
+
+    // 超过 20 MB 的 base64 data URL 必须在解码前被拒绝，避免无谓的大内存分配
+    const oversizedB64 = "A".repeat(Math.ceil((20 * 1024 * 1024 * 4) / 3) + 64);
+    const bigIssues: string[] = [];
+    const big = materializeQuizImages(root, "img-guard-bank", [`data:image/png;base64,${oversizedB64}`], bigIssues);
+    assert.deepEqual(big, []);
+    assert.equal(bigIssues.length, 1);
+    assert.ok(bigIssues[0].includes("图片无法读取或被拒绝"));
   });
 });

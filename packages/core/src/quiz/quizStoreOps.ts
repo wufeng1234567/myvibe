@@ -137,13 +137,15 @@ function getExplicitOptionFlags(raw: unknown): Map<string, { hasImage: boolean; 
   } else if (raw && typeof raw === "object") {
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
       const obj = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
-      const text = typeof v === "string" ? v : obj ? obj.text : "";
-      if (typeof text !== "string") continue;
-      // normalizeQuizOptions currently ignores image on record-object entries, so avoid clearing it here.
+      const text = cleanQuizText(
+        typeof v === "string" ? v : obj ? obj.text ?? obj.label ?? obj.content ?? obj.value ?? "" : ""
+      );
+      if (!text) continue;
+      const hasImage = Boolean(obj && hasDefinedOwn(obj, "image"));
       const hasExplain = Boolean(
         obj && (hasDefinedOwn(obj, "explain") || hasDefinedOwn(obj, "explanation") || hasDefinedOwn(obj, "note"))
       );
-      record(k, text, false, hasExplain);
+      record(k, text, hasImage, hasExplain);
     }
   }
   return flags;
@@ -461,9 +463,12 @@ export function deleteQuizQuestion(
     if (nextIds.length === 0) {
       clearQuizSessionSnapshot(root, bankId);
     } else {
-      const nextOpt = { ...snap.optionKeys }; delete nextOpt[questionId];
-      const nextAns = { ...snap.answers }; delete nextAns[questionId];
-      const nextOut = { ...snap.outcomes }; delete nextOut[questionId];
+      const nextOpt = { ...snap.optionKeys };
+      delete nextOpt[questionId];
+      const nextAns = { ...snap.answers };
+      delete nextAns[questionId];
+      const nextOut = { ...snap.outcomes };
+      delete nextOut[questionId];
       const nextFill: Record<string, string> = {};
       for (const [k, v] of Object.entries(snap.fillAnswers)) {
         if (k === questionId || k.startsWith(`${questionId}#`)) continue;
@@ -471,6 +476,40 @@ export function deleteQuizQuestion(
       }
       const nextShort = Array.isArray(snap.shortSubmittedIds)
         ? snap.shortSubmittedIds.filter((id) => id !== questionId)
+        : undefined;
+      // 错题专练前的正常轮次暂存同样要摘掉被删题，避免退出专练后恢复出幽灵题
+      let nextSaved = snap.savedNormalRound ?? null;
+      if (nextSaved) {
+        const saved = nextSaved;
+        const queue = saved.queue.filter((id) => id !== questionId);
+        if (queue.length === 0) {
+          nextSaved = null;
+        } else {
+          const savedOpt = { ...saved.optionKeys };
+          delete savedOpt[questionId];
+          const savedAns = { ...saved.answers };
+          delete savedAns[questionId];
+          const savedOut = { ...saved.outcomes };
+          delete savedOut[questionId];
+          const savedFill: Record<string, string> = {};
+          for (const [k, v] of Object.entries(saved.fillAnswers)) {
+            if (k === questionId || k.startsWith(`${questionId}#`)) continue;
+            savedFill[k] = v;
+          }
+          nextSaved = {
+            ...saved,
+            queue,
+            optionKeys: savedOpt,
+            answers: savedAns,
+            outcomes: savedOut,
+            fillAnswers: savedFill,
+            shortSubmittedIds: (saved.shortSubmittedIds ?? []).filter((id) => id !== questionId),
+            cursor: Math.max(0, Math.min(saved.cursor, queue.length - 1))
+          };
+        }
+      }
+      const nextTouched = Array.isArray(snap.touchedIds)
+        ? snap.touchedIds.filter((id) => id !== questionId)
         : undefined;
       saveQuizSessionSnapshot(root, {
         ...snap,
@@ -480,6 +519,8 @@ export function deleteQuizQuestion(
         fillAnswers: nextFill,
         outcomes: nextOut,
         ...(nextShort ? { shortSubmittedIds: nextShort } : {}),
+        ...(snap.savedNormalRound !== undefined ? { savedNormalRound: nextSaved } : {}),
+        ...(nextTouched ? { touchedIds: nextTouched } : {}),
         cursor: Math.max(0, Math.min(snap.cursor, nextIds.length - 1))
       });
     }

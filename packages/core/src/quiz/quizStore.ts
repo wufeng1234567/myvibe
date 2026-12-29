@@ -214,14 +214,21 @@ export function sniffQuizImageExt(buf: Buffer): { ext: string; mimeType: string 
   return null;
 }
 
+const MAX_QUIZ_IMAGE_BYTES = 20 * 1024 * 1024;
+
 function readImageSpec(spec: string): Buffer | null {
   const s = spec.trim();
   if (!s) return null;
   if (s.startsWith("data:")) {
     const m = s.match(/^data:[^;,]+;base64,(.+)$/s);
     if (!m) return null;
+    const b64 = m[1].replace(/\s+/g, "");
+    // 先按 base64 长度拒绝超大数据 URL，避免解码时分配超大缓冲
+    if (b64.length > Math.ceil((MAX_QUIZ_IMAGE_BYTES * 4) / 3) + 16) return null;
     try {
-      return Buffer.from(m[1].replace(/\s+/g, ""), "base64");
+      const buf = Buffer.from(b64, "base64");
+      if (buf.length > MAX_QUIZ_IMAGE_BYTES) return null;
+      return buf;
     } catch {
       return null;
     }
@@ -230,7 +237,7 @@ function readImageSpec(spec: string): Buffer | null {
   try {
     if (!fs.existsSync(s)) return null;
     const st = fs.statSync(s);
-    if (!st.isFile() || st.size <= 0 || st.size > 20 * 1024 * 1024) return null;
+    if (!st.isFile() || st.size <= 0 || st.size > MAX_QUIZ_IMAGE_BYTES) return null;
     return fs.readFileSync(s);
   } catch {
     return null;
@@ -250,6 +257,11 @@ export function materializeQuizImages(
       // 只认 MyVibe 自己写出的 `<24位sha>.<ext>` 规范名，拒绝目录内二次穿越
       const rest = spec.slice(`assets/${bankId}/`.length);
       if (/^[a-f0-9]{24}\.(png|jpg|gif|webp)$/.test(rest)) {
+        // 磁盘上已缺失的死路径不能继续写进题库
+        if (!fs.existsSync(path.join(assetDir, rest))) {
+          issues.push(`图片文件缺失：${spec}`);
+          continue;
+        }
         out.push(spec);
         continue;
       }

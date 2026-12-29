@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   CANONICAL_JUDGE_OPTIONS,
+  extractQuizAnswerFromStem,
   gradeQuizResponse,
   normalizeQuizAnswers,
   normalizeQuizOptions,
@@ -111,8 +112,19 @@ describe("quizNormalize splitQuizOptionLine brace and sequence guards", () => {
     ]);
     assert.deepEqual(splitQuizOptionLine("A. 0.2   B. 0.4   C. 0.6"), ["A. 0.2", "B. 0.4", "C. 0.6"]);
     assert.deepEqual(splitQuizOptionLine("A. 甲  B. 乙"), ["A. 甲", "B. 乙"]);
-    assert.deepEqual(splitQuizOptionLine("A. 甲  C. 丙  D. 丁"), ["A. 甲  C. 丙  D. 丁"]);
+    assert.deepEqual(splitQuizOptionLine("A. 甲 C. 丙"), ["A. 甲 C. 丙"]);
     assert.deepEqual(splitQuizOptionLine("正文 A. 甲  B. 乙"), ["正文 A. 甲  B. 乙"]);
+  });
+
+  it("splits skipped ascending option letters only on wide (>=2 spaces / tab) gaps", () => {
+    assert.deepEqual(splitQuizOptionLine("A. foo   C. bar"), ["A. foo", "C. bar"]);
+    assert.deepEqual(splitQuizOptionLine("A. foo  C. bar"), ["A. foo", "C. bar"]);
+    assert.deepEqual(splitQuizOptionLine("A. foo\tC. bar"), ["A. foo", "C. bar"]);
+    assert.deepEqual(splitQuizOptionLine("A. 甲  C. 丙  D. 丁"), ["A. 甲", "C. 丙", "D. 丁"]);
+    // 单空格跳号 / 逆序 / 重复字母仍不拆，避免误伤正文
+    assert.deepEqual(splitQuizOptionLine("A. foo C. bar"), ["A. foo C. bar"]);
+    assert.deepEqual(splitQuizOptionLine("A. foo  A. bar"), ["A. foo  A. bar"]);
+    assert.deepEqual(splitQuizOptionLine("B. foo  A. bar"), ["B. foo  A. bar"]);
   });
 });
 
@@ -181,5 +193,99 @@ describe("quizNormalize option.explain", () => {
     assert.deepEqual(judge.options, CANONICAL_JUDGE_OPTIONS);
     assert.equal("explain" in judge.options[0], false);
     assert.equal("explain" in judge.options[1], false);
+  });
+});
+
+describe("quizNormalize record-map options", () => {
+  it("reads text from label/content/value aliases and preserves image and explain", () => {
+    const opts = normalizeQuizOptions({
+      A: { label: "甲", image: " assets/img/a.png ", explain: " 解析A " },
+      B: { content: "乙", image: "   " },
+      C: { value: "丙" },
+      D: { text: "丁", image: "assets/img/d.png" },
+      E: "戊"
+    });
+    assert.deepEqual(opts, [
+      { key: "A", text: "甲", image: "assets/img/a.png", explain: "解析A" },
+      { key: "B", text: "乙" },
+      { key: "C", text: "丙" },
+      { key: "D", text: "丁", image: "assets/img/d.png" },
+      { key: "E", text: "戊" }
+    ]);
+  });
+});
+
+describe("quizNormalize stem answer extraction guard", () => {
+  it("keeps stems ending with technical acronyms intact when answer is omitted", () => {
+    const json = normalizeQuizQuestionDraft(
+      {
+        type: "single",
+        stem: "下列哪种是常见的数据交换格式 (JSON)",
+        options: ["A. JSON", "B. XML"]
+      },
+      0,
+      { allowMissingAnswer: true }
+    );
+    assert.ok(json.question);
+    assert.equal(json.question.stem, "下列哪种是常见的数据交换格式 (JSON)");
+    assert.equal(json.question.type, "single");
+    assert.deepEqual(json.question.answer, []);
+
+    const cpu = normalizeQuizQuestionDraft(
+      { type: "fill", stem: "计算机的核心部件是 (CPU)" },
+      0,
+      { allowMissingAnswer: true }
+    );
+    assert.ok(cpu.question);
+    assert.equal(cpu.question.stem, "计算机的核心部件是 (CPU)");
+    assert.equal(cpu.question.type, "fill");
+    assert.deepEqual(cpu.question.answer, []);
+
+    const http = normalizeQuizQuestionDraft(
+      {
+        type: "single",
+        stem: "网页传输常用的应用层协议是 (HTTP)",
+        options: ["A. FTP", "B. HTTP"]
+      },
+      0,
+      { allowMissingAnswer: true }
+    );
+    assert.ok(http.question);
+    assert.equal(http.question.stem, "网页传输常用的应用层协议是 (HTTP)");
+    assert.deepEqual(http.question.answer, []);
+
+    // 无选项填空题里的单字母 (T) 也不能被当成答案
+    const singleLetterFill = normalizeQuizQuestionDraft(
+      { type: "fill", stem: "符号标记是 (T)" },
+      0,
+      { allowMissingAnswer: true }
+    );
+    assert.ok(singleLetterFill.question);
+    assert.equal(singleLetterFill.question.stem, "符号标记是 (T)");
+    assert.deepEqual(singleLetterFill.question.answer, []);
+
+    // 向后兼容：不传选项键时重复字母缩写依然被拒绝
+    assert.deepEqual(extractQuizAnswerFromStem("协议是 (HTTP)"), { stem: "协议是 (HTTP)", tokens: [] });
+  });
+
+  it("extracts valid multi-choice and judge bracket answers", () => {
+    const ab = normalizeQuizQuestionDraft(
+      {
+        type: "single",
+        stem: "下列说法正确的是 (AB)",
+        options: ["A. 甲", "B. 乙", "C. 丙", "D. 丁"]
+      },
+      0
+    );
+    assert.ok(ab.question);
+    assert.equal(ab.question.stem, "下列说法正确的是 （ ）");
+    assert.equal(ab.question.type, "multiple");
+    assert.deepEqual(ab.question.answer, ["A", "B"]);
+
+    // 无选项的判断题仍允许 (T) / (F)
+    const judge = normalizeQuizQuestionDraft({ type: "judge", stem: "地球是圆的 (T)" }, 0);
+    assert.ok(judge.question);
+    assert.equal(judge.question.stem, "地球是圆的 （ ）");
+    assert.deepEqual(judge.question.answer, ["T"]);
   });
 });

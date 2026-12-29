@@ -66,7 +66,7 @@ export function splitQuizOptionLine(line: string): string[] {
   const first = trimmed.match(LEADING_OPT_MARKER_RE);
   if (!first) return [trimmed];
 
-  let nextCode = first[1].toUpperCase().charCodeAt(0) + 1;
+  let lastCode = first[1].toUpperCase().charCodeAt(0);
   const cuts: number[] = [];
   let brace = 0;
   let paren = 0;
@@ -85,9 +85,13 @@ export function splitQuizOptionLine(line: string): string[] {
       while (j < trimmed.length && /\s/.test(trimmed[j])) j += 1;
       if (j < trimmed.length) {
         const m = trimmed.slice(j).match(INLINE_OPT_MARKER_RE);
-        if (m && m[1].toUpperCase().charCodeAt(0) === nextCode && nextCode <= 90) {
+        const code = m ? m[1].toUpperCase().charCodeAt(0) : 0;
+        const gap = trimmed.slice(i, j);
+        const wideGap = gap.length >= 2 || gap.includes("\t");
+        // 允许严格递增的跳号选项（如 "A. foo   C. bar"），跳号须有两空格 / tab 宽间隔以防误拆正文
+        if (m && code > lastCode && code <= 90 && (code === lastCode + 1 || wideGap)) {
           cuts.push(j);
-          nextCode += 1;
+          lastCode = code;
         }
       }
       i = Math.max(i, j - 1);
@@ -173,12 +177,22 @@ export function normalizeQuizOptions(raw: unknown): QuizOption[] {
   } else if (raw && typeof raw === "object") {
     for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
       const obj = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
-      const text = typeof v === "string" ? v : obj ? obj.text : "";
-      if (typeof text !== "string") continue;
+      const text = cleanQuizText(
+        typeof v === "string" ? v : obj ? (obj.text ?? obj.label ?? obj.content ?? obj.value ?? "") : ""
+      );
+      if (!text) continue;
       const explain = obj
         ? cleanQuizText(obj.explain ?? obj.explanation ?? obj.note ?? "").slice(0, 4000)
         : "";
-      collected.push({ key: k, text: cleanQuizText(text), ...(explain ? { explain } : {}) });
+      const rawImage = obj?.image;
+      const image = typeof rawImage === "string" && rawImage.trim() ? rawImage.trim() : undefined;
+      collected.push({
+        key: k,
+        text,
+        // 与数组分支一致：记录对象也保留 image
+        image,
+        ...(explain ? { explain } : {})
+      });
     }
   }
 
@@ -249,14 +263,41 @@ export function resolveJudgeCanonicalAnswer(
   return normalizeJudgeToken(matched.text);
 }
 
+/** 判断括号内 token 能否当作选择题答案：拒绝重复字母缩写，并按选项键集合校验 */
+function isStemAnswerTokenAcceptable(
+  rawToken: string,
+  validOptionKeys?: ReadonlySet<string>,
+  hintType?: QuizQuestionType | null
+): boolean {
+  if (!/^[A-Za-z]+$/.test(rawToken)) return true;
+  const upper = rawToken.toUpperCase();
+  const letters = upper.split("");
+  // 含重复字母（HTTP / CSS / REST 等）不可能是多选题答案
+  if (new Set(letters).size !== letters.length) return false;
+  if (validOptionKeys === undefined) return true;
+  if (validOptionKeys.size === 0) {
+    // 无选项（填空 / 简答 / 待补题）：仅判断题的单字母 T/F 才认括号答案
+    return hintType === "judge" && letters.length === 1 && (upper === "T" || upper === "F");
+  }
+  return letters.every((ch) => validOptionKeys.has(ch));
+}
+
 /** 抽取题干预埋答案：「（ C ）」「( AB )」「答案：C」；返回清理后的题干与答案 token */
-export function extractQuizAnswerFromStem(stem: string): { stem: string; tokens: string[] } {
+export function extractQuizAnswerFromStem(
+  stem: string,
+  validOptionKeys?: ReadonlySet<string>,
+  hintType?: QuizQuestionType | null
+): { stem: string; tokens: string[] } {
   const bracketRe = /[（(【\[]\s*([A-Za-z]{1,8}|对|错|正确|错误|√|×|✓)\s*[）)】\]]/g;
   let match: RegExpExecArray | null = null;
   let last: RegExpExecArray | null = null;
   while ((match = bracketRe.exec(stem)) !== null) last = match;
   // 只在题干末尾附近（20 字符以内）才认这是答案括号，避免误删正文中间的括号内容
-  if (last && last.index + last[0].length >= stem.length - 20) {
+  if (
+    last &&
+    last.index + last[0].length >= stem.length - 20 &&
+    isStemAnswerTokenAcceptable(last[1].trim(), validOptionKeys, hintType)
+  ) {
     const rawToken = last[1].trim();
     const tokens = /^[A-Za-z]+$/.test(rawToken) ? rawToken.toUpperCase().split("") : [rawToken];
     const cleaned = `${stem.slice(0, last.index)}（ ）${stem.slice(last.index + last[0].length)}`.trim();
@@ -424,7 +465,8 @@ export function normalizeQuizQuestionDraft(
 
   let effectiveAnswer = answerRaw;
   if (answerRaw === undefined || answerRaw === null || answerRaw === "") {
-    const extracted = extractQuizAnswerFromStem(stem);
+    const validOptionKeys = new Set(options.map((o) => o.key.toUpperCase()));
+    const extracted = extractQuizAnswerFromStem(stem, validOptionKeys, type);
     if (extracted.tokens.length > 0) {
       stem = extracted.stem;
       if (!type) type = extracted.tokens.length > 1 ? "multiple" : "single";
