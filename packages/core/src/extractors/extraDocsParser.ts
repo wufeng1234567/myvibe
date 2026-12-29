@@ -374,6 +374,54 @@ function decodeEmailBodyPart(headers: Map<string, string>, rawBody: string): { i
   return { isHtml: cType.includes("text/html"), text: decoded.trim() };
 }
 
+/**
+ * 递归拆分 `multipart/*` MIME 正文（最多 6 层），
+ * 收集首个非空 `text/plain` 与 `text/html` 正文，兼容 `multipart/mixed` 内嵌 `multipart/alternative`。
+ */
+function extractMimeBodyParts(
+  headers: Map<string, string>,
+  body: string,
+  depth = 0
+): { plainBody: string; htmlBody: string } {
+  const result = { plainBody: "", htmlBody: "" };
+  if (depth > 6) return result;
+
+  const cType = headers.get("content-type") || "text/plain";
+  const boundaryMatch = cType.match(/boundary=["']?([^"';\r\n]+)/i);
+  if (!boundaryMatch) {
+    const decoded = decodeEmailBodyPart(headers, body);
+    if (decoded.isHtml) result.htmlBody = decoded.text;
+    else result.plainBody = decoded.text;
+    return result;
+  }
+
+  const boundary = boundaryMatch[1].trim();
+  const parts = body.split(`--${boundary}`).slice(1);
+  for (const part of parts) {
+    if (part.startsWith("--")) break;
+    const cleanPart = part.replace(/^\r?\n/, "");
+    const pSplit = cleanPart.search(/\r?\n\r?\n/);
+    if (pSplit < 0) continue;
+    const pHeaders = parseHeadersMap(cleanPart.slice(0, pSplit));
+    const partBody = cleanPart.slice(pSplit).replace(/^\r?\n\r?\n/, "");
+    const pType = (pHeaders.get("content-type") || "text/plain").toLowerCase();
+
+    if (pType.includes("multipart/")) {
+      const nested = extractMimeBodyParts(pHeaders, partBody, depth + 1);
+      if (!result.plainBody && nested.plainBody) result.plainBody = nested.plainBody;
+      if (!result.htmlBody && nested.htmlBody) result.htmlBody = nested.htmlBody;
+      continue;
+    }
+    if (!pType.includes("text/plain") && !pType.includes("text/html")) continue;
+
+    const decoded = decodeEmailBodyPart(pHeaders, partBody);
+    if (!decoded.text) continue;
+    if (decoded.isHtml && !result.htmlBody) result.htmlBody = decoded.text;
+    else if (!decoded.isHtml && !result.plainBody) result.plainBody = decoded.text;
+  }
+  return result;
+}
+
 /** 解析 `.eml` RFC822 邮件文件（兼容 multipart、Quoted-Printable、Base64 与 GBK/UTF-8 编码） */
 export function extractEmlDocument(filePath: string): {
   detectedTitle?: string;
@@ -391,31 +439,7 @@ export function extractEmlDocument(filePath: string): {
   const to = headers.get("to") || "";
   const date = headers.get("date") || "";
 
-  let plainBody = "";
-  let htmlBody = "";
-
-  const cType = headers.get("content-type") || "";
-  const boundaryMatch = cType.match(/boundary=["']?([^"';\r\n]+)/i);
-  if (boundaryMatch) {
-    const boundary = boundaryMatch[1].trim();
-    const parts = rawBody.split(`--${boundary}`).slice(1);
-    for (const part of parts) {
-      if (part.startsWith("--")) break;
-      const cleanPart = part.replace(/^\r?\n/, "");
-      const pSplit = cleanPart.search(/\r?\n\r?\n/);
-      if (pSplit < 0) continue;
-      const pHeaders = parseHeadersMap(cleanPart.slice(0, pSplit));
-      const pType = (pHeaders.get("content-type") || "text/plain").toLowerCase();
-      if (!pType.includes("text/plain") && !pType.includes("text/html")) continue;
-      const decoded = decodeEmailBodyPart(pHeaders, cleanPart.slice(pSplit).replace(/^\r?\n\r?\n/, ""));
-      if (decoded.isHtml && !htmlBody) htmlBody = decoded.text;
-      else if (!decoded.isHtml && !plainBody) plainBody = decoded.text;
-    }
-  } else {
-    const decoded = decodeEmailBodyPart(headers, rawBody);
-    if (decoded.isHtml) htmlBody = decoded.text;
-    else plainBody = decoded.text;
-  }
+  const { plainBody, htmlBody } = extractMimeBodyParts(headers, rawBody);
 
   const bodyText = plainBody || (htmlBody ? stripXhtmlToCleanText(htmlBody).text : "");
   const headerLines = [

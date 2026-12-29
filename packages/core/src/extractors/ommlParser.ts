@@ -329,9 +329,33 @@ function patchDocumentXmlOmml(xml: string): string {
   return patched;
 }
 
+/** 判断 ZIP 条目是否为需要注入公式/图表文本的 Word XML 部件 */
+function isDocxMathTargetXml(name: string): boolean {
+  return (
+    name === "word/document.xml" ||
+    name === "word/footnotes.xml" ||
+    name === "word/endnotes.xml" ||
+    /^word\/(?:header|footer)\d*\.xml$/i.test(name)
+  );
+}
+
+interface ZipEntryMeta {
+  name: string;
+  compMethod: number;
+  dataStart: number;
+  dataEnd: number;
+}
+
+function inflateZipEntry(docxBuf: Buffer, meta: ZipEntryMeta): Buffer | null {
+  const rawSlice = docxBuf.subarray(meta.dataStart, meta.dataEnd);
+  if (meta.compMethod === 0) return rawSlice;
+  if (meta.compMethod === 8) return zlib.inflateRawSync(rawSlice);
+  return null;
+}
+
 function rewriteDocxDocumentXml(
   docxBuf: Buffer,
-  transformXml: (xml: string) => string
+  transformXml: (xml: string, entryName: string) => string
 ): Buffer {
   const minEocd = 22;
   if (docxBuf.length < minEocd || docxBuf.readUInt32LE(0) !== 0x04034b50) {
@@ -352,8 +376,7 @@ function rewriteDocxDocumentXml(
   const cdOffset = docxBuf.readUInt32LE(eocdOffset + 16);
   const cdEnd = Math.min(docxBuf.length, cdOffset + cdSize);
 
-  const entries: Array<{ name: string; data: Buffer }> = [];
-  let hasPatchedMath = false;
+  const entriesMeta: ZipEntryMeta[] = [];
   let ptr = cdOffset;
 
   while (ptr + 46 <= cdEnd) {
@@ -375,49 +398,67 @@ function rewriteDocxDocumentXml(
     const dataEnd = dataStart + compSize;
     if (dataEnd > docxBuf.length) return docxBuf;
 
-    const rawSlice = docxBuf.subarray(dataStart, dataEnd);
-    let uncompressed: Buffer;
-    if (compMethod === 0) {
-      uncompressed = rawSlice;
-    } else if (compMethod === 8) {
-      uncompressed = zlib.inflateRawSync(rawSlice);
-    } else {
-      return docxBuf;
-    }
-
-    if (name === "word/document.xml") {
-      const xml = uncompressed.toString("utf8");
-      if (!xml.includes("oMath") && !xml.includes(":chart") && !xml.includes("<chart")) {
-        return docxBuf;
-      }
-      const nextXml = transformXml(xml);
-      if (nextXml !== xml) {
-        hasPatchedMath = true;
-        uncompressed = Buffer.from(nextXml, "utf8");
-      }
-    }
-    entries.push({ name, data: uncompressed });
+    entriesMeta.push({ name, compMethod, dataStart, dataEnd });
   }
 
-  return hasPatchedMath ? buildZipBuffer(entries) : docxBuf;
+  // 第一遍：仅解压目标 XML 部件（跳过 word/media/* 等大文件）并收集改动
+  const patchedByIndex = new Map<number, Buffer>();
+  let hasPatchedMath = false;
+  for (let i = 0; i < entriesMeta.length; i += 1) {
+    const meta = entriesMeta[i];
+    if (!isDocxMathTargetXml(meta.name)) continue;
+    const uncompressed = inflateZipEntry(docxBuf, meta);
+    if (!uncompressed) return docxBuf;
+    const xml = uncompressed.toString("utf8");
+    if (!xml.includes("oMath") && !(meta.name === "word/document.xml" && (xml.includes(":chart") || xml.includes("<chart")))) {
+      continue;
+    }
+    const nextXml = transformXml(xml, meta.name);
+    if (nextXml !== xml) {
+      hasPatchedMath = true;
+      patchedByIndex.set(i, Buffer.from(nextXml, "utf8"));
+    }
+  }
+
+  // 无任何目标 XML 改动时原样返回，避免无谓解压媒体与重新打包
+  if (!hasPatchedMath) return docxBuf;
+
+  // 第二遍：仅在确有改动时解压其余条目并重新打包
+  const entries: Array<{ name: string; data: Buffer }> = [];
+  for (let i = 0; i < entriesMeta.length; i += 1) {
+    const meta = entriesMeta[i];
+    const patched = patchedByIndex.get(i);
+    if (patched) {
+      entries.push({ name: meta.name, data: patched });
+      continue;
+    }
+    const uncompressed = inflateZipEntry(docxBuf, meta);
+    if (!uncompressed) return docxBuf;
+    entries.push({ name: meta.name, data: uncompressed });
+  }
+
+  return buildZipBuffer(entries);
 }
 
 /**
- * 纯文本检索用预处理：将 `word/document.xml` 中的 `oMath` 公式与原生图表标题转换为可读 `<w:r>` 节点。
+ * 纯文本检索用预处理：将正文、脚注、尾注、页眉页脚中的 `oMath` 公式与原生图表标题转换为可读 `<w:r>` 节点。
  */
 export function preprocessDocxOmmlBuffer(docxBuf: Buffer): Buffer {
-  const chartMap = extractDocxChartSvgByRelId(docxBuf);
-  return rewriteDocxDocumentXml(docxBuf, (xml) => {
+  let chartMap: ReturnType<typeof extractDocxChartSvgByRelId> | null = null;
+  return rewriteDocxDocumentXml(docxBuf, (xml, entryName) => {
     let next = patchDocumentXmlOmml(xml);
-    if (chartMap.size > 0) {
-      next = next.replace(
-        /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
-        (full, rId: string) => {
-          const chart = chartMap.get(rId);
-          if (!chart) return full;
-          return `<w:r><w:t xml:space="preserve">[统计图表: ${escapeXml(chart.title)}]</w:t></w:r>`;
-        }
-      );
+    if (entryName === "word/document.xml" && (next.includes(":chart") || next.includes("<chart"))) {
+      chartMap ??= extractDocxChartSvgByRelId(docxBuf);
+      if (chartMap.size > 0) {
+        next = next.replace(
+          /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
+          (full, rId: string) => {
+            const chart = chartMap!.get(rId);
+            if (!chart) return full;
+            return `<w:r><w:t xml:space="preserve">[统计图表: ${escapeXml(chart.title)}]</w:t></w:r>`;
+          }
+        );
+      }
     }
     return next;
   });
@@ -432,24 +473,27 @@ export function preprocessDocxOmmlForHtml(docxBuf: Buffer): {
   mathMap: Map<string, string>;
 } {
   const mathMap = new Map<string, string>();
-  const chartMap = extractDocxChartSvgByRelId(docxBuf);
+  let chartMap: ReturnType<typeof extractDocxChartSvgByRelId> | null = null;
   let seq = 0;
 
-  const buffer = rewriteDocxDocumentXml(docxBuf, (xml) => {
+  const buffer = rewriteDocxDocumentXml(docxBuf, (xml, entryName) => {
     let patched = xml;
 
-    if (chartMap.size > 0) {
-      patched = patched.replace(
-        /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
-        (full, rId: string) => {
-          const chart = chartMap.get(rId);
-          if (!chart) return full;
-          const token = `@@MYVIBE_OMML_${seq}@@`;
-          seq += 1;
-          mathMap.set(token, `<figure class="doc-chart-figure">${chart.svg}</figure>`);
-          return `<w:r><w:t xml:space="preserve">${token}</w:t></w:r>`;
-        }
-      );
+    if (entryName === "word/document.xml" && (patched.includes(":chart") || patched.includes("<chart"))) {
+      chartMap ??= extractDocxChartSvgByRelId(docxBuf);
+      if (chartMap.size > 0) {
+        patched = patched.replace(
+          /<w:drawing\b[\s\S]*?<c:chart\b[^>]*?(?:r:id|id)=["']([^"']+)["'][\s\S]*?<\/w:drawing>/g,
+          (full, rId: string) => {
+            const chart = chartMap!.get(rId);
+            if (!chart) return full;
+            const token = `@@MYVIBE_OMML_${seq}@@`;
+            seq += 1;
+            mathMap.set(token, `<figure class="doc-chart-figure">${chart.svg}</figure>`);
+            return `<w:r><w:t xml:space="preserve">${token}</w:t></w:r>`;
+          }
+        );
+      }
     }
 
     if (patched.includes("oMath")) {

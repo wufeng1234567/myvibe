@@ -19,6 +19,8 @@ interface WorkerResponse {
 interface PendingTask {
   resolve: (value: ExtractionResult) => void;
   timer: NodeJS.Timeout;
+  filePath: string;
+  retried?: boolean;
 }
 
 const TASK_TIMEOUT_MS = 30_000;
@@ -41,6 +43,74 @@ function settleWorkerFailure(reason: string): void {
   }
 }
 
+/**
+ * 单任务超时处理：仅失败当前超时任务并销毁卡死的 Worker 单例，
+ * 其余并发任务一次性迁移到全新 Worker 重试，避免整批连坐失败。
+ */
+function handleTaskTimeout(id: number): void {
+  const timedOut = pendingTasks.get(id);
+  if (!timedOut) return;
+  clearTimeout(timedOut.timer);
+  pendingTasks.delete(id);
+  timedOut.resolve({
+    indexStatus: "error",
+    fullText: "",
+    chunks: [],
+    errorMessage: "Extraction timed out (30s)"
+  });
+
+  // 分离并销毁卡死的 Worker
+  if (activeWorker) {
+    const hungWorker = activeWorker;
+    activeWorker = null;
+    void hungWorker.terminate().catch(() => {});
+  }
+
+  // 其余未超时任务迁移到新 Worker 重试；已重试过或重建失败则直接失败，防止死循环
+  let freshWorker: Worker | null = null;
+  let spawnFailed = false;
+  for (const [taskId, task] of [...pendingTasks.entries()]) {
+    if (task.retried) {
+      clearTimeout(task.timer);
+      pendingTasks.delete(taskId);
+      task.resolve({
+        indexStatus: "error",
+        fullText: "",
+        chunks: [],
+        errorMessage: "Extraction worker failed after retry"
+      });
+      continue;
+    }
+    task.retried = true;
+    if (!freshWorker && !spawnFailed) {
+      try {
+        freshWorker = getOrCreateWorker();
+      } catch {
+        spawnFailed = true;
+      }
+    }
+    if (!freshWorker) {
+      clearTimeout(task.timer);
+      pendingTasks.delete(taskId);
+      task.resolve({
+        indexStatus: "error",
+        fullText: "",
+        chunks: [],
+        errorMessage: "Extraction worker respawn failed"
+      });
+      continue;
+    }
+    const worker = freshWorker;
+    // 迁移到新 Worker 后重置超时计时器，避免紧随超时任务的健康任务立刻再次误触发超时
+    clearTimeout(task.timer);
+    task.timer = setTimeout(() => {
+      handleTaskTimeout(taskId);
+    }, TASK_TIMEOUT_MS);
+    worker.ref();
+    worker.postMessage({ id: taskId, filePath: task.filePath });
+  }
+}
+
 function getOrCreateWorker(): Worker {
   if (activeWorker) return activeWorker;
 
@@ -51,6 +121,8 @@ function getOrCreateWorker(): Worker {
   const worker = new Worker(workerUrl);
 
   worker.on("message", (msg: WorkerResponse) => {
+    // 忽略已替换/已销毁旧 Worker 延迟到达的消息，避免污染迁移后的任务队列
+    if (activeWorker !== worker) return;
     const task = pendingTasks.get(msg.id);
     if (!task) return;
     clearTimeout(task.timer);
@@ -112,13 +184,9 @@ export async function extractFileInBackground(filePath: string): Promise<Extract
     const id = nextTaskId;
     nextTaskId += 1;
 
-    const timer = setTimeout(() => {
-      pendingTasks.delete(id);
-      settleWorkerFailure("extraction timeout");
-      resolve({ indexStatus: "error", fullText: "", chunks: [], errorMessage: "Extraction timed out (30s)" });
-    }, TASK_TIMEOUT_MS);
+    const timer = setTimeout(() => handleTaskTimeout(id), TASK_TIMEOUT_MS);
 
-    pendingTasks.set(id, { resolve, timer });
+    pendingTasks.set(id, { resolve, timer, filePath });
     worker.ref();
     worker.postMessage({ id, filePath });
   });

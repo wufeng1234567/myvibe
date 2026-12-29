@@ -10,6 +10,7 @@ import {
   buildZipBuffer,
   cleanUserQueryForTransport,
   closeAllDatabases,
+  extractEmlDocument,
   extractPptxSlideImageDataUrls,
   generateFormattedFile,
   getDatabase,
@@ -20,6 +21,7 @@ import {
   listBricks,
   listNotes,
   markDialogueTurnsReflected,
+  preprocessDocxOmmlBuffer,
   publishBrick,
   recallContext,
   refreshVaultHealth,
@@ -27,6 +29,7 @@ import {
   searchDialogues,
   searchVault
 } from "../src/index.js";
+import { readZipEntriesMap } from "../src/extractors/chartParser.js";
 
 const tempDirs: string[] = [];
 
@@ -460,5 +463,95 @@ describe("extended document formats, FTS5 ranking fixes & permanent cross-sessio
       includeDialogues: false
     });
     assert.equal(tier3Recall.vaultHits?.length, 1);
+  });
+
+  it("extracts nested multipart EML bodies and patches OMML in non-document DOCX parts without re-zipping untouched files", () => {
+    const root = makeTempDir("myvibe-regression-");
+
+    // (a) multipart/mixed 内嵌 multipart/alternative：应同时抽出纯文本与 HTML 正文
+    const plainToken = "EmlNestedPlainToken2027";
+    const htmlToken = "EmlNestedHtmlToken2027";
+    const nestedEmlPath = path.join(root, "nested.eml");
+    const plainB64 = Buffer.from(`嵌套邮件正文 ${plainToken}`, "utf8").toString("base64");
+    const htmlB64 = Buffer.from(`<p>嵌套邮件 HTML 预览 ${htmlToken}</p>`, "utf8").toString("base64");
+    fs.writeFileSync(
+      nestedEmlPath,
+      [
+        "Subject: Nested MIME EmlSubjectToken2027",
+        "From: alice@example.com",
+        "To: bob@example.com",
+        "Date: Mon, 7 Dec 2026 09:00:00 +0800",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="mix-boundary-2027"',
+        "",
+        "--mix-boundary-2027",
+        'Content-Type: multipart/alternative; boundary="alt-boundary-2027"',
+        "",
+        "--alt-boundary-2027",
+        "Content-Type: text/plain; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        plainB64,
+        "--alt-boundary-2027",
+        "Content-Type: text/html; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        htmlB64,
+        "--alt-boundary-2027--",
+        "--mix-boundary-2027",
+        'Content-Type: application/octet-stream; name="blob.bin"',
+        "Content-Transfer-Encoding: base64",
+        "",
+        "AAECAwQ=",
+        "--mix-boundary-2027--",
+        ""
+      ].join("\r\n"),
+      "utf8"
+    );
+
+    const eml = extractEmlDocument(nestedEmlPath);
+    assert.equal(eml.detectedTitle, "Nested MIME EmlSubjectToken2027");
+    assert.ok(eml.text.includes(plainToken), eml.text);
+    assert.ok(eml.html.includes(htmlToken), eml.html);
+    assert.ok(!eml.text.includes("multipart/alternative"));
+    assert.ok(!eml.html.includes("multipart/alternative"));
+
+    // (b) 脚注内的 OMML 也应转换；无 OMML/图表的 DOCX 应原样返回同一 Buffer 引用
+    const docxWithFootnoteMath = buildZipBuffer([
+      {
+        name: "word/document.xml",
+        data: Buffer.from(
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>正文无公式</w:t></w:r></w:p></w:body></w:document>'
+        )
+      },
+      {
+        name: "word/footnotes.xml",
+        data: Buffer.from(
+          '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:footnote w:id="1"><w:p><w:r><w:t>脚注说明</w:t></w:r><m:oMath><m:r><m:t>FootnoteMathToken2027</m:t></m:r></m:oMath></w:p></w:footnote></w:footnotes>'
+        )
+      }
+    ]);
+    const patchedDocx = preprocessDocxOmmlBuffer(docxWithFootnoteMath);
+    assert.notStrictEqual(patchedDocx, docxWithFootnoteMath);
+    const patchedFootnotes = readZipEntriesMap(patchedDocx, (name) => name === "word/footnotes.xml")
+      .get("word/footnotes.xml")
+      ?.toString("utf8");
+    assert.ok(patchedFootnotes?.includes("FootnoteMathToken2027"), patchedFootnotes);
+    assert.ok(patchedFootnotes?.includes("<w:t"), patchedFootnotes);
+    assert.ok(!patchedFootnotes?.includes("oMath"), patchedFootnotes);
+
+    const plainDocx = buildZipBuffer([
+      {
+        name: "word/document.xml",
+        data: Buffer.from(
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>普通文档 PlainDocxToken2027</w:t></w:r></w:p></w:body></w:document>'
+        )
+      },
+      {
+        name: "word/media/image1.png",
+        data: Buffer.alloc(8 * 1024, 0x42)
+      }
+    ]);
+    assert.strictEqual(preprocessDocxOmmlBuffer(plainDocx), plainDocx);
   });
 });
