@@ -1174,4 +1174,38 @@ describe("practiceJudge isolated TypeScript + Node sandbox", () => {
     assert.equal(timeoutCasesRes.caseResults[1]?.passed, false);
     assert.equal(timeoutCasesRes.caseResults[1]?.errorMessage, "隐藏用例执行超时");
   });
+
+  it("fills unrun node_script cases after timeout so caseResults length always matches total", async () => {
+    const root = makeTempDir("myvibe-judge-script-timeout-");
+    const res = await judgePracticeCode(root, {
+      problem: makeInlineProblem({
+        id: "script-timeout-unrun",
+        category: "node_engineering",
+        judgeMode: "node_script",
+        entryExport: undefined,
+        timeoutMs: 400,
+        testCases: [
+          { id: "s1", name: "sleeps past timeout", stdin: "1", expectedStdout: "1" },
+          { id: "s2", name: "never runs", stdin: "2", expectedStdout: "2" }
+        ]
+      }),
+      timeoutMs: 400,
+      code: [
+        'import fs from "node:fs";',
+        'fs.readFileSync(0, "utf8");',
+        "setTimeout(() => { console.log('1'); }, 5000);"
+      ].join("\n")
+    });
+
+    assert.equal(res.status, "timeout");
+    assert.equal(res.passed, false);
+    assert.equal(res.totalCount, 2);
+    assert.equal(res.caseResults.length, 2);
+    assert.equal(res.caseResults[0]?.caseId, "s1");
+    assert.equal(res.caseResults[0]?.passed, false);
+    assert.equal(res.caseResults[1]?.caseId, "s2");
+    assert.equal(res.caseResults[1]?.passed, false);
+    assert.equal(res.caseResults[1]?.durationMs, 0);
+    assert.equal(res.caseResults[1]?.errorMessage, "因前序用例超时未执行");
+  });
 });

@@ -204,6 +204,15 @@ function formatOptionExplainLines(options: readonly QuizPaperOption[]): string[]
   return lines;
 }
 
+/** 拆分多行参考答案为逐行数组（过滤空行，至少保留一个元素） */
+function splitAnswerLines(label: string): string[] {
+  const lines = String(label ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.length > 0 ? lines : [""];
+}
+
 /** 按指定顺序与选项乱序准备导出试卷数据，并把答案字母重映射为导出后的展示字母 */
 export function prepareQuizPaper(root: string, options: QuizExportDocumentOptions): QuizPaper {
   const detail = getQuizBankDetail(root, options.bankId);
@@ -403,16 +412,21 @@ export function buildQuizDocxBuffer(paper: QuizPaper): Buffer {
         body.push(p("", { after: 240 }));
       }
     } else if (paper.variant === "with-answers") {
+      const answerColor = item.pendingAnswer ? "B45309" : "15803D";
+      const [answerFirst, ...answerRest] = splitAnswerLines(item.answerLabel);
       body.push(
-        p(`答案：${item.answerLabel}`, {
+        p(`答案：${answerFirst}`, {
           bold: true,
           sizeHalfPt: 21,
           indent: 360,
           before: 40,
           after: 30,
-          color: item.pendingAnswer ? "B45309" : "15803D"
+          color: answerColor
         })
       );
+      for (const line of answerRest) {
+        body.push(p(line, { sizeHalfPt: 21, indent: 600, after: 30, color: answerColor }));
+      }
       for (const line of formatOptionExplainLines(item.options)) {
         body.push(p(line, { sizeHalfPt: 20, indent: 360, after: 25, color: "374151" }));
       }
@@ -440,7 +454,11 @@ export function buildQuizDocxBuffer(paper: QuizPaper): Buffer {
     if (shortItems.length > 0) {
       body.push(p("主观题参考答案", { bold: true, sizeHalfPt: 24, before: 140, after: 60 }));
       for (const it of shortItems) {
-        body.push(p(`${it.number}. [${it.typeLabel}] ${it.answerLabel}`, { bold: true, sizeHalfPt: 21, before: 60, after: 25 }));
+        const [answerFirst, ...answerRest] = splitAnswerLines(it.answerLabel);
+        body.push(p(`${it.number}. [${it.typeLabel}] ${answerFirst}`, { bold: true, sizeHalfPt: 21, before: 60, after: 25 }));
+        for (const line of answerRest) {
+          body.push(p(line, { sizeHalfPt: 21, indent: 240, after: 25 }));
+        }
         if (it.explanation.trim()) {
           for (const line of it.explanation.split("\n")) {
             if (line.trim()) body.push(p(line.trim(), { sizeHalfPt: 20, indent: 240, after: 25, color: "374151" }));

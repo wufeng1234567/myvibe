@@ -369,6 +369,19 @@ async function handleJudgeMessage(msg: JudgeWorkerRequest): Promise<void> {
         };
         if (hasTimeout) break;
       }
+      // 前序用例超时提前退出时补齐未执行槽位，保证 caseResults.length 恒等于用例总数
+      for (const { tc, origIdx } of indexed) {
+        if (slots[origIdx]) continue;
+        const isHidden = tc.hidden === true;
+        slots[origIdx] = {
+          caseId: tc.id,
+          name: tc.name,
+          passed: false,
+          hidden: isHidden,
+          durationMs: 0,
+          errorMessage: isHidden ? redactHiddenErrorMessage("timeout") : "因前序用例超时未执行"
+        };
+      }
       caseResults = slots.filter((c): c is PracticeCaseResult => c !== undefined);
     }
 

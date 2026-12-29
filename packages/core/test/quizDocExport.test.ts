@@ -155,4 +155,35 @@ describe("quiz Word/PDF multi-version exporter", () => {
       assert.equal(out.imageCount, 1);
     }
   });
+
+  it("splits multi-line short answers into separate DOCX paragraphs", async () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "multiline-bank",
+      name: "多行主观题导出",
+      questions: [
+        {
+          id: "s1",
+          type: "short",
+          tags: ["简答题"],
+          stem: "简述等价类划分步骤。",
+          answer: ["先划分有效等价类", "再划分无效等价类", "最后挑选代表性用例"],
+          explanation: "按点给分"
+        }
+      ]
+    });
+
+    const out = await exportQuizDocument(root, { bankId: "multiline-bank", format: "docx", variant: "with-answers" });
+    const xml = out.buffer.toString("utf8");
+    const paragraphs = [...xml.matchAll(/<w:p>[\s\S]*?<\/w:p>/g)].map((m) =>
+      [...m[0].matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g)].map((t) => t[1]).join("")
+    );
+
+    // 题干内联答案区与文末主观题参考答案区都必须逐行拆段
+    assert.equal(paragraphs.filter((t) => t === "答案：先划分有效等价类").length, 1);
+    assert.equal(paragraphs.filter((t) => t === "1. [简答题] 先划分有效等价类").length, 1);
+    assert.equal(paragraphs.filter((t) => t === "再划分无效等价类").length, 2);
+    assert.equal(paragraphs.filter((t) => t === "最后挑选代表性用例").length, 2);
+    assert.ok(!paragraphs.some((t) => t.includes("先划分有效等价类") && t.includes("再划分无效等价类")));
+  });
 });

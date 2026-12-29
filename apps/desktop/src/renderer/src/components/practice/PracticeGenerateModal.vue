@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="visible" class="modal-mask" :data-practice-generating="generating ? 'true' : undefined" @mousedown.self="onBackdropClick">
+    <div v-if="visible && viewActive" class="modal-mask" :data-practice-generating="generating ? 'true' : undefined" @mousedown.self="onBackdropClick">
       <div class="modal-card practice-gen-card" role="dialog" aria-modal="true" aria-label="AI 读文档出题">
         <div class="practice-gen-head">
           <h3 class="practice-gen-title"><LineIcon name="sparkles" :size="16" /><span>AI 读文档出题</span></h3>
@@ -147,7 +147,7 @@ import type {
   GatewayCatalogResult, GatewayModelInfo, GeneratePracticePhase, GeneratePracticeProgress,
   NoteMeta, PracticeCategory, PracticeDifficulty, PracticeSettings, PracticeSourceRef, VaultAsset
 } from "@myvibe/core";
-import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { formatIpcError } from "../../utils/errorToast.js";
 import { formatNoteDomain, formatNoteTopic } from "../../utils/i18nLabels.js";
@@ -174,6 +174,7 @@ const emit = defineEmits<{
   (e: "settings-updated", settings: PracticeSettings): void;
 }>();
 
+const viewActive = ref(true);
 const sourceTab = ref<"vault" | "note">("vault");
 const sourceSearch = ref("");
 const isSearchComposing = ref(false);
@@ -442,6 +443,10 @@ onMounted(() => {
   if (props.visible) void hydrateOnOpen();
 });
 
-onDeactivated(() => { if (props.visible && !generating.value) emit("close"); });
+onActivated(() => { viewActive.value = true; });
+onDeactivated(() => {
+  viewActive.value = false;
+  if (props.visible && !generating.value) emit("close");
+});
 onBeforeUnmount(() => { loadSeq += 1; activeRequestId.value = null; stopElapsedTimer(); stopProgressListener?.(); });
 </script>

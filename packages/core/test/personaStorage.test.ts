@@ -6,6 +6,7 @@ import {
   parseProfileEntries,
   serializeProfileEntries
 } from "../src/persona/personaStorage.js";
+import { extractJsonObject } from "../src/persona/personaReflectPrompt.js";
 
 describe("personaStorage profile bracket & dont roundtrip", () => {
   it("normalizes nested 【】 wrappers in when and （禁：...） wrappers in dont", () => {
@@ -55,5 +56,37 @@ describe("personaStorage profile bracket & dont roundtrip", () => {
     assert.equal(parsed[0].when, "写日志时");
     assert.equal(parsed[0].rule, "【INFO】前缀保持统一");
     assert.equal(parsed[0].dont, "禁随意改级别");
+  });
+});
+
+describe("extractJsonObject tolerant JSON extraction", () => {
+  it("strips think blocks and surrounding prose braces before extracting the JSON object", () => {
+    // 用拼接构造思考块标签，避免文本生成阶段误吞特殊标签字面量
+    const openThink = ["<", "think", ">"].join("");
+    const closeThink = ["<", "/", "think", ">"].join("");
+    const raw = [
+      `${openThink}{not json} 先梳理候选规则是否可跨项目复用${closeThink}`,
+      "前言 {note} 仍然包含一对花括号",
+      '{"rules":[]}'
+    ].join("\n");
+    assert.deepEqual(extractJsonObject(raw), { rules: [] });
+  });
+
+  it("extracts fenced json blocks and ignores braces/escapes inside string literals", () => {
+    const fenced = '```json\n{"rule":"含 {花括号} 与 \\"引号\\""}\n```';
+    assert.deepEqual(extractJsonObject(fenced), { rule: '含 {花括号} 与 "引号"' });
+
+    const raw = '前言 {"rule":"a } b \\" { c","ok":true} 尾声 {不是json}';
+    assert.deepEqual(extractJsonObject(raw), { rule: 'a } b " { c', ok: true });
+
+    // 外层本身就是合法 JSON 对象且字段内容含 ```json {} ``` 时，不能误截内层围栏
+    const rawWithEmbeddedFence = JSON.stringify({ items: [{ content: "示例：\n```json\n{}\n```" }] });
+    assert.deepEqual(extractJsonObject(rawWithEmbeddedFence), {
+      items: [{ content: "示例：\n```json\n{}\n```" }]
+    });
+
+    // 非对象围栏（如纯数字）被跳过，继续命中后续对象围栏
+    const multiFence = '```\n123\n```\n```json\n{"ok":true}\n```';
+    assert.deepEqual(extractJsonObject(multiFence), { ok: true });
   });
 });

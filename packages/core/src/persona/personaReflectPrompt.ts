@@ -71,24 +71,92 @@ export const REFLECTION_SYSTEM_PROMPT = `你是「拾叶 · 开发者习惯反�
   ]
 }`;
 
-/** 从大模型返回文本（含可选 ```json 围栏或前后散文）中安全提取 JSON 对象 */
-export function extractJsonObject(rawText: string, errorMessage = "结构化反刍格式解析失败"): unknown {
-  const cleaned = String(rawText || "")
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1));
+/** 按花括号配平扫描文本中的顶层 `{...}` 候选（忽略字符串字面量内的括号与 `\"`、`\\` 转义） */
+function findBalancedJsonObjectCandidates(text: string): string[] {
+  const found: string[] = [];
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const start = text.indexOf("{", searchFrom);
+    if (start < 0) break;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth += 1;
+      } else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
     }
-    throw new Error(errorMessage);
+    if (end >= 0) {
+      found.push(text.slice(start, end + 1));
+      searchFrom = end + 1;
+    } else {
+      // 未闭合的 `{` 视为散文噪声，后移起点继续扫描
+      searchFrom = start + 1;
+    }
   }
+  return found;
+}
+
+function isPlainJsonObject(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+}
+
+/** 从大模型返回文本（含 think 思考块、```json 围栏或前后散文）中安全提取 JSON 对象 */
+export function extractJsonObject(rawText: string, errorMessage = "结构化反刍格式解析失败"): unknown {
+  // 先剥离思考块，避免其中的 `{` / `}` 干扰 JSON 提取
+  const withoutThink = String(rawText || "").replace(/[<]think[\s\S]*?<\/think>/gi, "").trim();
+
+  // 最优先直接解析整段原文：避免 JSON 字段值里嵌套的 Markdown 代码围栏反客为主
+  try {
+    const direct = JSON.parse(withoutThink);
+    if (isPlainJsonObject(direct)) return direct;
+  } catch {
+    /* 非纯 JSON 时继续从围栏与平衡花括号中提取 */
+  }
+
+  const fencedBlocks: string[] = [];
+  const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let fenceMatch: RegExpExecArray | null;
+  while ((fenceMatch = fenceRe.exec(withoutThink)) !== null) {
+    const body = fenceMatch[1]?.trim();
+    if (body) fencedBlocks.push(body);
+  }
+
+  // 围栏从后向前尝试，最后再回退整段文本的平衡花括号扫描（仅接受纯 JSON 对象）
+  for (const candidate of [...fencedBlocks.reverse(), withoutThink]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (isPlainJsonObject(parsed)) return parsed;
+    } catch {
+      /* 继续尝试平衡花括号候选 */
+    }
+    const blocks = findBalancedJsonObjectCandidates(candidate);
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      try {
+        const parsed = JSON.parse(blocks[i]);
+        if (isPlainJsonObject(parsed)) return parsed;
+      } catch {
+        /* 尝试下一个候选对象 */
+      }
+    }
+  }
+  throw new Error(errorMessage);
 }
 
 /**

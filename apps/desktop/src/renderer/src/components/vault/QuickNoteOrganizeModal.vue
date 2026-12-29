@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div
-      v-if="visible"
+      v-if="visible && viewActive"
       class="modal-mask"
       :data-quick-note-organizing="organizing ? 'true' : undefined"
       @mousedown.self="onBackdropClick"
@@ -366,7 +366,7 @@
  * - 提供可编辑结构化预览（含 Markdown 预览切换），确认后再落盘并自动归档原始速记
  */
 import type { AppliedOrganizeOutput, ApplyQuickNoteOrganizeResult, NoteTopic } from "@myvibe/core";
-import { computed, watch } from "vue";
+import { computed, onActivated, onDeactivated, ref, watch } from "vue";
 import { useActiveDomListeners } from "../../composables/useActiveDomListeners.js";
 import { renderMarkdown } from "../../utils/markdown.js";
 import LineIcon from "../icons/LineIcon.vue";
@@ -437,6 +437,7 @@ const {
   confirmApply
 } = ctrl;
 
+const viewActive = ref(true);
 const busy = computed(() => organizing.value || applying.value);
 const renderedMarkdown = computed(() =>
   activeDraft.value ? renderMarkdown(activeDraft.value.content) : ""
@@ -493,5 +494,13 @@ function onKeyDown(e: KeyboardEvent): void {
 useActiveDomListeners(() => {
   window.addEventListener("keydown", onKeyDown, true);
   return () => window.removeEventListener("keydown", onKeyDown, true);
+});
+
+onActivated(() => {
+  viewActive.value = true;
+});
+
+onDeactivated(() => {
+  viewActive.value = false;
 });
 </script>
