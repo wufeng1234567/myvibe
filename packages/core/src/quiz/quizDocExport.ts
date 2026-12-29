@@ -5,8 +5,8 @@
  * - 内嵌本地题目图片（DOCX 支持 png/jpg/gif/webp 并按真实宽高比缩放；PDF 支持 png/jpg，其余格式给出告警跳过）
  */
 import fs from "node:fs";
-import PDFDocument from "pdfkit";
 import { buildZipBuffer } from "../extractors/archiveParser.js";
+import { getPdfKit } from "../extractors/heavyDeps.js";
 import type {
   QuizExportDocumentOptions,
   QuizExportFormat,
@@ -514,6 +514,7 @@ export function buildQuizDocxBuffer(paper: QuizPaper): Buffer {
 
 /** 构造真实 A4 PDF（挂载本机中文字体、嵌入 PNG/JPEG 题目图片、自动分页与页码） */
 export async function buildQuizPdfBuffer(paper: QuizPaper): Promise<Buffer> {
+  const PDFDocument = getPdfKit();
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
       size: "A4",

@@ -7,8 +7,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseDocument } from "htmlparser2";
-import * as XLSX from "xlsx";
 import { readZipEntriesMap } from "./chartParser.js";
+import { getXlsx } from "./heavyDeps.js";
 import { sanitizePreviewHtml } from "./htmlSanitizer.js";
 
 export interface ParsedSlideItem {
@@ -539,7 +539,7 @@ interface CfbLike {
 }
 
 function resolveXlsxCfb(): CfbLike | null {
-  const mod = XLSX as unknown as { CFB?: CfbLike; default?: { CFB?: CfbLike } };
+  const mod = getXlsx() as unknown as { CFB?: CfbLike; default?: { CFB?: CfbLike } };
   return mod.CFB || mod.default?.CFB || null;
 }
 

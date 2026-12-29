@@ -6,10 +6,9 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import PDFDocument from "pdfkit";
-import * as XLSX from "xlsx";
 import { validateRelativeFilePath } from "../bricks/repoCommon.js";
 import { buildRar5StoreBuffer, buildZipBuffer } from "../extractors/archiveParser.js";
+import { getPdfKit, getXlsx } from "../extractors/heavyDeps.js";
 import type {
   ArchiveFileEntryInput,
   DocumentSectionInput,
@@ -477,6 +476,7 @@ async function buildPdfDocumentBuffer(
   subtitle: string | undefined,
   sections: DocumentSectionInput[]
 ): Promise<Buffer> {
+  const PDFDocument = getPdfKit();
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 50, info: { Title: title } });
     const chunks: Buffer[] = [];
@@ -592,6 +592,7 @@ function buildSpreadsheetBuffer(
     return Buffer.from(`\uFEFF${csvBody}\r\n`, "utf8");
   }
 
+  const XLSX = getXlsx();
   const wb = XLSX.utils.book_new();
   for (const sheet of sheets) {
     const aoa = sheet.headers ? [sheet.headers, ...sheet.rows] : sheet.rows;

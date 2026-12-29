@@ -9,7 +9,6 @@
  */
 import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
-import mammoth from "mammoth";
 import fs from "node:fs";
 import path from "node:path";
 import type { FileCategory, IndexStatus, OpenMode, VaultSubKind } from "../schemas/index.js";
@@ -21,6 +20,7 @@ import {
   extractOdtDocument
 } from "./extraDocsParser.js";
 import { describeFileType } from "./fileTypes.js";
+import { getMammoth } from "./heavyDeps.js";
 import { decodeTextBufferSmart, extractLegacyWordDoc, parseSpreadsheetFile } from "./officeHelpers.js";
 import { preprocessDocxOmmlBuffer } from "./ommlParser.js";
 import { parsePresentationFile } from "./presentationParser.js";
@@ -236,6 +236,7 @@ export async function extractFileText(filePath: string): Promise<ExtractionResul
     if (ext === ".docx") {
       const rawDocxBuf = fs.readFileSync(filePath);
       const buf = preprocessDocxOmmlBuffer(rawDocxBuf);
+      const mammoth = getMammoth();
       const res = await mammoth.extractRawText({ buffer: buf });
       const baseText = String(res.value || "").trim();
       const extraText = extractDocxSupplementaryText(rawDocxBuf);

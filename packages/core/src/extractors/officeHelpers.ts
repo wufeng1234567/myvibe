@@ -6,11 +6,11 @@
  */
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import mammoth from "mammoth";
 import { parseDocument } from "htmlparser2";
-import * as XLSX from "xlsx";
+import type * as XLSXTypes from "xlsx";
 import type { SpreadsheetCellMerge, SpreadsheetSheetPreview } from "../schemas/index.js";
 import { type CellRangeResolver, extractXlsxChartsBySheetName, readZipEntriesMap } from "./chartParser.js";
+import { getMammoth, getXlsx } from "./heavyDeps.js";
 import { sanitizePreviewHtml } from "./htmlSanitizer.js";
 import { preprocessDocxOmmlForHtml } from "./ommlParser.js";
 
@@ -169,6 +169,7 @@ export async function extractLegacyWordDoc(filePath: string): Promise<{ text: st
 
 /** 渲染 `.docx` 为净化后的语义 HTML（自动将 OMML 公式还原为原生 `<math>` MathML 真分式/根号排版） */
 export async function renderDocxPreviewHtml(filePath: string): Promise<string> {
+  const mammoth = getMammoth();
   const { buffer, mathMap } = preprocessDocxOmmlForHtml(fs.readFileSync(filePath));
   const res = await mammoth.convertToHtml({ buffer });
   let cleanHtml = sanitizePreviewHtml(res.value || "");
@@ -238,11 +239,12 @@ function stripSheetQuotes(raw: string): string {
 }
 
 function expandRangeValues(
-  workbook: XLSX.WorkBook,
+  workbook: XLSXTypes.WorkBook,
   defaultSheet: string,
   rangeExpr: string,
   resolveCellNum: (sheetName: string, addr: string) => number | null
 ): number[] {
+  const XLSX = getXlsx();
   let targetSheet = defaultSheet;
   let addrPart = rangeExpr.trim();
   const bangIdx = addrPart.lastIndexOf("!");
@@ -268,14 +270,14 @@ function expandRangeValues(
 }
 
 /** 为未写入缓存值的公式单元格（如 openpyxl 产出的 SUM / AVERAGE / 四则运算）在线求值回填 */
-function hydrateUncachedWorkbookFormulas(workbook: XLSX.WorkBook): void {
+function hydrateUncachedWorkbookFormulas(workbook: XLSXTypes.WorkBook): void {
   const visiting = new Set<string>();
 
   const resolveCellNum = (sheetName: string, rawAddr: string): number | null => {
     const ws = workbook.Sheets[sheetName];
     if (!ws) return null;
     const addr = rawAddr.replace(/\$/g, "").toUpperCase();
-    const cell = ws[addr] as XLSX.CellObject | undefined;
+    const cell = ws[addr] as XLSXTypes.CellObject | undefined;
     if (!cell) return 0;
     if (cell.t !== "z") {
       if (typeof cell.v === "number" && Number.isFinite(cell.v)) return cell.v;
@@ -341,7 +343,7 @@ function hydrateUncachedWorkbookFormulas(workbook: XLSX.WorkBook): void {
     if (!ws) continue;
     for (const key of Object.keys(ws)) {
       if (key.startsWith("!")) continue;
-      const cell = ws[key] as XLSX.CellObject | undefined;
+      const cell = ws[key] as XLSXTypes.CellObject | undefined;
       if (cell?.f && (cell.t === "z" || cell.v === undefined || cell.v === "")) {
         resolveCellNum(name, key);
       }
@@ -349,7 +351,8 @@ function hydrateUncachedWorkbookFormulas(workbook: XLSX.WorkBook): void {
   }
 }
 
-function createWorkbookRangeResolver(workbook: XLSX.WorkBook): CellRangeResolver {
+function createWorkbookRangeResolver(workbook: XLSXTypes.WorkBook): CellRangeResolver {
+  const XLSX = getXlsx();
   return (formulaRef: string): string[] => {
     const trimmed = formulaRef.trim().replace(/^=/, "");
     const bangIdx = trimmed.lastIndexOf("!");
@@ -360,14 +363,14 @@ function createWorkbookRangeResolver(workbook: XLSX.WorkBook): CellRangeResolver
 
     const addrPart = (bangIdx > 0 ? trimmed.slice(bangIdx + 1) : trimmed).replace(/\$/g, "");
     if (!addrPart.includes(":")) {
-      const c = ws[addrPart] as XLSX.CellObject | undefined;
+      const c = ws[addrPart] as XLSXTypes.CellObject | undefined;
       return c && c.v != null ? [String(c.w ?? c.v)] : [];
     }
     const decoded = XLSX.utils.decode_range(addrPart);
     const vals: string[] = [];
     for (let r = decoded.s.r; r <= decoded.e.r; r += 1) {
       for (let c = decoded.s.c; c <= decoded.e.c; c += 1) {
-        const cell = ws[XLSX.utils.encode_cell({ r, c })] as XLSX.CellObject | undefined;
+        const cell = ws[XLSX.utils.encode_cell({ r, c })] as XLSXTypes.CellObject | undefined;
         vals.push(cell && cell.v != null ? String(cell.w ?? cell.v) : "");
       }
     }
@@ -482,6 +485,7 @@ export function parseSpreadsheetFile(
   sheets: SpreadsheetSheetPreview[];
   sheetTexts: Array<{ sheetName: string; text: string }>;
 } {
+  const XLSX = getXlsx();
   const buf = fs.readFileSync(filePath);
   const lower = filePath.toLowerCase();
   const isCsv = lower.endsWith(".csv");
@@ -489,7 +493,7 @@ export function parseSpreadsheetFile(
   const isXlsx = lower.endsWith(".xlsx");
   const isOds = lower.endsWith(".ods");
 
-  let workbook: XLSX.WorkBook;
+  let workbook: XLSXTypes.WorkBook;
   try {
     workbook = isCsv
       ? XLSX.read(decodeTextBufferSmart(buf).replace(/^\uFEFF/, ""), { type: "string" })
