@@ -2,10 +2,10 @@
  * QuizView 主控制器：题库与轮次状态、快照恢复、模拟考试计时与交卷、
  * 主观题本轮重做与自评改评、背题/筛选/收藏/编辑/导入/错题导出与键盘快捷键。
  */
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type {
   QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
-  QuizExportFormat, QuizExportVariant, QuizQuestion, QuizQuestionType, QuizSessionSnapshot, QuizSettings
+  QuizImportResult, QuizQuestion, QuizQuestionType, QuizSettings
 } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
@@ -15,15 +15,14 @@ import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } fro
 import { openBankById, refreshBankProgress, removeBankById, runImportAction, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
 import { createQuizItemActions } from "./useQuizItemActions.js";
 import { createQuizWrongDrill } from "./useQuizWrongDrill.js";
-import { collectMistakeItems, type ImportModalRequest } from "./quizIOActions.js";
+import { createQuizExamAndExport, readSideCollapsed, writeSideCollapsed } from "./quizExamAndExport.js";
+import type { ImportModalRequest } from "./quizIOActions.js";
 import {
   buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
   findNextUnansweredIndex, formatElapsed, formatLastAnsweredAt, isQuestionAnswered,
   matchesKeyword, mergePreservedRoundState, stepMatchingIndex
 } from "./quizRoundHelpers.js";
 import { useQuizKeyboard } from "./useQuizKeyboard.js";
-import { saveMistakesToPitfallNote } from "./quizMistakeNote.js";
-import type { QuizImportResult } from "@myvibe/core";
 
 type SettingsPatch = Partial<QuizSettings> & { selectedTypes?: string[] };
 type StartReq = Parameters<Window["myvibe"]["startQuizRound"]>[0] & {
@@ -40,35 +39,26 @@ export function useQuizController(notify: NotifyFn) {
     shuffleQuestions: true, shuffleOptions: true, answerMode: "practice",
     viewMode: "waterfall", roundLimit: 0, lastBankId: "", selectedTypes: []
   });
-  const roundLimit = ref(0);
-  const viewMode = ref<"waterfall" | "single">("waterfall");
-  const queue = ref<string[]>([]);
-  const optionKeys = ref<Record<string, string[]>>({});
-  const cursor = ref(0);
-  const answers = ref<Record<string, string[]>>({});
-  const fillAnswers = ref<Record<string, string>>({});
-  const outcomes = ref<Record<string, QuizAnswerOutcome>>({});
-  const roundSeed = ref(0);
+  const roundLimit = ref(0); const viewMode = ref<"waterfall" | "single">("waterfall");
+  const queue = ref<string[]>([]); const optionKeys = ref<Record<string, string[]>>({}); const cursor = ref(0);
+  const answers = ref<Record<string, string[]>>({}); const fillAnswers = ref<Record<string, string>>({});
+  const outcomes = ref<Record<string, QuizAnswerOutcome>>({}); const roundSeed = ref(0);
   const shortSubmittedIds = ref<string[]>([]); const examStartedAt = ref("");
-  const examSubmitted = ref(false);
-  const examElapsedSeconds = ref(0);
-  const examSubmitting = ref(false); const exportingNote = ref(false);
-  const savingEdit = ref(false);
-  const wrongOnlyActive = ref(false); const waterfallScrollTop = ref(0); const snapshotRestoreTick = ref(0);
-  const jumpScrollTick = ref(0);
-  const tagFilter = ref(""); const keyword = ref("");
+  const examSubmitted = ref(false); const examElapsedSeconds = ref(0);
+  const examSubmitting = ref(false); const exportingNote = ref(false); const savingEdit = ref(false);
+  const wrongOnlyActive = ref(false); const waterfallScrollTop = ref(0);
+  const snapshotRestoreTick = ref(0); const jumpScrollTick = ref(0);
+  const tagFilter = ref(""); const keyword = ref(""); const roundNotice = ref("");
   const untouchedOnly = ref(false); const favoriteOnly = ref(false); const missingAnswerOnly = ref(false);
-  const roundNotice = ref("");
-  const importModalOpen = ref(false);
-  const exportModalOpen = ref(false);
-  const exportDocsBusy = ref(false);
-  const importBusy = ref(false);
+  const importModalOpen = ref(false); const exportModalOpen = ref(false);
+  const exportDocsBusy = ref(false); const importBusy = ref(false);
   const importReceipt = ref<QuizImportResult | null>(null); const importError = ref("");
   const editingQuestion = ref<QuizQuestion | null>(null);
+  const sideCollapsed = ref<boolean>(readSideCollapsed());
+  watch(sideCollapsed, (val) => writeSideCollapsed(val));
   const submittingIds = new Set<string>();
   let snapshotChain: Promise<unknown> = Promise.resolve();
   let lastShuffledOptionKeys: Record<string, string[]> = {};
-  let timerId: ReturnType<typeof setInterval> | null = null;
 
   const questionById = computed(() => new Map((detail.value?.questions ?? []).map((q) => [q.id, q])));
   const roundQuestions = computed(() => queue.value.map((id) => questionById.value.get(id)).filter((q): q is QuizQuestion => Boolean(q)));
@@ -155,6 +145,7 @@ export function useQuizController(notify: NotifyFn) {
     queue.value = []; optionKeys.value = {}; lastShuffledOptionKeys = {}; answers.value = {}; fillAnswers.value = {};
     outcomes.value = {}; shortSubmittedIds.value = []; cursor.value = 0;
     examSubmitted.value = false; examStartedAt.value = ""; examElapsedSeconds.value = 0; wrongOnlyActive.value = false; roundNotice.value = "";
+    examAndExport.resetOvertimeNotified();
     wrongDrill.clearSaved();
   }
 
@@ -177,10 +168,16 @@ export function useQuizController(notify: NotifyFn) {
     waterfallScrollTop
   });
 
-  function calcElapsedSeconds(): number {
-    const start = Date.parse(examStartedAt.value);
-    return Number.isFinite(start) ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0;
-  }
+  const examAndExport = createQuizExamAndExport({
+    detail, progress, settings, questionById, queue, optionKeys, answers, fillAnswers, outcomes, shortSubmittedIds,
+    isExam, examStartedAt, examSubmitted, examSubmitting, examElapsedSeconds, examAnsweredCount, examGradableCount,
+    wrongOnlyActive, exportingNote, exportModalOpen, exportDocsBusy,
+    hasShortSubmitted, refreshProgressOnly, persistSnapshot, notify
+  });
+  const {
+    examLimitMinutes, examCountdown, setExamLimitMinutes, calcElapsedSeconds,
+    submitExam, handleExportDocuments, exportMistakes
+  } = examAndExport;
 
   let lastSnapshotKeyword = "";
   let keywordPersistTimer: number | undefined;
@@ -233,40 +230,21 @@ export function useQuizController(notify: NotifyFn) {
       if (detail.value?.meta.id !== bankId) return;
       if (preserveState) {
         const merged = mergePreservedRoundState({
-          bankId,
-          nextQueue: round.questionIds,
-          prevQueue: queue.value,
-          prevCursor: cursor.value,
-          nextOptionKeys: round.optionKeys,
-          prevOptionKeys: optionKeys.value,
-          prevAnswers: answers.value,
-          prevFillAnswers: fillAnswers.value,
-          prevOutcomes: outcomes.value,
-          prevShortSubmittedIds: shortSubmittedIds.value,
-          questionById: questionById.value,
-          progressRecords: progress.value?.records ?? {}
+          bankId, nextQueue: round.questionIds, prevQueue: queue.value, prevCursor: cursor.value,
+          nextOptionKeys: round.optionKeys, prevOptionKeys: optionKeys.value, prevAnswers: answers.value,
+          prevFillAnswers: fillAnswers.value, prevOutcomes: outcomes.value, prevShortSubmittedIds: shortSubmittedIds.value,
+          questionById: questionById.value, progressRecords: progress.value?.records ?? {}
         });
-        queue.value = round.questionIds;
-        optionKeys.value = merged.optionKeys;
-        roundSeed.value = round.seed;
-        cursor.value = merged.cursor;
-        answers.value = merged.answers;
-        fillAnswers.value = merged.fillAnswers;
-        outcomes.value = merged.outcomes;
-        shortSubmittedIds.value = merged.shortSubmittedIds;
-        wrongOnlyActive.value = wrongOnly;
-        roundNotice.value = "";
+        queue.value = round.questionIds; optionKeys.value = merged.optionKeys; roundSeed.value = round.seed;
+        cursor.value = merged.cursor; answers.value = merged.answers; fillAnswers.value = merged.fillAnswers;
+        outcomes.value = merged.outcomes; shortSubmittedIds.value = merged.shortSubmittedIds;
+        wrongOnlyActive.value = wrongOnly; roundNotice.value = "";
       } else {
-        queue.value = round.questionIds;
-        optionKeys.value = round.optionKeys;
-        roundSeed.value = round.seed;
-        cursor.value = 0;
+        queue.value = round.questionIds; optionKeys.value = round.optionKeys; roundSeed.value = round.seed; cursor.value = 0;
         answers.value = {}; fillAnswers.value = {}; outcomes.value = {}; shortSubmittedIds.value = [];
         wrongOnlyActive.value = wrongOnly; roundNotice.value = "";
-        examSubmitted.value = false;
-        examStartedAt.value = isExam.value ? new Date().toISOString() : "";
-        examElapsedSeconds.value = 0;
-        waterfallScrollTop.value = 0;
+        examSubmitted.value = false; examStartedAt.value = isExam.value ? new Date().toISOString() : "";
+        examElapsedSeconds.value = 0; examAndExport.resetOvertimeNotified(); waterfallScrollTop.value = 0;
         rebuildCurrentOptionOrder(false);
       }
       persistSnapshot();
@@ -315,19 +293,14 @@ export function useQuizController(notify: NotifyFn) {
     const prev = answerMode.value;
     if (prev === mode) return;
     const involvesExam = prev === "exam" || mode === "exam";
-    const hasActiveWork = Object.keys(answers.value).length > 0 || Object.keys(fillAnswers.value).length > 0 || Object.keys(outcomes.value).length > 0 || shortSubmittedIds.value.length > 0;
-    if (involvesExam && hasActiveWork && !examSubmitted.value && typeof window.confirm === "function") {
+    if (involvesExam && hasActiveRoundProgress() && typeof window.confirm === "function") {
       if (!window.confirm("切换模拟考试模式将重新抽题并清空当前作答，确认继续？")) return;
     }
     try {
       await persistSettings({ answerMode: mode } as SettingsPatch);
       // 刷题 ↔ 背题 保留当前轮次与作答进度，仅切入/切出模拟考试才重抽
-      if (involvesExam) {
-        wrongDrill.clearSaved();
-        await beginRound(false);
-      } else {
-        persistSnapshot();
-      }
+      if (involvesExam) { wrongDrill.clearSaved(); await beginRound(false); }
+      else persistSnapshot();
     } catch (err) {
       notify(`保存答题模式失败：${errText(err)}`, true);
     }
@@ -339,12 +312,9 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   function hasActiveRoundProgress(): boolean {
-    return (
-      !examSubmitted.value &&
-      (Object.keys(answers.value).length > 0 ||
-        Object.keys(fillAnswers.value).length > 0 ||
-        Object.keys(outcomes.value).length > 0 ||
-        shortSubmittedIds.value.length > 0)
+    return !examSubmitted.value && (
+      Object.keys(answers.value).length > 0 || Object.keys(fillAnswers.value).length > 0 ||
+      Object.keys(outcomes.value).length > 0 || shortSubmittedIds.value.length > 0
     );
   }
 
@@ -494,44 +464,6 @@ export function useQuizController(notify: NotifyFn) {
     }
   }
 
-  async function submitExam(): Promise<void> {
-    if (!detail.value || !isExam.value || examSubmitted.value || examSubmitting.value) return;
-    const unanswered = examGradableCount.value - examAnsweredCount.value;
-    if (unanswered > 0 && typeof window.confirm === "function" && !window.confirm(`还有 ${unanswered} 道可判分题未作答，确认交卷？`)) return;
-    examSubmitting.value = true;
-    const bankId = detail.value.meta.id;
-    try {
-      for (const id of queue.value) {
-        if (detail.value?.meta.id !== bankId) return;
-        if (outcomes.value[id]) continue;
-        const q = questionById.value.get(id);
-        if (!q || q.answer.length === 0) continue;
-        if (q.type === "short") {
-          const text = (fillAnswers.value[id] || "").trim();
-          if (text && !hasShortSubmitted(id)) {
-            await window.myvibe.submitQuizShortAnswer(toIpcPlain({ bankId, questionId: id, response: text }));
-            if (detail.value?.meta.id !== bankId) return;
-            shortSubmittedIds.value = [...shortSubmittedIds.value, id];
-          }
-          continue;
-        }
-        const response = q.type === "fill" ? fillPayloadFor(q, fillAnswers.value) : Array.from(answers.value[id] || []);
-        const outcome = await window.myvibe.submitQuizAnswer(toIpcPlain({ bankId, questionId: id, response }));
-        if (detail.value?.meta.id !== bankId) return;
-        if (!outcome.pendingAnswer) outcomes.value = { ...outcomes.value, [id]: outcome };
-      }
-      await refreshProgressOnly(bankId);
-      examElapsedSeconds.value = calcElapsedSeconds();
-      examSubmitted.value = true;
-      persistSnapshot();
-      notify("交卷完成，已生成成绩单");
-    } catch (err) {
-      notify(`交卷失败：${errText(err)}`, true);
-    } finally {
-      examSubmitting.value = false;
-    }
-  }
-
   async function removeFromWrongBook(q: QuizQuestion): Promise<void> {
     if (!detail.value) return;
     if (isExam.value && !examSubmitted.value) {
@@ -609,73 +541,8 @@ export function useQuizController(notify: NotifyFn) {
     importError.value = "";
   }
 
-  async function handleExportDocuments(req: {
-    scope: "round" | "bank";
-    formats: QuizExportFormat[];
-    variants: QuizExportVariant[];
-  }): Promise<void> {
-    if (!detail.value || exportDocsBusy.value) return;
-    exportDocsBusy.value = true;
-    try {
-      const useRound = req.scope === "round" && queue.value.length > 0;
-      const parts: string[] = [];
-      if (useRound) {
-        if (wrongOnlyActive.value) parts.push("错题专练");
-        parts.push(settings.value.shuffleQuestions ? "随机顺序" : "原序");
-        if (settings.value.shuffleOptions) parts.push("选项乱序");
-      } else {
-        parts.push("完整题库原序");
-      }
-      const res = await quizBridge().exportQuizDocuments(
-        toIpcPlain({
-          bankId: detail.value.meta.id,
-          formats: req.formats,
-          variants: req.variants,
-          ...(useRound
-            ? {
-                questionIds: [...queue.value],
-                optionKeys: { ...optionKeys.value }
-              }
-            : {}),
-          orderLabel: parts.join(" · ")
-        })
-      );
-      if (res.canceled) return;
-      exportModalOpen.value = false;
-      const warnHint = res.warnings.length > 0 ? `（${res.warnings.length} 条提示）` : "";
-      notify(`已导出 ${res.files.length} 个文件${warnHint}`);
-    } catch (err) {
-      notify(`导出失败：${errText(err)}`, true);
-    } finally {
-      exportDocsBusy.value = false;
-    }
-  }
-
   async function handleImportRequest(req: ImportModalRequest): Promise<void> {
     await runImportAction(req, { importBusy, importReceipt, importError, selectedBankId, reloadBanks, openBank: selectBank, refreshProgressOnly, notify });
-  }
-
-  function mistakeItems(scopeIds?: string[]) {
-    return collectMistakeItems({
-      questions: detail.value?.questions ?? [], scopeIds, fallbackWrongIds: progress.value?.wrongQuestionIds ?? [],
-      outcomes: outcomes.value, answers: answers.value, fillAnswers: fillAnswers.value, optionKeys: optionKeys.value
-    });
-  }
-
-  async function exportMistakes(scope: "bank" | "round" = "bank"): Promise<void> {
-    if (!detail.value || exportingNote.value) return;
-    const scopeIds = scope === "round" ? queue.value : undefined;
-    const items = mistakeItems(scopeIds).filter((it) => scope !== "round" || it.q);
-    if (items.length === 0) { notify("没有可导出的错题"); return; }
-    exportingNote.value = true;
-    try {
-      const { noteId, count } = await saveMistakesToPitfallNote(detail.value.meta, items);
-      notify(`已导出 ${count} 道错题到经验笔记：${noteId}`);
-    } catch (err) {
-      notify(`导出失败：${errText(err)}`, true);
-    } finally {
-      exportingNote.value = false;
-    }
   }
 
   async function clearProgress(): Promise<void> {
@@ -692,28 +559,19 @@ export function useQuizController(notify: NotifyFn) {
       jumpScrollTick.value += 1;
     }
   }
-  function nextQuestion(): void {
+  function stepQuestion(delta: 1 | -1): void {
     if (keyword.value.trim()) {
       const indices = matchedEntries.value.map((e) => e.i);
       if (indices.length === 0) return;
-      cursor.value = stepMatchingIndex(indices, cursor.value, 1, queue.value.length);
-    } else if (cursor.value < queue.value.length) {
-      cursor.value += 1;
-    }
-    persistSnapshot();
-    scrollCardIntoView(cursor.value);
-  }
-  function prevQuestion(): void {
-    if (keyword.value.trim()) {
-      const indices = matchedEntries.value.map((e) => e.i);
-      if (indices.length === 0) return;
-      cursor.value = stepMatchingIndex(indices, cursor.value, -1, queue.value.length);
+      cursor.value = stepMatchingIndex(indices, cursor.value, delta, queue.value.length);
     } else {
-      cursor.value = Math.max(0, cursor.value - 1);
+      cursor.value = delta > 0 ? Math.min(queue.value.length, cursor.value + 1) : Math.max(0, cursor.value - 1);
     }
     persistSnapshot();
     scrollCardIntoView(cursor.value);
   }
+  const nextQuestion = () => stepQuestion(1);
+  const prevQuestion = () => stepQuestion(-1);
   function jumpToQuestion(index: number): void {
     if (index < 0 || index >= queue.value.length) return;
     cursor.value = index;
@@ -754,14 +612,13 @@ export function useQuizController(notify: NotifyFn) {
     closeModals: () => { importModalOpen.value = false; exportModalOpen.value = false; editingQuestion.value = null; }
   });
 
-  const startExamTimer = () => {
-    if (timerId !== null) return;
-    if (isExam.value && !examSubmitted.value) examElapsedSeconds.value = calcElapsedSeconds();
-    timerId = setInterval(() => { if (isExam.value && !examSubmitted.value) examElapsedSeconds.value = calcElapsedSeconds(); }, 1000);
-  };
-  const stopExamTimer = () => { if (timerId !== null) { clearInterval(timerId); timerId = null; } };
-  onMounted(startExamTimer); onActivated(startExamTimer); onDeactivated(stopExamTimer);
-  onBeforeUnmount(() => { stopExamTimer(); if (keywordPersistTimer !== undefined && typeof window !== "undefined") { window.clearTimeout(keywordPersistTimer); keywordPersistTimer = undefined; persistSnapshot(); } });
+  onBeforeUnmount(() => {
+    if (keywordPersistTimer !== undefined && typeof window !== "undefined") {
+      window.clearTimeout(keywordPersistTimer);
+      keywordPersistTimer = undefined;
+      persistSnapshot();
+    }
+  });
 
   async function init(): Promise<void> {
     try {
@@ -777,13 +634,13 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   return {
-    loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick,
+    loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick, sideCollapsed,
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
-    examSubmitting, examElapsedText, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
+    examSubmitting, examElapsedText, examLimitMinutes, examCountdown, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
     tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
     answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, questionById, roundQuestions, currentQuestion, visibleEntries,
     showSummary, roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-    init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
+    init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit, setExamLimitMinutes,
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,

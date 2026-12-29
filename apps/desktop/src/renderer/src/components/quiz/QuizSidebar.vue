@@ -2,7 +2,10 @@
   <aside class="quiz-side">
     <div class="quiz-side-head">
       <h2 class="quiz-side-title">我的题库</h2>
-      <button type="button" class="btn btn-sm" :disabled="loading" @click="emit('refresh')">刷新</button>
+      <div class="quiz-side-head-actions">
+        <button type="button" class="btn btn-sm" :disabled="loading" @click="emit('refresh')">刷新</button>
+        <button type="button" class="btn btn-sm quiz-side-collapse-btn" title="收起题库栏" aria-label="收起题库栏" @click="emit('collapse')">«</button>
+      </div>
     </div>
     <div class="quiz-side-import-bar">
       <button type="button" class="btn btn-primary btn-sm quiz-full-btn" @click="emit('open-import')">导入 / 模板</button>
@@ -65,6 +68,7 @@ const emit = defineEmits<{
   (e: "remove", b: QuizBankSummary): void;
   (e: "rename", bankId: string, name: string): void;
   (e: "refresh"): void;
+  (e: "collapse"): void;
   (e: "open-import"): void;
   (e: "import-sample"): void;
 }>();

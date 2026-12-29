@@ -8,29 +8,47 @@
       <span v-if="sourceFile || q.source" class="quiz-source-text" :title="q.source || sourceFile">
         来源：{{ q.source || sourceFile }}
       </span>
-      <button
-        v-if="inWrongBook && !isUnsubmittedExam"
-        type="button"
-        class="quiz-icon-btn quiz-remove-wrong-btn"
-        title="仅从错题本移除，保留答题记录"
-        @click="emit('remove-wrong', q)"
-      >
-        移出错题
-      </button>
-      <button
-        type="button"
-        class="quiz-icon-btn"
-        :class="{ 'is-fav': favorite }"
-        :title="favorite ? '取消收藏' : '收藏本题'"
-        @click="emit('toggle-favorite', q)"
-      >
-        {{ favorite ? "★ 已收藏" : "☆ 收藏" }}
-      </button>
-      <button type="button" class="quiz-icon-btn" title="编辑本题题干/答案/解析" @click="emit('edit', q)">编辑</button>
-      <span v-if="outcome && graded && !missingAnswer" class="quiz-result-chip" :class="outcome.correct ? 'is-correct' : 'is-wrong'">
-        {{ outcome.correct ? "✓ 答对" : "✗ 答错" }}
-      </span>
-      <span v-else-if="q.type === 'short' && shortSubmitted && mode !== 'exam'" class="quiz-result-chip is-pending">待自评</span>
+      <div class="quiz-card-actions">
+        <button
+          v-if="inWrongBook && !isUnsubmittedExam"
+          type="button"
+          class="quiz-icon-btn quiz-remove-wrong-btn"
+          title="仅从错题本移除，保留答题记录"
+          @click="emit('remove-wrong', q)"
+        >
+          移出错题
+        </button>
+        <button
+          type="button"
+          class="quiz-icon-btn"
+          :class="{ 'is-fav': favorite }"
+          :title="favorite ? '取消收藏' : '收藏本题'"
+          @click="emit('toggle-favorite', q)"
+        >
+          {{ favorite ? "★ 已收藏" : "☆ 收藏" }}
+        </button>
+        <button
+          v-if="canRedo"
+          type="button"
+          class="quiz-icon-btn quiz-card-ghost-act"
+          title="清除本题作答并重新作答"
+          @click="onRedo"
+        >
+          重做
+        </button>
+        <button
+          type="button"
+          class="quiz-icon-btn quiz-card-ghost-act"
+          title="编辑本题题干/答案/解析"
+          @click="emit('edit', q)"
+        >
+          编辑
+        </button>
+        <span v-if="outcome && graded && !missingAnswer" class="quiz-result-chip" :class="outcome.correct ? 'is-correct' : 'is-wrong'">
+          {{ outcome.correct ? "✓ 答对" : "✗ 答错" }}
+        </span>
+        <span v-else-if="q.type === 'short' && shortSubmitted && mode !== 'exam'" class="quiz-result-chip is-pending">待自评</span>
+      </div>
     </div>
 
     <div class="quiz-stem quiz-rich" v-html="quizRichHtml(q.stem)"></div>
@@ -76,7 +94,6 @@
         <span class="quiz-short-compare">{{ outcome ? "可反复改评：" : "对照答案自评：" }}</span>
         <button type="button" class="btn btn-sm btn-primary" :disabled="busy" @click="emit('self-assess', q, true)">我答对了</button>
         <button type="button" class="btn btn-sm" :disabled="busy" @click="emit('self-assess', q, false)">没答对</button>
-        <button v-if="mode === 'practice' && shortSubmitted" type="button" class="btn btn-sm" title="重新作答本题" @click="emit('redo-short', q)">重做</button>
       </div>
       <div v-if="outcome && !missingAnswer && mode !== 'review'" class="quiz-short-state" :class="outcome.correct ? 'is-ok' : 'is-bad'">
         {{ outcome.correct ? "✓ 当前自评：答对" : "✗ 当前自评：没答对" }}
@@ -164,7 +181,7 @@
     </div>
 
     <!-- 底部操作：提交答案必须排在「下一题」之前 -->
-    <div class="quiz-actions quiz-card-footer">
+    <div v-if="showCardFooter" class="quiz-actions quiz-card-footer">
       <button
         v-if="mode === 'practice' && !outcome && needsManualSubmit"
         type="button"
@@ -173,15 +190,6 @@
         @click="emit('submit-answer', q)"
       >
         提交答案
-      </button>
-      <button
-        v-if="mode === 'practice' && outcome && !missingAnswer && q.type !== 'short'"
-        type="button"
-        class="btn btn-sm"
-        title="清除本题作答并重新作答"
-        @click="emit('redo-question', q)"
-      >
-        重做本题
       </button>
       <button
         v-if="viewMode === 'single'"
@@ -271,6 +279,19 @@ const correctAnswerLabel = computed(() =>
 );
 const feedbackExplanation = computed(() => props.q.explanation || props.outcome?.explanation);
 const optionExplainRows = computed(() => buildOptionExplainRows(props.q, props.displayKeys));
+const canRedo = computed(() =>
+  props.mode === "practice" &&
+  !missingAnswer.value &&
+  (props.q.type === "short" ? props.shortSubmitted || Boolean(props.outcome) : Boolean(props.outcome))
+);
+const showCardFooter = computed(() =>
+  (props.mode === "practice" && !props.outcome && needsManualSubmit.value) || props.viewMode === "single"
+);
+
+function onRedo(): void {
+  if (props.q.type === "short") emit("redo-short", props.q);
+  else emit("redo-question", props.q);
+}
 
 function assetUrl(rel: string): string {
   return window.myvibe.getQuizAssetUrl(rel);

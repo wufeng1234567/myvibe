@@ -1,6 +1,7 @@
 <template>
-  <div class="quiz-workbench">
+  <div class="quiz-workbench" :class="{ 'is-side-collapsed': sideCollapsed }">
     <QuizSidebar
+      v-if="!sideCollapsed"
       :banks="banks"
       :selected-bank-id="selectedBankId"
       :loading="loading"
@@ -8,11 +9,13 @@
       @remove="removeBank"
       @rename="renameBank"
       @refresh="reloadBanks"
+      @collapse="sideCollapsed = true"
       @open-import="importModalOpen = true"
       @import-sample="handleImportRequest({ kind: 'sample' })"
     />
 
     <PaneResizer
+      v-if="!sideCollapsed"
       storage-key="myvibe:pane-width:quiz-side"
       css-var="--quiz-side-width"
       :default-width="268"
@@ -27,6 +30,13 @@
     <section ref="mainRef" class="quiz-main" @scroll.passive="onMainScroll">
       <template v-if="detail">
         <header class="quiz-head">
+          <button
+            v-if="sideCollapsed"
+            type="button"
+            class="btn btn-sm quiz-side-expand-btn"
+            title="展开题库栏"
+            @click="sideCollapsed = false"
+          >展开题库</button>
           <div class="quiz-head-text">
             <h1 class="quiz-title" :title="detail.meta.name">{{ detail.meta.name }}</h1>
             <p class="quiz-desc">
@@ -49,6 +59,8 @@
           :exam-submitted="examSubmitted"
           :exam-submitting="examSubmitting"
           :exam-elapsed-text="examElapsedText"
+          :exam-limit-minutes="examLimitMinutes"
+          :exam-countdown="examCountdown"
           :exam-answered-count="examAnsweredCount"
           :exam-gradable-count="examGradableCount"
           :queue-count="queue.length"
@@ -77,6 +89,7 @@
           @shuffle-questions-change="onShuffleQuestionsModel"
           @shuffle-options-change="onShuffleOptionsModel"
           @save-round-limit="onRoundLimitModel"
+          @set-exam-limit="setExamLimitMinutes"
           @begin-round="redrawRound"
           @submit-exam="submitExam"
           @export-mistakes="exportMistakes('bank')"
@@ -153,12 +166,17 @@
         </div>
       </template>
 
-      <div v-else class="quiz-empty quiz-main-empty">
-        <p>从左侧选择题库开始刷题，或导入你的 JSON 题库。</p>
-        <div class="quiz-empty-btns">
-          <button type="button" class="btn btn-primary" @click="importModalOpen = true">导入 / 模板</button>
+      <template v-else>
+        <header v-if="sideCollapsed" class="quiz-head quiz-head-empty">
+          <button type="button" class="btn btn-sm quiz-side-expand-btn" title="展开题库栏" @click="sideCollapsed = false">展开题库</button>
+        </header>
+        <div class="quiz-empty quiz-main-empty">
+          <p>从左侧选择题库开始刷题，或导入你的 JSON 题库。</p>
+          <div class="quiz-empty-btns">
+            <button type="button" class="btn btn-primary" @click="importModalOpen = true">导入 / 模板</button>
+          </div>
         </div>
-      </div>
+      </template>
     </section>
 
     <PaneResizer
@@ -187,9 +205,12 @@
       :favorite-count="favoriteIds.length"
       :last-answered-text="lastAnsweredText"
       :status-of="statusOf"
+      :weak-tags="weakTags"
+      :active-tag="tagFilter"
       @jump="jumpToQuestion"
       @next-unanswered="jumpNextUnanswered(statusOf)"
       @clear-wrong="clearAllWrongBook"
+      @filter-tag="setTagFilter"
     />
 
     <QuizImportModal
@@ -227,7 +248,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useScrollAnchor } from "../utils/useScrollAnchor.js";
-import { computeSheetStatus, readFillValues } from "./quiz/quizRoundHelpers.js";
+import { computeSheetStatus, computeWeakTagInsights, readFillValues } from "./quiz/quizRoundHelpers.js";
 import { useQuizController } from "./quiz/useQuizController.js";
 import QuizSidebar from "./quiz/QuizSidebar.vue";
 import QuizToolbar from "./quiz/QuizToolbar.vue";
@@ -242,13 +263,13 @@ import "./quizView.css";
 
 const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }>();
 const {
-  loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick,
-  queue, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted, examSubmitting, examElapsedText, examAnsweredCount, examGradableCount,
+  loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick, sideCollapsed,
+  queue, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted, examSubmitting, examElapsedText, examLimitMinutes, examCountdown, examAnsweredCount, examGradableCount,
   exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
   importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
   answerMode, isExam, selectedTypes, favoriteIds, questionById, visibleEntries, showSummary, roundNotice,
   roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
-  init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit,
+  init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit, setExamLimitMinutes,
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
@@ -258,6 +279,9 @@ const {
 } = useQuizController((msg, isError) => emit("notify", msg, isError));
 
 const sourceFileBase = computed(() => (detail.value?.meta.sourceFile || "").split(/[\\/]/).pop() || "");
+const weakTags = computed(() =>
+  detail.value ? computeWeakTagInsights(detail.value.questions, progress.value?.records ?? {}) : []
+);
 
 const mainRef = ref<HTMLElement | null>(null);
 const skipAnchorRestore = ref(false);

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { QuizAnswerOutcome, QuizQuestion } from "@myvibe/core";
+import type { QuizAnswerOutcome, QuizProgressRecord, QuizQuestion } from "@myvibe/core";
 import {
   buildMistakesMarkdown,
   buildOptionExplainRows,
   computeSheetStatus,
+  computeWeakTagInsights,
   expectedDisplayLabels,
   findNextUnansweredIndex,
   formatElapsed,
@@ -19,6 +20,7 @@ import {
   userAnswerDisplay
 } from "../src/renderer/src/components/quiz/quizRoundHelpers.js";
 import { collectMistakeItems } from "../src/renderer/src/components/quiz/quizIOActions.js";
+import { formatExamCountdown } from "../src/renderer/src/components/quiz/quizExamAndExport.js";
 import { nextQuizShuffleSeed, reshuffleOptionKeys } from "../src/renderer/src/components/quizViewHelpers.js";
 
 function makeQuestion(overrides: Partial<QuizQuestion> = {}): QuizQuestion {
@@ -472,5 +474,114 @@ describe("quizRoundHelpers", () => {
     // 2 选项判断题保持纯随机洗牌，不强行偏置为固定反转
     const twoA = reshuffleOptionKeys(["T", "F"], 7, [["T", "F"]]);
     assert.deepEqual([...twoA].sort(), ["F", "T"]);
+  });
+
+  it("formats exam countdown across unlimited, normal, warning, and overtime states", () => {
+    assert.deepEqual(formatExamCountdown(65, 0), {
+      text: "01:05",
+      remainingSeconds: 0,
+      isWarning: false,
+      isOvertime: false
+    });
+    assert.deepEqual(formatExamCountdown(60, 30), {
+      text: "剩 29:00",
+      remainingSeconds: 1740,
+      isWarning: false,
+      isOvertime: false
+    });
+    assert.deepEqual(formatExamCountdown(1499, 30), {
+      text: "剩 05:01",
+      remainingSeconds: 301,
+      isWarning: false,
+      isOvertime: false
+    });
+    assert.deepEqual(formatExamCountdown(1500, 30), {
+      text: "剩 05:00",
+      remainingSeconds: 300,
+      isWarning: true,
+      isOvertime: false
+    });
+    assert.deepEqual(formatExamCountdown(1799, 30), {
+      text: "剩 00:01",
+      remainingSeconds: 1,
+      isWarning: true,
+      isOvertime: false
+    });
+    assert.deepEqual(formatExamCountdown(900, 15), {
+      text: "超时 +00:00",
+      remainingSeconds: 0,
+      isWarning: false,
+      isOvertime: true
+    });
+    assert.deepEqual(formatExamCountdown(965, 15), {
+      text: "超时 +01:05",
+      remainingSeconds: -65,
+      isWarning: false,
+      isOvertime: true
+    });
+  });
+
+  it("computes weak tag insights sorted by lowest accuracy then highest wrong and answered counts", () => {
+    const rec = (questionId: string, overrides: Partial<QuizProgressRecord>): QuizProgressRecord => ({
+      questionId,
+      attempts: 1,
+      correctCount: 1,
+      lastCorrect: true,
+      ...overrides
+    });
+
+    const questions: QuizQuestion[] = [
+      // "数据库": 1/1 wrong -> accuracy 0, wrong 1, answered 1; generic subtype tags must be ignored
+      makeQuestion({ id: "q1", type: "short", tags: ["数据库", "简答题", "计算题", "设计题", "数据库"] }),
+      // "算法": 2/4 wrong (lastCorrect=false & attempts>correctCount) -> accuracy 50, wrong 2, answered 4
+      makeQuestion({ id: "q2", tags: ["算法"] }),
+      makeQuestion({ id: "q3", tags: ["算法"] }),
+      makeQuestion({ id: "q4", tags: ["算法"] }),
+      makeQuestion({ id: "q5", tags: ["算法"] }),
+      // "网络": 1/2 wrong (inWrongBook=true) -> accuracy 50, wrong 1, answered 2
+      makeQuestion({ id: "q6", tags: ["网络"] }),
+      makeQuestion({ id: "q7", tags: ["网络"] }),
+      // "并发": 1/3 wrong -> accuracy 67, wrong 1, answered 3 (4th tag, capped by default maxTags=3)
+      makeQuestion({ id: "q8", tags: ["并发"] }),
+      makeQuestion({ id: "q9", tags: ["并发"] }),
+      makeQuestion({ id: "q10", tags: ["并发"] }),
+      // "基础": 0 wrong + 1 untouched favorite-only -> excluded
+      makeQuestion({ id: "q11", tags: ["基础"] }),
+      makeQuestion({ id: "q12", tags: ["基础"] })
+    ];
+
+    const records: Record<string, QuizProgressRecord> = {
+      q1: rec("q1", { attempts: 1, correctCount: 0, lastCorrect: false }),
+      q2: rec("q2", { attempts: 1, correctCount: 0, lastCorrect: false }),
+      q3: rec("q3", { attempts: 2, correctCount: 1, lastCorrect: true }),
+      q4: rec("q4", { attempts: 1, correctCount: 1, lastCorrect: true }),
+      q5: rec("q5", { attempts: 1, correctCount: 1, lastCorrect: true }),
+      q6: rec("q6", { attempts: 1, correctCount: 1, lastCorrect: true, inWrongBook: true }),
+      q7: rec("q7", { attempts: 1, correctCount: 1, lastCorrect: true }),
+      q8: rec("q8", { attempts: 1, correctCount: 0, lastCorrect: false }),
+      q9: rec("q9", { attempts: 1, correctCount: 1, lastCorrect: true }),
+      q10: rec("q10", { attempts: 1, correctCount: 1, lastCorrect: true }),
+      q11: rec("q11", { attempts: 1, correctCount: 1, lastCorrect: true }),
+      q12: rec("q12", { attempts: 0, correctCount: 0, lastCorrect: null, favorite: true })
+    };
+
+    assert.deepEqual(computeWeakTagInsights(questions, records), [
+      { tag: "数据库", wrong: 1, answered: 1, accuracy: 0 },
+      { tag: "算法", wrong: 2, answered: 4, accuracy: 50 },
+      { tag: "网络", wrong: 1, answered: 2, accuracy: 50 }
+    ]);
+
+    assert.deepEqual(computeWeakTagInsights(questions, records, 2), [
+      { tag: "数据库", wrong: 1, answered: 1, accuracy: 0 },
+      { tag: "算法", wrong: 2, answered: 4, accuracy: 50 }
+    ]);
+
+    assert.deepEqual(computeWeakTagInsights(questions, records, 5).map((item) => item.tag), [
+      "数据库",
+      "算法",
+      "网络",
+      "并发"
+    ]);
+    assert.deepEqual(computeWeakTagInsights(questions, records, 0), []);
   });
 });

@@ -21,6 +21,23 @@
       </div>
       <div>最近 {{ lastAnsweredText }}</div>
     </div>
+    <div v-if="weakTags && weakTags.length > 0" class="quiz-sheet-weak">
+      <div class="quiz-sheet-weak-title">薄弱知识点</div>
+      <div class="quiz-sheet-weak-chips">
+        <button
+          v-for="item in weakTags"
+          :key="item.tag"
+          type="button"
+          class="quiz-sheet-weak-chip"
+          :class="{ 'is-active': activeTag === item.tag }"
+          :title="activeTag === item.tag ? '取消该标签筛选' : `错 ${item.wrong}/${item.answered} 题，点击专练`"
+          @click="emit('filter-tag', activeTag === item.tag ? '' : item.tag)"
+        >
+          <span class="quiz-sheet-weak-name">{{ item.tag }}</span>
+          <span class="quiz-sheet-weak-rate">· {{ item.accuracy }}%</span>
+        </button>
+      </div>
+    </div>
     <div class="quiz-sheet-legend">
       <span><i class="quiz-sheet-dot is-correct" />答对</span>
       <span><i class="quiz-sheet-dot is-wrong" />答错</span>
@@ -69,6 +86,8 @@ const props = defineProps<{
   favoriteCount: number;
   lastAnsweredText: string;
   statusOf: (qid: string) => string;
+  weakTags?: Array<{ tag: string; wrong: number; answered: number; accuracy: number }>;
+  activeTag?: string;
 }>();
 
 const hasPending = computed(() =>
@@ -83,6 +102,7 @@ const emit = defineEmits<{
   (e: "jump", index: number): void;
   (e: "next-unanswered"): void;
   (e: "clear-wrong"): void;
+  (e: "filter-tag", tag: string): void;
 }>();
 
 function cellTitle(index: number, qid: string): string {

@@ -2,10 +2,70 @@
  * 刷题纯函数辅助：多空填空读写、已答统计、展示字母映射、多选三态、
  * 关键词过滤与错题经验笔记 Markdown 生成。全部无副作用、可单测。
  */
-import type { QuizAnswerOutcome, QuizOption, QuizQuestion } from "@myvibe/core";
+import type { QuizAnswerOutcome, QuizOption, QuizProgressRecord, QuizQuestion } from "@myvibe/core";
 import { displayLetterAt, questionTypeKind, typeLabelFor } from "../quizViewHelpers.js";
 
 const ANSWER_GROUP_ORDER = ["单选题", "多选题", "判断题", "填空题", "简答题", "计算题", "设计题"];
+
+export interface WeakTagInsight {
+  tag: string;
+  wrong: number;
+  answered: number;
+  accuracy: number;
+}
+
+const GENERIC_SUBTYPE_TAGS = new Set(["简答题", "计算题", "设计题"]);
+
+/** 按知识点标签聚合已答与错题统计，忽略通用主观题子类型标签，返回最薄弱的前 maxTags 项 */
+export function computeWeakTagInsights(
+  questions: readonly QuizQuestion[],
+  progressRecords: Record<string, QuizProgressRecord>,
+  maxTags = 3
+): WeakTagInsight[] {
+  const limit = Math.max(0, Math.floor(maxTags));
+  if (limit === 0) return [];
+  const stats = new Map<string, { wrong: number; answered: number }>();
+
+  for (const q of questions) {
+    const rec = progressRecords[q.id];
+    if (!rec) continue;
+    // 未自评的主观题（lastCorrect === null 且不在错题本）不计入薄弱/错误统计
+    if (rec.lastCorrect === null && !rec.inWrongBook) continue;
+    if (rec.attempts <= 0 && !rec.inWrongBook) continue;
+
+    const tags = new Set<string>();
+    for (const raw of q.tags) {
+      const tag = raw.trim();
+      if (!tag || GENERIC_SUBTYPE_TAGS.has(tag)) continue;
+      tags.add(tag);
+    }
+    if (tags.size === 0) continue;
+
+    const isWrong = Boolean(rec.inWrongBook) || rec.lastCorrect === false || (rec.lastCorrect !== null && rec.attempts > rec.correctCount);
+    for (const tag of tags) {
+      const entry = stats.get(tag) ?? { wrong: 0, answered: 0 };
+      entry.answered += 1;
+      if (isWrong) entry.wrong += 1;
+      stats.set(tag, entry);
+    }
+  }
+
+  const insights: WeakTagInsight[] = [];
+  for (const [tag, { wrong, answered }] of stats) {
+    if (wrong <= 0) continue;
+    const accuracy = answered > 0 ? Math.round(((answered - wrong) / answered) * 100) : 0;
+    insights.push({ tag, wrong, answered, accuracy });
+  }
+
+  insights.sort(
+    (a, b) =>
+      a.accuracy - b.accuracy ||
+      b.wrong - a.wrong ||
+      b.answered - a.answered ||
+      a.tag.localeCompare(b.tag, "zh-CN")
+  );
+  return insights.slice(0, limit);
+}
 
 export function buildAnswerSheetGroups(queue: string[], byId: Map<string, QuizQuestion>) {
   const map = new Map<string, Array<{ i: number; qid: string }>>();

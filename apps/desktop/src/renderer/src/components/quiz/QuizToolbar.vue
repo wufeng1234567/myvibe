@@ -43,7 +43,27 @@
                 <option :value="0">全部</option><option :value="10">10</option><option :value="20">20</option><option :value="50">50</option>
               </select>
             </div>
+            <div v-if="isExam" class="quiz-pop-row">
+              <label class="quiz-pop-label" for="quiz-exam-limit-select">考试限时</label>
+              <select id="quiz-exam-limit-select" :value="examLimitMinutes ?? 0" class="quiz-select" @change="onExamLimitChange">
+                <option :value="0">不限时</option>
+                <option :value="15">15 分钟</option>
+                <option :value="30">30 分钟</option>
+                <option :value="45">45 分钟</option>
+                <option :value="60">60 分钟</option>
+              </select>
+            </div>
             <button type="button" class="btn btn-sm quiz-pop-full" @click="onBeginRound(false)">重新抽题</button>
+            <details class="quiz-shortcut-details">
+              <summary class="quiz-shortcut-summary">快捷键说明</summary>
+              <ul class="quiz-shortcut-list">
+                <li><span class="quiz-shortcut-keys"><kbd>←</kbd><kbd>→</kbd></span><span>切题</span></li>
+                <li><span class="quiz-shortcut-keys"><kbd>1-4</kbd><kbd>A-D</kbd></span><span>逐题选选项</span></li>
+                <li><span class="quiz-shortcut-keys"><kbd>Enter</kbd></span><span>提交</span></li>
+                <li><span class="quiz-shortcut-keys"><kbd>Ctrl+Enter</kbd></span><span>主观题提交</span></li>
+                <li><span class="quiz-shortcut-keys"><kbd>Esc</kbd></span><span>关闭弹窗</span></li>
+              </ul>
+            </details>
           </div>
         </div>
         <button
@@ -57,7 +77,14 @@
 
       <div class="quiz-toolbar-group quiz-toolbar-right">
         <template v-if="isExam">
-          <span class="quiz-exam-timer" title="考试计时">⏱ {{ examElapsedText }}</span>
+          <span
+            class="quiz-exam-timer"
+            :class="{
+              'is-warn': (examLimitMinutes ?? 0) > 0 && examCountdown?.isWarning,
+              'is-overtime': (examLimitMinutes ?? 0) > 0 && examCountdown?.isOvertime
+            }"
+            :title="(examLimitMinutes ?? 0) > 0 ? `考试限时 ${examLimitMinutes} 分钟` : '考试计时'"
+          >⏱ {{ (examLimitMinutes ?? 0) > 0 && examCountdown ? examCountdown.text : examElapsedText }}</span>
           <button v-if="!examSubmitted" type="button" class="btn btn-primary btn-sm" :disabled="examSubmitting || (examGradableCount ?? queueCount) === 0" @click="emit('submit-exam')">
             {{ examSubmitting ? "交卷中…" : `交卷 (已答 ${examAnsweredCount}/${examGradableCount ?? queueCount})` }}
           </button>
@@ -113,6 +140,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { QuizQuestionType } from "@myvibe/core";
 import type { AnswerModeValue } from "./quizBridge.js";
+import type { ExamCountdown } from "./quizExamAndExport.js";
 
 const props = defineProps<{
   answerMode: AnswerModeValue;
@@ -124,6 +152,8 @@ const props = defineProps<{
   examSubmitted: boolean;
   examSubmitting: boolean;
   examElapsedText: string;
+  examLimitMinutes?: number;
+  examCountdown?: ExamCountdown;
   examAnsweredCount: number;
   examGradableCount?: number;
   queueCount: number;
@@ -155,6 +185,7 @@ const emit = defineEmits<{
   (e: "shuffle-questions-change", value: boolean): void;
   (e: "shuffle-options-change", value: boolean): void;
   (e: "save-round-limit", value: number): void;
+  (e: "set-exam-limit", minutes: number): void;
   (e: "begin-round", wrongOnly: boolean): void;
   (e: "submit-exam"): void;
   (e: "export-mistakes"): void;
@@ -193,6 +224,7 @@ function toggleMenu(which: "settings" | "more"): void {
 function onShuffleQuestions(e: Event): void { emit("shuffle-questions-change", (e.target as HTMLInputElement).checked); }
 function onShuffleOptions(e: Event): void { emit("shuffle-options-change", (e.target as HTMLInputElement).checked); }
 function onLimitChange(e: Event): void { emit("save-round-limit", Number((e.target as HTMLSelectElement).value)); }
+function onExamLimitChange(e: Event): void { emit("set-exam-limit", Number((e.target as HTMLSelectElement).value)); }
 
 function onBeginRound(wrongOnly: boolean): void {
   openMenu.value = null;
