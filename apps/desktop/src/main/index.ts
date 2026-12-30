@@ -64,32 +64,33 @@ const MAIN_DIR = path.basename(RAW_MAIN_DIR) === "chunks" ? path.dirname(RAW_MAI
 const IS_SMOKE_MODE = process.env.MYVIBE_SMOKE_TEST === "1";
 const IS_QUICK_NOTE_LAUNCH = hasQuickNoteArg(process.argv);
 
-function resolveRepoRoot(): string {
-  let cursor = MAIN_DIR;
-  for (let i = 0; i < 6; i += 1) {
-    if (fs.existsSync(path.join(cursor, "pnpm-workspace.yaml"))) {
+function findMyVibeRepoRoot(startDir: string): string | null {
+  let cursor = startDir;
+  // 向上最多 10 层：同时兼容开发态（out/main，4 层）与本地免安装打包态（release/win-unpacked/resources/app.asar/out/main，8 层）
+  for (let i = 0; i < 10; i += 1) {
+    if (
+      fs.existsSync(path.join(cursor, "pnpm-workspace.yaml")) &&
+      fs.existsSync(path.join(cursor, "apps", "desktop", "package.json"))
+    ) {
       return cursor;
     }
     const parent = path.dirname(cursor);
     if (parent === cursor) break;
     cursor = parent;
   }
-  return path.resolve(MAIN_DIR, "../../..");
+  return null;
+}
+
+function resolveRepoRoot(): string {
+  return findMyVibeRepoRoot(MAIN_DIR) ?? path.resolve(MAIN_DIR, "../../..");
 }
 
 function resolveDataRoot(): string {
   if (process.env.MYVIBE_HOME) return path.resolve(process.env.MYVIBE_HOME);
   if (process.env.BRICKS_ROOT) return path.resolve(process.env.BRICKS_ROOT);
 
-  let cursor = MAIN_DIR;
-  for (let i = 0; i < 6; i += 1) {
-    if (fs.existsSync(path.join(cursor, "pnpm-workspace.yaml"))) {
-      return path.resolve(cursor, "..", "myvibe-data");
-    }
-    const parent = path.dirname(cursor);
-    if (parent === cursor) break;
-    cursor = parent;
-  }
+  const repoRoot = findMyVibeRepoRoot(MAIN_DIR);
+  if (repoRoot) return path.resolve(repoRoot, "..", "myvibe-data");
   return path.join(app.getPath("userData"), "myvibe-data");
 }
 
