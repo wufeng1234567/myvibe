@@ -45,7 +45,13 @@ export function normalizeQuizQuestionType(value: unknown): QuizQuestionType | nu
   if (s.includes("多选") || s.includes("多项选择") || s.includes("multiple")) return "multiple";
   if (s.includes("判断") || s.includes("是非") || s.includes("judge") || s.includes("true_false") || s.includes("truefalse")) return "judge";
   if (s.includes("填空") || s.includes("fill") || s.includes("blank")) return "fill";
-  if (s.includes("简答") || s.includes("问答") || s.includes("主观") || s.includes("计算") || s.includes("设计") || s.includes("short")) return "short";
+  if (
+    s.includes("简答") || s.includes("问答") || s.includes("主观") ||
+    s.includes("计算") || s.includes("设计") || s.includes("编程") ||
+    s.includes("代码") || s.includes("论述") || s.includes("案例") ||
+    s.includes("作图") || s.includes("翻译") || s.includes("写作") ||
+    s.includes("short")
+  ) return "short";
   if (s.includes("单选") || s.includes("单项选择") || s.includes("single") || s === "choice") return "single";
   return null;
 }
@@ -544,6 +550,10 @@ export function normalizeQuizQuestionDraft(
     return { question: null, issues };
   }
 
+  const rawGroupId = typeof r.groupId === "string" ? cleanQuizText(r.groupId).replace(/\s+/g, "-").slice(0, 80) : "";
+  const groupTitle = cleanQuizText(r.groupTitle ?? "").slice(0, 300);
+  const groupContext = cleanQuizText(r.groupContext ?? "").slice(0, 20000);
+
   const providedId = typeof r.id === "string" ? r.id.trim().replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 80) : "";
   const question: QuizQuestion = {
     id: providedId || `q-${String(index + 1).padStart(3, "0")}`,
@@ -556,6 +566,9 @@ export function normalizeQuizQuestionDraft(
     images: imageSources,
     source: cleanQuizText(r.source ?? ""),
     tags,
+    ...(rawGroupId ? { groupId: rawGroupId } : {}),
+    ...(groupTitle ? { groupTitle } : {}),
+    ...(groupContext ? { groupContext } : {}),
     order: typeof r.order === "number" && Number.isFinite(r.order) ? Math.max(0, Math.trunc(r.order)) : index
   };
   return { question, issues };

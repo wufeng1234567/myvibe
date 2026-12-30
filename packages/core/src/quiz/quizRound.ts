@@ -118,7 +118,24 @@ export function buildQuizRound(
   if (options.missingAnswerOnly) {
     pool = pool.filter((q) => q.answer.length === 0);
   }
-  if (mode === "random") pool = shuffleQuizArray(pool, rng);
+  if (mode === "random") {
+    const blocks: QuizQuestion[][] = [];
+    const blockByGroup = new Map<string, QuizQuestion[]>();
+    for (const q of pool) {
+      if (!q.groupId) {
+        blocks.push([q]);
+        continue;
+      }
+      const existing = blockByGroup.get(q.groupId);
+      if (existing) existing.push(q);
+      else {
+        const block = [q];
+        blockByGroup.set(q.groupId, block);
+        blocks.push(block);
+      }
+    }
+    pool = shuffleQuizArray(blocks, rng).flat();
+  }
 
   const rawLimit = options.limit ?? pool.length;
   const limit = Number.isFinite(rawLimit) ? Math.max(0, Math.floor(rawLimit)) : pool.length;

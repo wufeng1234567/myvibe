@@ -74,7 +74,8 @@
           :wrong-only-active="wrongOnlyActive"
           :exporting-note="exportingNote"
           :round-notice="roundNotice"
-          :selected-types="selectedTypes"
+          :selected-types="effectiveSelectedTypes"
+          :type-options="availableBaseTypes"
           :tag-filter="tagFilter"
           :available-tags="availableTags"
           :untouched-only="untouchedOnly"
@@ -124,7 +125,7 @@
 
         <div v-if="visibleEntries.length > 0" class="quiz-questions" :class="{ 'is-waterfall': viewMode === 'waterfall' }">
           <QuizCard
-            v-for="entry in renderedEntries"
+            v-for="(entry, renderIdx) in renderedEntries"
             :key="entry.q.id"
             :q="entry.q"
             :index="entry.i"
@@ -143,6 +144,8 @@
             :in-wrong-book="isInWrongBook(entry.q.id)"
             :source-file="detail.meta.sourceFile"
             :busy="examSubmitting"
+            :show-group-header="shouldShowGroupHeader(renderIdx)"
+            :grouped-follow="isGroupedFollow(renderIdx)"
             @toggle-option="toggleOptionFor"
             @update-short="updateFill"
             @update-blank="updateBlank"
@@ -290,8 +293,8 @@ const {
   queue, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted, examSubmitting, examElapsedText, examLimitMinutes, examCountdown, examAnsweredCount, examGradableCount,
   exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
   importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
-  answerMode, isExam, selectedTypes, favoriteIds, questionById, visibleEntries, showSummary, roundNotice,
-  roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
+  answerMode, isExam, effectiveSelectedTypes, favoriteIds, questionById, visibleEntries, showSummary, roundNotice,
+  roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, availableBaseTypes, answerSheetGroups, lastAnsweredText,
   init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit, setExamLimitMinutes,
   toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
   displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
@@ -306,6 +309,29 @@ const waterfallLimit = ref(WATERFALL_BATCH_SIZE);
 const renderedEntries = computed(() =>
   viewMode.value === "waterfall" ? visibleEntries.value.slice(0, waterfallLimit.value) : visibleEntries.value
 );
+
+function shouldShowGroupHeader(renderIdx: number): boolean {
+  const entry = renderedEntries.value[renderIdx];
+  const gid = entry?.q.groupId;
+  if (!gid) return false;
+  if (viewMode.value === "single") return true;
+  if (renderIdx === 0 || renderedEntries.value[renderIdx - 1]?.q.groupId !== gid) return true;
+  // 若同组前面连续条目均未携带标题/材料，则在本条首次补出共享材料
+  const hasMaterial = Boolean(entry.q.groupTitle || entry.q.groupContext);
+  if (!hasMaterial) return false;
+  for (let k = renderIdx - 1; k >= 0 && renderedEntries.value[k]?.q.groupId === gid; k -= 1) {
+    const prevQ = renderedEntries.value[k].q;
+    if (prevQ.groupTitle || prevQ.groupContext) return false;
+  }
+  return true;
+}
+
+function isGroupedFollow(renderIdx: number): boolean {
+  const entry = renderedEntries.value[renderIdx];
+  const gid = entry?.q.groupId;
+  if (!gid || viewMode.value === "single" || renderIdx === 0) return false;
+  return renderedEntries.value[renderIdx - 1]?.q.groupId === gid;
+}
 
 function targetPositionForCursor(): number {
   const pos = visibleEntries.value.findIndex((e) => e.i === cursor.value);

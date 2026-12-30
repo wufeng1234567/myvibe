@@ -604,7 +604,10 @@ export function exportQuizBankJson(
       explanation: q.explanation,
       images,
       source: q.source,
-      tags: [...q.tags]
+      tags: [...q.tags],
+      ...(q.groupId ? { groupId: q.groupId } : {}),
+      ...(q.groupTitle ? { groupTitle: q.groupTitle } : {}),
+      ...(q.groupContext ? { groupContext: q.groupContext } : {})
     };
   });
 

@@ -56,3 +56,15 @@ export {
   prepareQuizPaper,
   quizExportVariantLabel
 } from "./quizDocExport.js";
+export {
+  QUIZ_ANSWER_GROUP_ORDER,
+  QUIZ_BASE_TYPE_LABELS,
+  QUIZ_BASE_TYPE_SHORT_LABELS,
+  QUIZ_BASE_TYPE_TAGS,
+  QUIZ_SHORT_SUBTYPES,
+  computeFilterableQuizTags,
+  isTypeOrSubtypeTag,
+  resolveQuestionSubType,
+  resolveQuestionTypeKind,
+  resolveQuestionTypeLabel
+} from "./quizTaxonomy.js";

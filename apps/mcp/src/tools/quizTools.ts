@@ -34,7 +34,7 @@ import { z } from "zod";
 import { errText, okJson } from "../utils/response.js";
 
 const QUIZ_QUESTION_DRAFT_HINT =
-  'Question drafts: {type?: "single"|"multiple"|"judge"|"fill"|"short", stem, options?, answer?, fillBlanks?, explanation?, images?, source?, tags?}. Judge normalizes to T/F; multi-blank fill uses fillBlanks (2..16) with "|" per-blank synonyms; short stores reference answer/explanation; omit answer only when allowMissingAnswer=true.';
+  'Question drafts: {type?: "single"|"multiple"|"judge"|"fill"|"short", stem, options?, answer?, fillBlanks?, explanation?, images?, source?, tags?, groupId?, groupTitle?, groupContext?}. Keep type to the 5 primitives; for short subjective items attach ONE standard subtype tag in tags ("简答题"|"编程题"|"计算题"|"设计题"|"论述题"|"案例分析"|"作图题"|"翻译题"|"写作题"). Do NOT put "单选题"|"多选题"|"判断题"|"填空题" or bank-wide provenance (e.g. teacher/source labels) in per-question tags—use bank-level tags/sourceFile instead. For composite/passage-based problems, flatten each sub-question into its own item sharing groupId (plus groupTitle/groupContext) so grading, wrong-book, and grouped shuffling stay accurate. Judge normalizes to T/F; multi-blank fill uses fillBlanks (2..16) with "|" per-blank synonyms; omit answer only when allowMissingAnswer=true.';
 
 const QUIZ_AGENT_IMPORT_PLAYBOOK =
   "Import tips: convert formulas to LaTeX ($...$/$$...$$) and attach only numbered figures in images; for large exams split extraction across subagents returning JSON drafts and call quiz_import_bank once (never call quiz_append_questions concurrently); set allowMissingAnswer=true for keyless exams and backfill via quiz_update_question.";

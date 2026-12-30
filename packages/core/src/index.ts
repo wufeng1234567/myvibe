@@ -465,12 +465,22 @@ export {
   upsertInterviewSession
 } from "./interview/index.js";
 export {
+  QUIZ_ANSWER_GROUP_ORDER,
+  QUIZ_BASE_TYPE_LABELS,
+  QUIZ_BASE_TYPE_SHORT_LABELS,
+  QUIZ_BASE_TYPE_TAGS,
+  QUIZ_SHORT_SUBTYPES,
   buildQuizRound,
   cleanQuizText,
   clearQuizSessionSnapshot,
   clearQuizWrongBook,
+  computeFilterableQuizTags,
   createQuizSeed,
   isQuestionInWrongBook,
+  isTypeOrSubtypeTag,
+  resolveQuestionSubType,
+  resolveQuestionTypeKind,
+  resolveQuestionTypeLabel,
   deleteQuizBank,
   deleteQuizQuestion,
   ensureQuizInitialized,

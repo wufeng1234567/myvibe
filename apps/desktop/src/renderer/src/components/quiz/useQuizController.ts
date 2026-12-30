@@ -3,9 +3,16 @@
  * 主观题本轮重做与自评改评、背题/筛选/收藏/编辑/导入/错题导出与键盘快捷键。
  */
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from "vue";
+import { QUIZ_BASE_TYPE_SHORT_LABELS, computeFilterableQuizTags } from "@myvibe/core/browser";
 import type {
-  QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizBankSummary,
-  QuizImportResult, QuizQuestion, QuizQuestionType, QuizSettings
+  QuizAnswerOutcome,
+  QuizBankDetail,
+  QuizBankProgressSummary,
+  QuizBankSummary,
+  QuizImportResult,
+  QuizQuestion,
+  QuizQuestionType,
+  QuizSettings
 } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
@@ -122,10 +129,19 @@ export function useQuizController(notify: NotifyFn) {
   });
   const shortPendingAssess = computed(() => shortSubmittedIds.value.filter((id) => queue.value.includes(id) && !isPendingQuestion(id) && !outcomes.value[id]).length);
   const examElapsedText = computed(() => formatElapsed(examElapsedSeconds.value));
-  const availableTags = computed(() => {
-    const set = new Set<string>();
-    for (const q of detail.value?.questions ?? []) for (const t of q.tags) if (!["简答题", "计算题", "设计题"].includes(t)) set.add(t);
-    return [...set].sort();
+  const availableTags = computed(() => computeFilterableQuizTags(detail.value?.questions ?? []));
+  const availableBaseTypes = computed(() => {
+    const counts = new Map<QuizQuestionType, number>();
+    for (const q of detail.value?.questions ?? []) counts.set(q.type, (counts.get(q.type) ?? 0) + 1);
+    const order: QuizQuestionType[] = ["single", "multiple", "judge", "fill", "short"];
+    return order
+      .map((value) => ({ value, label: QUIZ_BASE_TYPE_SHORT_LABELS[value], count: counts.get(value) ?? 0 }))
+      .filter((item) => item.count > 0);
+  });
+  // 与当前题库实际存在的题型求交集，避免切库后被上一题库残留的全局 selectedTypes 幽灵过滤成 0 题
+  const effectiveSelectedTypes = computed(() => {
+    const present = new Set<string>(availableBaseTypes.value.map((item) => item.value));
+    return selectedTypes.value.filter((t) => present.has(t));
   });
   const answerSheetGroups = computed(() => buildAnswerSheetGroups(queue.value, questionById.value));
   const lastAnsweredText = computed(() => formatLastAnsweredAt(progress.value?.records ?? {}));
@@ -256,7 +272,7 @@ export function useQuizController(notify: NotifyFn) {
     try {
       const bankId = detail.value.meta.id;
       const preserveState = Boolean(opts.preserveState) && !isExam.value;
-      const types = opts.ignoreFilters ? [] : selectedTypes.value.filter((t): t is QuizQuestionType => VALID_TYPES.has(t));
+      const types = opts.ignoreFilters ? [] : effectiveSelectedTypes.value.filter((t): t is QuizQuestionType => VALID_TYPES.has(t));
       const req: StartReq = {
         bankId, mode: settings.value.shuffleQuestions ? "random" : "ordered",
         limit: roundLimit.value > 0 ? roundLimit.value : undefined, wrongOnly,
@@ -377,7 +393,8 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   async function toggleTypeFilter(t: QuizQuestionType): Promise<void> {
-    const next = selectedTypes.value.includes(t) ? selectedTypes.value.filter((x) => x !== t) : [...selectedTypes.value, t];
+    const base = effectiveSelectedTypes.value;
+    const next = base.includes(t) ? base.filter((x) => x !== t) : [...base, t];
     await persistSettings({ selectedTypes: next } as SettingsPatch);
     await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value });
   }
@@ -695,7 +712,7 @@ export function useQuizController(notify: NotifyFn) {
     examSubmitting, examElapsedText, examLimitMinutes, examCountdown, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
     tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
     answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, questionById, roundQuestions, currentQuestion, visibleEntries,
-    showSummary, roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, answerSheetGroups, lastAnsweredText,
+    showSummary, roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, availableBaseTypes, effectiveSelectedTypes, answerSheetGroups, lastAnsweredText,
     init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit, setExamLimitMinutes,
     toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
     displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,

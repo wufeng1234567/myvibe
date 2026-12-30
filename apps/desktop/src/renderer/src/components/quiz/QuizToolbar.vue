@@ -107,18 +107,25 @@
     </div>
 
     <div v-if="filtersOpen" class="quiz-filter-bar">
-      <div class="quiz-chip-group">
+      <div v-if="renderedTypeOptions.length > 0" class="quiz-chip-group">
         <button
-          v-for="chip in TYPE_CHIPS"
+          v-for="chip in renderedTypeOptions"
           :key="chip.value"
           type="button"
           class="quiz-chip"
           :class="{ active: selectedTypes.includes(chip.value) }"
           @click="emit('toggle-type', chip.value)"
-        >{{ chip.label }}</button>
+        >{{ chip.label }}<span v-if="chip.count !== undefined" class="quiz-chip-count">{{ chip.count }}</span></button>
       </div>
-      <select :value="tagFilter" class="quiz-select" aria-label="标签筛选" @change="emit('set-tag', ($event.target as HTMLSelectElement).value)">
+      <select
+        v-if="availableTags.length > 0 || Boolean(tagFilter)"
+        :value="tagFilter"
+        class="quiz-select"
+        aria-label="标签筛选"
+        @change="emit('set-tag', ($event.target as HTMLSelectElement).value)"
+      >
         <option value="">全部标签</option>
+        <option v-if="tagFilter && !availableTags.includes(tagFilter)" :value="tagFilter">{{ tagFilter }}</option>
         <option v-for="t in availableTags" :key="t" :value="t">{{ t }}</option>
       </select>
       <label class="quiz-check"><input type="checkbox" :checked="untouchedOnly" @change="emit('toggle-untouched')" />仅未答</label>
@@ -162,6 +169,7 @@ const props = defineProps<{
   exportingNote: boolean;
   roundNotice: string;
   selectedTypes: string[];
+  typeOptions?: Array<{ value: QuizQuestionType; label: string; count: number }>;
   tagFilter: string;
   availableTags: string[];
   untouchedOnly: boolean;
@@ -196,10 +204,13 @@ const emit = defineEmits<{
   (e: "clear-progress"): void;
 }>();
 
-const TYPE_CHIPS: Array<{ value: QuizQuestionType; label: string }> = [
+const TYPE_CHIPS: Array<{ value: QuizQuestionType; label: string; count?: number }> = [
   { value: "single", label: "单选" }, { value: "multiple", label: "多选" }, { value: "judge", label: "判断" },
-  { value: "fill", label: "填空" }, { value: "short", label: "主观题" }
+  { value: "fill", label: "填空" }, { value: "short", label: "主观" }
 ];
+const renderedTypeOptions = computed<Array<{ value: QuizQuestionType; label: string; count?: number }>>(() =>
+  props.typeOptions ? props.typeOptions : TYPE_CHIPS
+);
 
 const filtersOpen = ref(false);
 const openMenu = ref<"settings" | "more" | null>(null);

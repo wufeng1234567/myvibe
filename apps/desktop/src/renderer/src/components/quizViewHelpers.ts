@@ -1,46 +1,36 @@
 /**
- * QuizView 纯展示辅助：题型文案、标签过滤、确定性 mulberry32 选项洗牌。
+ * QuizView 纯展示辅助：复用 @myvibe/core 题型/子题型闭集合单一真源与确定性 mulberry32 选项洗牌。
  * 富文本渲染统一迁至 quiz/quizRichText.ts 并在此重导出保持兼容。
  */
+import {
+  QUIZ_BASE_TYPE_LABELS,
+  isTypeOrSubtypeTag,
+  resolveQuestionTypeKind,
+  resolveQuestionTypeLabel
+} from "@myvibe/core/browser";
 import type { QuizQuestion } from "@myvibe/core";
 import { escapeQuizHtml, quizRichHtml } from "./quiz/quizRichText.js";
 
 export { escapeQuizHtml, quizRichHtml };
 
-export const QUIZ_TYPE_LABELS: Record<string, string> = {
-  single: "单选题",
-  multiple: "多选题",
-  judge: "判断题",
-  fill: "填空题",
-  short: "主观题"
-};
+export const QUIZ_TYPE_LABELS: Readonly<Record<string, string>> = QUIZ_BASE_TYPE_LABELS;
 
 export function typeLabelFor(q: QuizQuestion): string {
-  if (q.type === "short") {
-    const sub = q.tags.find((t) => ["简答题", "计算题", "设计题"].includes(t));
-    return sub ?? "主观题";
-  }
-  return QUIZ_TYPE_LABELS[q.type] ?? q.type;
+  return resolveQuestionTypeLabel(q);
 }
 
 export function visibleTags(q: QuizQuestion): string[] {
-  const used = typeLabelFor(q);
-  return q.tags.filter((t) => t !== used);
+  return q.tags.filter((t) => t.trim() && !isTypeOrSubtypeTag(t));
 }
 
 export function questionTypeKind(q: QuizQuestion): string {
-  if (q.type === "short") {
-    if (q.tags.includes("计算题")) return "calc";
-    if (q.tags.includes("设计题")) return "design";
-    return "short";
-  }
-  return q.type;
+  return resolveQuestionTypeKind(q);
 }
 
 export function questionTypeShort(q: QuizQuestion): string {
   const kind = questionTypeKind(q);
   return (
-    { single: "单", multiple: "多", judge: "判", fill: "填", short: "简", calc: "计", design: "设" } as Record<string, string>
+    { single: "单", multiple: "多", judge: "判", fill: "填", short: "简", calc: "计", design: "设", code: "编" } as Record<string, string>
   )[kind] ?? "?";
 }
 

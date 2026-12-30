@@ -98,7 +98,10 @@ function isFastValidQuizQuestion(item: unknown): item is QuizQuestion {
     typeof q.order !== "number" || !Number.isInteger(q.order) || q.order < 0 ||
     typeof q.explanation !== "string" || q.explanation.length > 20000 ||
     typeof q.source !== "string" || q.source.length > 300 ||
-    (q.fillBlanks !== undefined && (typeof q.fillBlanks !== "number" || !Number.isInteger(q.fillBlanks) || q.fillBlanks < 2 || q.fillBlanks > 16))
+    (q.fillBlanks !== undefined && (typeof q.fillBlanks !== "number" || !Number.isInteger(q.fillBlanks) || q.fillBlanks < 2 || q.fillBlanks > 16)) ||
+    (q.groupId !== undefined && (typeof q.groupId !== "string" || !q.groupId || q.groupId.length > 80)) ||
+    (q.groupTitle !== undefined && (typeof q.groupTitle !== "string" || q.groupTitle.length > 300)) ||
+    (q.groupContext !== undefined && (typeof q.groupContext !== "string" || q.groupContext.length > 20000))
   ) return false;
   for (const o of q.options) {
     if (!o || typeof o !== "object") return false;

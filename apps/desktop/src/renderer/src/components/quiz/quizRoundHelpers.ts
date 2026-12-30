@@ -2,10 +2,14 @@
  * 刷题纯函数辅助：多空填空读写、已答统计、展示字母映射、多选三态、
  * 关键词过滤与错题经验笔记 Markdown 生成。全部无副作用、可单测。
  */
-import type { QuizAnswerOutcome, QuizOption, QuizProgressRecord, QuizQuestion } from "@myvibe/core";
+import { QUIZ_ANSWER_GROUP_ORDER, isTypeOrSubtypeTag } from "@myvibe/core/browser";
+import type {
+  QuizAnswerOutcome,
+  QuizOption,
+  QuizProgressRecord,
+  QuizQuestion
+} from "@myvibe/core";
 import { displayLetterAt, questionTypeKind, typeLabelFor } from "../quizViewHelpers.js";
-
-const ANSWER_GROUP_ORDER = ["单选题", "多选题", "判断题", "填空题", "简答题", "计算题", "设计题"];
 
 export interface WeakTagInsight {
   tag: string;
@@ -13,10 +17,6 @@ export interface WeakTagInsight {
   answered: number;
   accuracy: number;
 }
-
-const GENERIC_SUBTYPE_TAGS = new Set([
-  "单选题", "多选题", "判断题", "填空题", "选择题", "客观题", "主观题", "简答题", "计算题", "设计题"
-]);
 
 /** 按知识点标签聚合已答与错题统计，忽略通用题型标签，返回最薄弱的前 maxTags 项 */
 export function computeWeakTagInsights(
@@ -38,7 +38,7 @@ export function computeWeakTagInsights(
     const tags = new Set<string>();
     for (const raw of q.tags) {
       const tag = raw.trim();
-      if (!tag || GENERIC_SUBTYPE_TAGS.has(tag)) continue;
+      if (!tag || isTypeOrSubtypeTag(tag)) continue;
       tags.add(tag);
     }
     if (tags.size === 0) continue;
@@ -77,7 +77,10 @@ export function buildAnswerSheetGroups(queue: string[], byId: Map<string, QuizQu
     const label = typeLabelFor(q);
     map.set(label, [...(map.get(label) ?? []), { i, qid }]);
   });
-  const labels = [...ANSWER_GROUP_ORDER.filter((l) => map.has(l)), ...[...map.keys()].filter((l) => !ANSWER_GROUP_ORDER.includes(l))];
+  const labels = [
+    ...QUIZ_ANSWER_GROUP_ORDER.filter((l) => map.has(l)),
+    ...[...map.keys()].filter((l) => !QUIZ_ANSWER_GROUP_ORDER.includes(l))
+  ];
   return labels.map((label) => ({
     label,
     kind: questionTypeKind(byId.get(map.get(label)![0].qid)!),

@@ -246,7 +246,7 @@ const parsedInfo = computed(() => {
   }
 });
 const previewError = computed(() => localError.value || (rawText.value.trim() && parsedInfo.value.err ? parsedInfo.value.err : ""));
-const previewText = computed(() => rawText.value.trim() ? `已识别 ${parsedInfo.value.count} 道题${fileName.value ? ` · 文件：${fileName.value}` : ""}` : "支持包含 single / multiple / judge / fill / short（主观题 tags 标简答/计算/设计）的 JSON。");
+const previewText = computed(() => rawText.value.trim() ? `已识别 ${parsedInfo.value.count} 道题${fileName.value ? ` · 文件：${fileName.value}` : ""}` : "支持 single / multiple / judge / fill / short（主观题在 tags 标 1 个细分词：简答题/编程题/计算题/设计题/论述题/案例分析/作图题/翻译题/写作题；组合题扁平拆分并共用 groupId / groupContext；勿将基础题型词或全库来源写入单题 tags）。");
 
 async function onCopyTemplate() {
   try {

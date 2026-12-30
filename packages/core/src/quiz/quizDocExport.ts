@@ -14,6 +14,7 @@ import type {
   QuizQuestion
 } from "../schemas/index.js";
 import { getQuizAssetPath, getQuizBankDetail } from "./quizStore.js";
+import { resolveQuestionTypeLabel } from "./quizTaxonomy.js";
 
 const CJK_FONT_CANDIDATES = [
   "C:\\Windows\\Fonts\\simhei.ttf",
@@ -22,14 +23,6 @@ const CJK_FONT_CANDIDATES = [
   "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
   "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
 ];
-
-const TYPE_LABELS: Record<string, string> = {
-  single: "单选题",
-  multiple: "多选题",
-  judge: "判断题",
-  fill: "填空题",
-  short: "主观题"
-};
 
 export interface QuizPaperImage {
   data: Buffer;
@@ -59,6 +52,9 @@ export interface QuizPaperItem {
   explanation: string;
   images: QuizPaperImage[];
   source: string;
+  groupId?: string;
+  groupTitle?: string;
+  groupContext?: string;
 }
 
 export interface QuizPaper {
@@ -106,14 +102,6 @@ function displayLetterAt(index: number): string {
     n = Math.floor(n / 26) - 1;
   } while (n >= 0);
   return s;
-}
-
-function questionTypeLabel(q: QuizQuestion): string {
-  if (q.type === "short") {
-    const sub = q.tags.find((t) => ["简答题", "计算题", "设计题"].includes(t));
-    return sub ?? "主观题";
-  }
-  return TYPE_LABELS[q.type] ?? q.type;
 }
 
 function findSystemCjkFont(): string | null {
@@ -287,7 +275,7 @@ export function prepareQuizPaper(root: string, options: QuizExportDocumentOption
       number: idx + 1,
       id: q.id,
       type: q.type,
-      typeLabel: questionTypeLabel(q),
+      typeLabel: resolveQuestionTypeLabel(q),
       stem: q.stem,
       options: paperOptions,
       fillBlanks,
@@ -295,7 +283,10 @@ export function prepareQuizPaper(root: string, options: QuizExportDocumentOption
       pendingAnswer,
       explanation: q.explanation,
       images: paperImages,
-      source: q.source
+      source: q.source,
+      ...(q.groupId ? { groupId: q.groupId } : {}),
+      ...(q.groupTitle ? { groupTitle: q.groupTitle } : {}),
+      ...(q.groupContext ? { groupContext: q.groupContext } : {})
     };
   });
 
@@ -379,7 +370,27 @@ export function buildQuizDocxBuffer(paper: QuizPaper): Buffer {
     })
   ];
 
+  let prevDocxGroupId: string | undefined;
+  let prevDocxGroupHadMaterial = false;
   for (const item of paper.items) {
+    const hasMaterial = Boolean(item.groupTitle || item.groupContext);
+    if (!item.groupId) {
+      prevDocxGroupId = undefined;
+      prevDocxGroupHadMaterial = false;
+    } else if (item.groupId !== prevDocxGroupId || (!prevDocxGroupHadMaterial && hasMaterial)) {
+      if (hasMaterial) {
+        body.push(
+          p(item.groupTitle || "组合题材料", { bold: true, sizeHalfPt: 22, color: "1E293B", before: 160, after: 40 })
+        );
+        if (item.groupContext) {
+          for (const ctxLine of item.groupContext.split("\n")) {
+            body.push(p(ctxLine, { sizeHalfPt: 20, color: "475569", indent: 180, after: 28 }));
+          }
+        }
+      }
+      prevDocxGroupId = item.groupId;
+      prevDocxGroupHadMaterial = hasMaterial;
+    }
     const blankSuffix =
       paper.variant === "blank" && (item.type === "single" || item.type === "multiple" || item.type === "judge")
         ? "  （   ）"
@@ -561,7 +572,29 @@ export async function buildQuizPdfBuffer(paper: QuizPaper): Promise<Buffer> {
     );
     doc.moveDown(0.8);
 
+    let prevPdfGroupId: string | undefined;
+    let prevPdfGroupHadMaterial = false;
     for (const item of paper.items) {
+      const hasMaterial = Boolean(item.groupTitle || item.groupContext);
+      if (!item.groupId) {
+        prevPdfGroupId = undefined;
+        prevPdfGroupHadMaterial = false;
+      } else if (item.groupId !== prevPdfGroupId || (!prevPdfGroupHadMaterial && hasMaterial)) {
+        if (hasMaterial) {
+          ensureSpace(48);
+          doc.fontSize(11).fillColor("#1e293b").text(item.groupTitle || "组合题材料", { width: usableW, lineGap: 2 });
+          if (item.groupContext) {
+            doc.fontSize(9.5).fillColor("#475569").text(item.groupContext, {
+              indent: 10,
+              width: usableW - 10,
+              lineGap: 2
+            });
+          }
+          doc.moveDown(0.35);
+        }
+        prevPdfGroupId = item.groupId;
+        prevPdfGroupHadMaterial = hasMaterial;
+      }
       ensureSpace(64);
       const blankSuffix =
         paper.variant === "blank" && (item.type === "single" || item.type === "multiple" || item.type === "judge")

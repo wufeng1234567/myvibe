@@ -1,8 +1,21 @@
 <template>
-  <article :id="`quiz-q-${q.id}`" class="quiz-card" :class="{ 'is-current': isCurrent }">
+  <article :id="`quiz-q-${q.id}`" class="quiz-card" :class="{ 'is-current': isCurrent, 'is-grouped-follow': groupedFollow }">
+    <template v-if="hasGroupMaterial">
+      <details v-if="viewMode === 'single'" class="quiz-group-material" open>
+        <summary class="quiz-group-title">{{ q.groupTitle || "组合题材料" }}</summary>
+        <div v-if="q.groupContext" class="quiz-group-context quiz-rich" v-html="quizRichHtml(q.groupContext)"></div>
+      </details>
+      <div v-else class="quiz-group-material">
+        <div class="quiz-group-title">{{ q.groupTitle || "组合题材料" }}</div>
+        <div v-if="q.groupContext" class="quiz-group-context quiz-rich" v-html="quizRichHtml(q.groupContext)"></div>
+      </div>
+    </template>
     <div class="quiz-card-top">
       <span class="quiz-index">第 {{ index + 1 }} / {{ total }} 题</span>
       <span class="quiz-type-tag">{{ typeLabelFor(q) }}</span>
+      <span v-if="q.groupId && groupedFollow && !hasGroupMaterial" class="quiz-group-tag" :title="q.groupTitle || '与上一题同属一组大题'">
+        {{ q.groupTitle ? `同组 · ${q.groupTitle}` : "同组大题" }}
+      </span>
       <span v-if="missingAnswer" class="quiz-missing-badge">待补答案</span>
       <span v-for="t in visibleTags(q)" :key="t" class="quiz-tag">{{ t }}</span>
       <span v-if="sourceFile || q.source" class="quiz-source-text" :title="q.source || sourceFile">
@@ -237,6 +250,8 @@ const props = defineProps<{
   inWrongBook?: boolean;
   sourceFile: string;
   busy: boolean;
+  showGroupHeader?: boolean;
+  groupedFollow?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -255,6 +270,9 @@ const emit = defineEmits<{
 }>();
 
 const blankCount = computed(() => fillBlankCount(props.q));
+const hasGroupMaterial = computed(() =>
+  Boolean(props.q.groupId && props.showGroupHeader && (props.q.groupTitle || props.q.groupContext))
+);
 const missingAnswer = computed(() => props.q.answer.length === 0);
 const isUnsubmittedExam = computed(() => props.mode === "exam" && !props.examSubmitted);
 const graded = computed(() => Boolean(props.outcome) && !props.outcome?.pendingAnswer && !(props.mode === "exam" && !props.examSubmitted));

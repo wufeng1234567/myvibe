@@ -39,6 +39,12 @@ export const QuizQuestionSchema = z.object({
   images: z.array(z.string().min(1).max(500)).max(16).default([]),
   source: z.string().max(300).default(""),
   tags: z.array(z.string().min(1).max(40)).max(16).default([]),
+  /** 组合题（大题套小题）所属大题 ID：洗牌时同组小题成组移动且保持组内顺序 */
+  groupId: z.string().min(1).max(80).optional(),
+  /** 组合题标题（如「案例分析：学生选课模块」） */
+  groupTitle: z.string().max(300).optional(),
+  /** 组合题共享材料/公共题干（连续同组只渲染一次，单题模式顶部折叠挂载） */
+  groupContext: z.string().max(20000).optional(),
   order: z.number().int().min(0).default(0)
 });
 export type QuizQuestion = z.infer<typeof QuizQuestionSchema>;
@@ -285,6 +291,9 @@ export interface QuizExportBankResult {
       images: string[];
       source: string;
       tags: string[];
+      groupId?: string;
+      groupTitle?: string;
+      groupContext?: string;
     }>;
   };
   imageCount: number;
