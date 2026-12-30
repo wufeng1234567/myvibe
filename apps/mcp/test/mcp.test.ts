@@ -287,7 +287,7 @@ else runEmit();
         parseJson(await client.callTool({ name, arguments: args }));
 
       const status = parseJson(await client.callTool({ name: "bricks_status", arguments: {} }));
-      assert.equal(status.serverVersion, "0.1.8");
+      assert.equal(status.serverVersion, "0.1.9");
       assert.equal(status.totalVaultFiles, 1);
 
       // Soft warning on local brick save (not hard-blocked)
