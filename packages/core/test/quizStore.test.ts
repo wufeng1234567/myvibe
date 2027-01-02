@@ -1154,4 +1154,54 @@ describe("quiz store Phase 3 high-scale optimizations", () => {
     assert.deepEqual(second, [rel]);
     assert.equal(issues.length, 0);
   });
+
+  it("isolates filters.selectedTypes per bank session snapshot", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "bank-a",
+      name: "题库A",
+      questions: [
+        { type: "single", stem: "A1", options: [{ key: "A", text: "1" }, { key: "B", text: "2" }], answer: ["A"] },
+        { type: "judge", stem: "A2", answer: ["T"] }
+      ]
+    });
+    importQuizBank(root, {
+      id: "bank-b",
+      name: "题库B",
+      questions: [
+        { type: "single", stem: "B1", options: [{ key: "A", text: "1" }, { key: "B", text: "2" }], answer: ["A"] },
+        { type: "judge", stem: "B2", answer: ["F"] }
+      ]
+    });
+    saveQuizSessionSnapshot(root, {
+      bankId: "bank-a",
+      questionIds: ["q-001"],
+      optionKeys: {},
+      answers: {},
+      fillAnswers: {},
+      outcomes: {},
+      filters: { selectedTypes: ["single"], tagFilter: "章节A", keyword: "关键词A", untouchedOnly: true },
+      cursor: 0,
+      seed: 1,
+      mode: "ordered",
+      updatedAt: ""
+    });
+    saveQuizSessionSnapshot(root, {
+      bankId: "bank-b",
+      questionIds: ["q-002"],
+      optionKeys: {},
+      answers: {},
+      fillAnswers: {},
+      outcomes: {},
+      filters: { tagFilter: "章节B" },
+      cursor: 0,
+      seed: 2,
+      mode: "ordered",
+      updatedAt: ""
+    });
+    assert.deepEqual(getQuizSessionSnapshot(root, "bank-a")?.filters?.selectedTypes, ["single"]);
+    assert.equal(getQuizSessionSnapshot(root, "bank-a")?.filters?.tagFilter, "章节A");
+    assert.equal(getQuizSessionSnapshot(root, "bank-b")?.filters?.selectedTypes, undefined);
+    assert.equal(getQuizSessionSnapshot(root, "bank-b")?.filters?.tagFilter, "章节B");
+  });
 });

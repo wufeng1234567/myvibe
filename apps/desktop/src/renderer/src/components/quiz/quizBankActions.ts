@@ -34,6 +34,7 @@ export interface OpenBankCtx {
   progress: Ref<QuizBankProgressSummary | null>;
   settings: Ref<QuizSettings>;
   persistSettings: (patch: Partial<QuizSettings>) => Promise<void>;
+  resetFilters?: () => void;
   restoreSnapshot: (bankId: string) => Promise<boolean>;
   beginRound: (wrongOnly?: boolean) => Promise<void>;
   notify: NotifyFn;
@@ -49,6 +50,8 @@ export async function openBankById(bankId: string, ctx: OpenBankCtx): Promise<vo
     const bankDetail = await window.myvibe.getQuizBank(bankId);
     if (isStale()) return;
     ctx.detail.value = bankDetail;
+    // 切换目标题库后立即清空上一库的筛选态，避免无快照新库继承旧筛选或界面闪烁
+    ctx.resetFilters?.();
 
     const bankProgress = await window.myvibe.getQuizProgress(bankId);
     if (isStale()) return;

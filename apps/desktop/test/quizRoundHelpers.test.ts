@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { QuizAnswerOutcome, QuizProgressRecord, QuizQuestion } from "@myvibe/core";
+import { ref, shallowRef } from "vue";
+import type { QuizAnswerOutcome, QuizBankDetail, QuizBankProgressSummary, QuizProgressRecord, QuizQuestion, QuizSettings } from "@myvibe/core";
 import {
   buildMistakesMarkdown,
   buildOptionExplainRows,
@@ -22,6 +23,8 @@ import {
 import { collectMistakeItems } from "../src/renderer/src/components/quiz/quizIOActions.js";
 import { formatExamCountdown } from "../src/renderer/src/components/quiz/quizExamAndExport.js";
 import { nextQuizShuffleSeed, reshuffleOptionKeys } from "../src/renderer/src/components/quizViewHelpers.js";
+import { applySessionSnapshot, buildSessionSnapshot, type SnapshotRefs } from "../src/renderer/src/components/quiz/quizSnapshotStore.js";
+import { openBankById } from "../src/renderer/src/components/quiz/quizBankActions.js";
 
 function makeQuestion(overrides: Partial<QuizQuestion> = {}): QuizQuestion {
   return {
@@ -615,5 +618,90 @@ describe("quizRoundHelpers", () => {
       insights.map((item) => item.tag),
       ["操作系统", "计算机网络", "Servlet"]
     );
+  });
+
+  it("serializes and restores per-bank selectedTypes and clears stale filters when switching banks", async () => {
+    const q1 = makeQuestion({ id: "q1", type: "single" });
+    const q2 = makeQuestion({ id: "q2", type: "judge", options: [{ key: "T", text: "对" }, { key: "F", text: "错" }], answer: ["T"] });
+    const makeDetail = (id: string): QuizBankDetail => ({
+      meta: { id, name: id, description: "", sourceFile: "", tags: [], questionCount: 2, createdAt: "2027-01-01T00:00:00Z", updatedAt: "2027-01-01T00:00:00Z" },
+      questions: [q1, q2]
+    });
+    const makeRefs = (bankId: string): SnapshotRefs => ({
+      detail: shallowRef<QuizBankDetail | null>(makeDetail(bankId)),
+      settings: ref<QuizSettings>({ shuffleQuestions: false, shuffleOptions: false, answerMode: "practice", viewMode: "waterfall", roundLimit: 0, selectedTypes: [], lastBankId: bankId }),
+      questionById: ref(new Map<string, QuizQuestion>([["q1", q1], ["q2", q2]])),
+      queue: ref(["q1", "q2"]),
+      optionKeys: ref<Record<string, string[]>>({}),
+      cursor: ref(0),
+      answers: ref<Record<string, string[]>>({}),
+      fillAnswers: ref<Record<string, string>>({}),
+      outcomes: ref<Record<string, QuizAnswerOutcome>>({}),
+      roundSeed: ref(1),
+      shortSubmittedIds: ref<string[]>([]),
+      examStartedAt: ref(""),
+      examSubmitted: ref(false),
+      wrongOnlyActive: ref(false),
+      filters: {
+        selectedTypes: ref<string[]>(["single"]),
+        tagFilter: ref("章节1"),
+        keyword: ref("边界"),
+        untouchedOnly: ref(true),
+        favoriteOnly: ref(true),
+        missingAnswerOnly: ref(false)
+      }
+    });
+
+    const refsA = makeRefs("bank-a");
+    const snapA = buildSessionSnapshot(refsA);
+    assert.ok(snapA);
+    assert.deepEqual(snapA.filters?.selectedTypes, ["single"]);
+    assert.equal(snapA.filters?.tagFilter, "章节1");
+    assert.equal(snapA.filters?.keyword, "边界");
+
+    // 切到没有 filters.selectedTypes 的旧快照 B：不得继承 A 的筛选
+    const refsB = makeRefs("bank-b");
+    applySessionSnapshot({ ...snapA, bankId: "bank-b", filters: { tagFilter: "章节B" } }, refsB);
+    assert.deepEqual(refsB.filters!.selectedTypes!.value, []);
+    assert.equal(refsB.filters!.tagFilter.value, "章节B");
+    assert.equal(refsB.filters!.keyword.value, "");
+    assert.equal(refsB.filters!.untouchedOnly.value, false);
+    assert.equal(refsB.filters!.favoriteOnly.value, false);
+
+    // openBankById 切到无快照新库时，必须在 restoreSnapshot/beginRound 前先重置上一库筛选
+    const calls: string[] = [];
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const progressB: QuizBankProgressSummary = {
+      ...makeDetail("bank-b").meta,
+      answered: 0, correct: 0, wrong: 0, untouched: 2, accuracy: 0,
+      wrongQuestionIds: [], favoriteQuestionIds: [], records: {}
+    };
+    (globalThis as { window?: unknown }).window = {
+      myvibe: {
+        getQuizBank: async (id: string) => makeDetail(id),
+        getQuizProgress: async () => progressB
+      }
+    };
+    try {
+      const selectedBankId = ref<string | null>("bank-a");
+      const detail = shallowRef<QuizBankDetail | null>(makeDetail("bank-a"));
+      const progress = ref<QuizBankProgressSummary | null>(null);
+      const settings = ref<QuizSettings>({ shuffleQuestions: false, shuffleOptions: false, answerMode: "practice", viewMode: "waterfall", roundLimit: 0, selectedTypes: [], lastBankId: "bank-a" });
+      await openBankById("bank-b", {
+        selectedBankId,
+        detail,
+        progress,
+        settings,
+        persistSettings: async () => {},
+        resetFilters: () => { calls.push("reset"); refsA.filters!.selectedTypes!.value = []; refsA.filters!.tagFilter.value = ""; },
+        restoreSnapshot: async () => { calls.push("restore"); return false; },
+        beginRound: async () => { calls.push(`begin:${refsA.filters!.selectedTypes!.value.join(",")}`); },
+        notify: () => {}
+      });
+      assert.deepEqual(calls, ["reset", "restore", "begin:"]);
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWindow;
+    }
   });
 });

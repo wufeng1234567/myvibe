@@ -60,6 +60,7 @@ export interface QuizBridgeExtras {
 
 /** 刷题现场快照里的筛选条件现场（与 QuizSessionSnapshotSchema.filters 对齐） */
 export interface QuizSnapshotFilters {
+  selectedTypes?: string[];
   tagFilter?: string;
   keyword?: string;
   untouchedOnly?: boolean;

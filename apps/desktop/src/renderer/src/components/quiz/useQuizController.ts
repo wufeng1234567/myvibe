@@ -18,7 +18,7 @@ import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import { nextQuizShuffleSeed, reshuffleOptionKeys } from "../quizViewHelpers.js";
 import { SELECT_QUIZ_BANK_EVENT } from "../common/globalSearchExtras.js";
-import { favoriteIdsOf, quizBridge, selectedTypesOf, type AnswerModeValue } from "./quizBridge.js";
+import { favoriteIdsOf, quizBridge, type AnswerModeValue } from "./quizBridge.js";
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
 import { openBankById, refreshBankProgress, removeBankById, runImportAction, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
 import { createQuizItemActions } from "./useQuizItemActions.js";
@@ -74,7 +74,7 @@ export function useQuizController(notify: NotifyFn) {
   const answerMode = computed<AnswerModeValue>(() => (["practice", "exam", "review"].includes(String(settings.value.answerMode)) ? String(settings.value.answerMode) : "practice") as AnswerModeValue);
   const isExam = computed(() => answerMode.value === "exam");
   const isReview = computed(() => answerMode.value === "review");
-  const selectedTypes = computed(() => selectedTypesOf(settings.value));
+  const selectedTypes = ref<string[]>([]);
   const favoriteIds = computed(() => favoriteIdsOf(progress.value));
   const wrongBookIdSet = computed(() => new Set(progress.value?.wrongQuestionIds ?? []));
   const selectedTypesSet = computed(() => new Set(selectedTypes.value));
@@ -138,7 +138,7 @@ export function useQuizController(notify: NotifyFn) {
       .map((value) => ({ value, label: QUIZ_BASE_TYPE_SHORT_LABELS[value], count: counts.get(value) ?? 0 }))
       .filter((item) => item.count > 0);
   });
-  // 与当前题库实际存在的题型求交集，避免切库后被上一题库残留的全局 selectedTypes 幽灵过滤成 0 题
+  // 与当前题库实际存在的题型求交集，避免题库变更后被已删除题型幽灵过滤成 0 题
   const effectiveSelectedTypes = computed(() => {
     const present = new Set<string>(availableBaseTypes.value.map((item) => item.value));
     return selectedTypes.value.filter((t) => present.has(t));
@@ -158,7 +158,23 @@ export function useQuizController(notify: NotifyFn) {
   });
   const { redrawRound, retryRoundWrong } = wrongDrill;
 
+  function resetFilterRefs(): void {
+    if (keywordPersistTimer !== undefined && typeof window !== "undefined") {
+      window.clearTimeout(keywordPersistTimer);
+      keywordPersistTimer = undefined;
+    }
+    // 同步推进基线，避免重置 keyword 触发防抖保存覆盖上一题库快照
+    lastSnapshotKeyword = "";
+    selectedTypes.value = [];
+    tagFilter.value = "";
+    keyword.value = "";
+    untouchedOnly.value = false;
+    favoriteOnly.value = false;
+    missingAnswerOnly.value = false;
+  }
+
   function resetSessionState(): void {
+    resetFilterRefs();
     queue.value = []; optionKeys.value = {}; lastShuffledOptionKeys = {}; answers.value = {}; fillAnswers.value = {};
     outcomes.value = {}; shortSubmittedIds.value = []; cursor.value = 0;
     examSubmitted.value = false; examStartedAt.value = ""; examElapsedSeconds.value = 0; wrongOnlyActive.value = false; roundNotice.value = "";
@@ -216,7 +232,7 @@ export function useQuizController(notify: NotifyFn) {
   const snapshotRefs = (): SnapshotRefs => ({
     detail, settings, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, roundSeed,
     shortSubmittedIds, examStartedAt, examSubmitted, wrongOnlyActive,
-    filters: { tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly },
+    filters: { selectedTypes, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly },
     wrongDrill: {
       getSavedNormalRound: wrongDrill.getSavedNormalRound,
       setSavedNormalRound: wrongDrill.setSavedNormalRound,
@@ -326,13 +342,13 @@ export function useQuizController(notify: NotifyFn) {
   }
 
   async function selectBank(bankId: string): Promise<void> {
+    if (detail.value) flushPendingSnapshot();
     if (selectedBankId.value !== bankId) {
-      flushPendingSnapshot();
       wrongDrill.clearSaved();
       lastShuffledOptionKeys = {};
     }
     patchUiSessionState({ quiz: { selectedBankId: bankId } });
-    await openBankById(bankId, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify });
+    await openBankById(bankId, { selectedBankId, detail, progress, settings, persistSettings, resetFilters: resetFilterRefs, restoreSnapshot, beginRound, notify });
   }
 
   async function reloadBanks(): Promise<void> {
@@ -347,7 +363,7 @@ export function useQuizController(notify: NotifyFn) {
   async function removeBank(b: QuizBankSummary): Promise<void> {
     if (typeof window.confirm === "function" && !window.confirm(`确认删除题库「${b.name}」？`)) return;
     clearPendingSnapshotTimer();
-    await removeBankById(b.id, { selectedBankId, detail, progress, settings, persistSettings, restoreSnapshot, beginRound, notify }, reloadBanks);
+    await removeBankById(b.id, { selectedBankId, detail, progress, settings, persistSettings, resetFilters: resetFilterRefs, restoreSnapshot, beginRound, notify }, reloadBanks);
     if (!detail.value) resetSessionState();
     patchUiSessionState({ quiz: { selectedBankId: selectedBankId.value } });
   }
@@ -394,8 +410,7 @@ export function useQuizController(notify: NotifyFn) {
 
   async function toggleTypeFilter(t: QuizQuestionType): Promise<void> {
     const base = effectiveSelectedTypes.value;
-    const next = base.includes(t) ? base.filter((x) => x !== t) : [...base, t];
-    await persistSettings({ selectedTypes: next } as SettingsPatch);
+    selectedTypes.value = base.includes(t) ? base.filter((x) => x !== t) : [...base, t];
     await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value });
   }
 
@@ -658,12 +673,7 @@ export function useQuizController(notify: NotifyFn) {
     else notify("本轮没有待作答的题了");
   }
   async function clearAllFilters(): Promise<void> {
-    keyword.value = "";
-    tagFilter.value = "";
-    untouchedOnly.value = false;
-    favoriteOnly.value = false;
-    missingAnswerOnly.value = false;
-    await persistSettings({ selectedTypes: [] } as SettingsPatch);
+    resetFilterRefs();
     await beginRound(false);
   }
 

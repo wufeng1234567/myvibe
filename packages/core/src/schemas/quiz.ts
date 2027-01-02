@@ -176,9 +176,10 @@ export const QuizSessionSnapshotSchema = z.object({
   touchedIds: z.array(z.string()).optional(),
   /** 瀑布流滚动条位置（px） */
   waterfallScrollTop: z.number().int().min(0).optional(),
-  /** 本库筛选条件现场 */
+  /** 本库筛选条件现场（含题型筛选，严格按题库隔离） */
   filters: z
     .object({
+      selectedTypes: z.array(z.string().min(1).max(40)).optional(),
       tagFilter: z.string().optional(),
       keyword: z.string().optional(),
       untouchedOnly: z.boolean().optional(),

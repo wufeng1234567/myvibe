@@ -36,12 +36,15 @@
     "src/renderer/src/components/practice/practiceErrorHelpers.ts",
     "src/renderer/src/components/practice/practiceGenerateHelpers.ts",
     "src/renderer/src/env.d.ts",
+    "src/renderer/src/utils/ipcPlain.ts",
     "src/renderer/src/components/quizViewHelpers.ts",
     "src/renderer/src/components/quiz/quizRichText.ts",
     "src/renderer/src/components/quiz/quizRoundHelpers.ts",
     "src/renderer/src/components/quiz/quizBridge.ts",
+    "src/renderer/src/components/quiz/quizSnapshotStore.ts",
     "src/renderer/src/components/quiz/quizTemplates.ts",
     "src/renderer/src/components/quiz/quizIOActions.ts",
+    "src/renderer/src/components/quiz/quizBankActions.ts",
     "test/**/*.ts"
   ]
 }

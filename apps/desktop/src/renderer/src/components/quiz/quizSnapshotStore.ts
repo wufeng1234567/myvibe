@@ -10,6 +10,7 @@ import { toSnapshotWithExtras, type QuizSnapshotFilters, type QuizSavedNormalRou
 import { reconcileSnapshotAnswers, reconcileSnapshotOptionKeys, reconcileSnapshotOutcomes } from "./quizRoundHelpers.js";
 
 export interface SnapshotFilterRefs {
+  selectedTypes?: Ref<string[]>;
   tagFilter: Ref<string>;
   keyword: Ref<string>;
   untouchedOnly: Ref<boolean>;
@@ -46,6 +47,7 @@ export interface SnapshotRefs {
 
 function buildFilters(f: SnapshotFilterRefs): QuizSnapshotFilters {
   return {
+    ...(f.selectedTypes ? { selectedTypes: [...f.selectedTypes.value] } : {}),
     tagFilter: f.tagFilter.value,
     keyword: f.keyword.value,
     untouchedOnly: Boolean(f.untouchedOnly.value),
@@ -55,6 +57,9 @@ function buildFilters(f: SnapshotFilterRefs): QuizSnapshotFilters {
 }
 
 function applyFilters(f: SnapshotFilterRefs, raw: QuizSnapshotFilters | undefined): void {
+  if (f.selectedTypes) {
+    f.selectedTypes.value = Array.isArray(raw?.selectedTypes) ? raw.selectedTypes.map(String) : [];
+  }
   f.tagFilter.value = raw?.tagFilter ?? "";
   f.keyword.value = raw?.keyword ?? "";
   f.untouchedOnly.value = Boolean(raw?.untouchedOnly);
