@@ -665,7 +665,7 @@ export function updateQuizBankMeta(
  */
 export function clearQuizWrongBook(
   root: string,
-  payload: { bankId: string; questionId?: string }
+  payload: { bankId: string; questionId?: string; recoveredOnly?: boolean }
 ): QuizClearWrongResult {
   const bankId = String(payload?.bankId ?? "");
   if (!QUIZ_BANK_ID_RE.test(bankId)) throw new Error(`bankId 不合法：${bankId}`);
@@ -691,10 +691,10 @@ export function clearQuizWrongBook(
     }
   } else {
     for (const [qid, rec] of Object.entries(bankProgress)) {
-      if (rec && isQuestionInWrongBook(rec)) {
-        bankProgress[qid] = { ...rec, inWrongBook: false };
-        cleared += 1;
-      }
+      if (!rec || !isQuestionInWrongBook(rec)) continue;
+      if (payload?.recoveredOnly && rec.lastCorrect !== true) continue;
+      bankProgress[qid] = { ...rec, inWrongBook: false };
+      cleared += 1;
     }
   }
 

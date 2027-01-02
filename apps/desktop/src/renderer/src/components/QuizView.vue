@@ -78,6 +78,10 @@
           :type-options="availableBaseTypes"
           :tag-filter="tagFilter"
           :available-tags="availableTags"
+          :wrong-filter="wrongFilter"
+          :wrong-still-count="wrongStats.stillWrong"
+          :wrong-recovered-count="wrongStats.recovered"
+          :sort-by="sortBy"
           :untouched-only="untouchedOnly"
           :favorite-only="favoriteOnly"
           :missing-answer-only="missingAnswerOnly"
@@ -88,6 +92,8 @@
           @set-view-mode="setViewMode"
           @toggle-type="toggleTypeFilter"
           @set-tag="setTagFilter"
+          @set-wrong-filter="setWrongFilter"
+          @set-sort-by="setSortBy"
           @toggle-untouched="toggleUntouchedFilter"
           @toggle-favorite="toggleFavoriteFilter"
           @toggle-missing="toggleMissingFilter"
@@ -105,22 +111,6 @@
           @open-import="importModalOpen = true"
           @clear-wrong="clearAllWrongBook"
           @clear-progress="clearProgress"
-        />
-
-        <QuizSummaryPanel
-          v-if="showSummary"
-          :total="queue.length"
-          :correct="roundCorrect"
-          :wrong="roundWrong"
-          :accuracy="roundAccuracy"
-          :pending-short="shortPendingAssess"
-          :missing-count="roundMissingCount"
-          :is-exam="isExam"
-          :elapsed-text="examElapsedText"
-          :exporting="exportingNote"
-          @retry="beginRound(false)"
-          @wrong-only="retryRoundWrong"
-          @export-wrong="exportMistakes('round')"
         />
 
         <div v-if="visibleEntries.length > 0" class="quiz-questions" :class="{ 'is-waterfall': viewMode === 'waterfall' }">
@@ -142,6 +132,8 @@
             :short-submitted="hasShortSubmitted(entry.q.id)"
             :favorite="isFavorite(entry.q.id)"
             :in-wrong-book="isInWrongBook(entry.q.id)"
+            :wrong-count="wrongCountFor(entry.q.id)"
+            :wrong-status="wrongStatusFor(entry.q.id)"
             :source-file="detail.meta.sourceFile"
             :busy="examSubmitting"
             :show-group-header="shouldShowGroupHeader(renderIdx)"
@@ -230,11 +222,28 @@
       :favorite-count="favoriteIds.length"
       :last-answered-text="lastAnsweredText"
       :status-of="statusOf"
+      :wrong-count-of="wrongCountFor"
       :weak-tags="weakTags"
+      :wrong-stats="wrongStats"
       :active-tag="tagFilter"
+      :show-summary="showSummary"
+      :is-exam="isExam"
+      :round-correct="roundCorrect"
+      :round-wrong="roundWrong"
+      :round-accuracy="roundAccuracy"
+      :pending-short="shortPendingAssess"
+      :missing-count="roundMissingCount"
+      :elapsed-text="examElapsedText"
+      :exporting="exportingNote"
       @jump="jumpToQuestion"
-      @next-unanswered="jumpNextUnanswered(statusOf)"
+      @check-complete="checkRoundComplete"
+      @scroll-top="scrollMainToEdge('top')"
+      @scroll-bottom="scrollMainToEdge('bottom')"
+      @retry-round="redrawRound(false)"
+      @retry-wrong="retryRoundWrong"
+      @export-wrong="exportMistakes('round')"
       @clear-wrong="clearAllWrongBook"
+      @clear-recovered="clearRecoveredWrong"
       @filter-tag="setTagFilter"
     />
 
@@ -281,7 +290,6 @@ import QuizCard from "./quiz/QuizCard.vue";
 import QuizAnswerSheet from "./quiz/QuizAnswerSheet.vue";
 import QuizImportModal from "./quiz/QuizImportModal.vue";
 import QuizExportModal from "./quiz/QuizExportModal.vue";
-import QuizSummaryPanel from "./quiz/QuizSummaryPanel.vue";
 import QuizEditQuestionModal from "./quiz/QuizEditQuestionModal.vue";
 import PaneResizer from "./common/PaneResizer.vue";
 import LineIcon from "./icons/LineIcon.vue";
@@ -291,17 +299,17 @@ const emit = defineEmits<{ (e: "notify", msg: string, isError?: boolean): void }
 const {
   loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick, sideCollapsed,
   queue, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted, examSubmitting, examElapsedText, examLimitMinutes, examCountdown, examAnsweredCount, examGradableCount,
-  exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount,
+  exportingNote, savingEdit, wrongOnlyActive, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, wrongFilter, sortBy, missingAnswerCount, roundMissingCount,
   importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
-  answerMode, isExam, effectiveSelectedTypes, favoriteIds, questionById, visibleEntries, showSummary, roundNotice,
+  answerMode, isExam, effectiveSelectedTypes, favoriteIds, wrongStats, questionById, visibleEntries, showSummary, roundNotice,
   roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, availableBaseTypes, answerSheetGroups, lastAnsweredText,
   init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit, setExamLimitMinutes,
-  toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
-  displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
+  toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, setWrongFilter, setSortBy, onShuffleOptionsChange, onShuffleQuestionsChange,
+  displayKeysFor, isFavorite, isInWrongBook, wrongCountFor, wrongStatusFor, hasShortSubmitted, toggleOptionFor, updateFill, updateBlank,
   submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
-  removeFromWrongBook, clearAllWrongBook,
+  removeFromWrongBook, clearAllWrongBook, clearRecoveredWrong,
   saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
-  nextQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView, flushPendingSnapshot
+  nextQuestion, jumpToQuestion, clearAllFilters, syncWaterfallView, flushPendingSnapshot
 } = useQuizController((msg, isError) => emit("notify", msg, isError));
 
 const WATERFALL_BATCH_SIZE = 40;
@@ -553,6 +561,57 @@ function statusOf(qid: string): string {
     answers: answers.value,
     fillAnswers: fillAnswers.value
   });
+}
+
+async function scrollMainToEdge(edge: "top" | "bottom"): Promise<void> {
+  const container = mainRef.value;
+  if (!container) return;
+  if (edge === "bottom" && viewMode.value === "waterfall" && waterfallLimit.value < visibleEntries.value.length) {
+    waterfallLimit.value = visibleEntries.value.length;
+    await nextTick();
+  }
+  clearJumpLock();
+  const top = edge === "top" ? 0 : Math.max(0, container.scrollHeight - container.clientHeight);
+  container.scrollTo({ top, behavior: "smooth" });
+  if (viewMode.value === "waterfall") {
+    const targetIdx = edge === "top" ? 0 : Math.max(0, queue.value.length - 1);
+    syncWaterfallView(targetIdx, top);
+  }
+}
+
+function checkRoundComplete(): void {
+  if (queue.value.length === 0) {
+    emit("notify", "当前没有题目");
+    return;
+  }
+  if (answerMode.value === "review") {
+    emit("notify", `背题模式共 ${queue.value.length} 题，无需作答`);
+    return;
+  }
+  const todoIndices = queue.value
+    .map((id, i) => (statusOf(id) === "todo" ? i : -1))
+    .filter((i) => i >= 0);
+  if (todoIndices.length > 0) {
+    const nextIdx = todoIndices.find((i) => i > cursor.value) ?? todoIndices[0];
+    jumpToQuestion(nextIdx);
+    emit("notify", `还有 ${todoIndices.length} 题未答，已定位第 ${nextIdx + 1} 题`);
+    return;
+  }
+  if (isExam.value && !examSubmitted.value) {
+    emit("notify", "可判分题已全部作答，请点击上方「交卷」出分");
+    return;
+  }
+  const shortPendingIdx = queue.value.findIndex((id) => {
+    const q = questionById.value.get(id);
+    return Boolean(q && q.type === "short" && q.answer.length > 0 && hasShortSubmitted(id) && !outcomes.value[id]);
+  });
+  if (shortPendingIdx >= 0) {
+    jumpToQuestion(shortPendingIdx);
+    emit("notify", `还有 ${shortPendingAssess.value} 道主观题待自评，已定位第 ${shortPendingIdx + 1} 题`);
+    return;
+  }
+  const extra = roundMissingCount.value > 0 ? `（另 ${roundMissingCount.value} 题待补）` : "";
+  emit("notify", `已全部完成：对 ${roundCorrect.value} · 错 ${roundWrong.value} · 正确率 ${roundAccuracy.value}%${extra}`);
 }
 
 async function resetFiltersAndDraw(): Promise<void> {

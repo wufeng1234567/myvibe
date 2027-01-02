@@ -56,6 +56,8 @@ export interface QuizStartRoundIpcPayload {
   mode?: "random" | "ordered";
   limit?: number;
   wrongOnly?: boolean;
+  wrongStatus?: "all" | "still" | "recovered";
+  sortBy?: "wrong-desc" | "recent-desc" | "recent-asc";
   types?: QuizQuestionType[];
   tags?: string[];
   favoriteOnly?: boolean;
@@ -143,7 +145,7 @@ export interface QuizIpcContract {
     result: { reset: number };
   };
   [QUIZ_IPC_CHANNELS.QUIZ_CLEAR_WRONG_BOOK]: {
-    args: [payload: { bankId: string; questionId?: string }];
+    args: [payload: { bankId: string; questionId?: string; recoveredOnly?: boolean }];
     result: QuizClearWrongResult;
   };
   [QUIZ_IPC_CHANNELS.QUIZ_DELETE_BANK]: { args: [bankId: string]; result: { deleted: boolean } };

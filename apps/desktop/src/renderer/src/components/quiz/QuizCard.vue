@@ -17,6 +17,7 @@
         {{ q.groupTitle ? `同组 · ${q.groupTitle}` : "同组大题" }}
       </span>
       <span v-if="missingAnswer" class="quiz-missing-badge">待补答案</span>
+      <span v-if="wrongBadgeText" class="quiz-wrong-stat-badge" :class="wrongBadgeClass">{{ wrongBadgeText }}</span>
       <span v-for="t in visibleTags(q)" :key="t" class="quiz-tag">{{ t }}</span>
       <span v-if="sourceFile || q.source" class="quiz-source-text" :title="q.source || sourceFile">
         来源：{{ q.source || sourceFile }}
@@ -248,6 +249,8 @@ const props = defineProps<{
   shortSubmitted: boolean;
   favorite: boolean;
   inWrongBook?: boolean;
+  wrongCount?: number;
+  wrongStatus?: "still" | "recovered" | "none";
   sourceFile: string;
   busy: boolean;
   showGroupHeader?: boolean;
@@ -274,6 +277,18 @@ const hasGroupMaterial = computed(() =>
   Boolean(props.q.groupId && props.showGroupHeader && (props.q.groupTitle || props.q.groupContext))
 );
 const missingAnswer = computed(() => props.q.answer.length === 0);
+const wrongBadgeText = computed(() => {
+  const count = props.wrongCount ?? 0;
+  if (props.inWrongBook) {
+    if (props.wrongStatus === "recovered") return count > 0 ? `已改对 · 错${count}次` : "已改对";
+    return count > 0 ? `错${count}次` : "仍错";
+  }
+  return count > 0 ? `曾错${count}次` : "";
+});
+const wrongBadgeClass = computed(() => {
+  if (!props.inWrongBook) return "is-history";
+  return props.wrongStatus === "recovered" ? "is-recovered" : "is-still";
+});
 const isUnsubmittedExam = computed(() => props.mode === "exam" && !props.examSubmitted);
 const graded = computed(() => Boolean(props.outcome) && !props.outcome?.pendingAnswer && !(props.mode === "exam" && !props.examSubmitted));
 const optionsLocked = computed(() =>

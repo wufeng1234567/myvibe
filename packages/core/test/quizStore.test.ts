@@ -7,6 +7,7 @@ import {
   appendQuizQuestions,
   buildQuizRound,
   clearQuizSessionSnapshot,
+  clearQuizWrongBook,
   deleteQuizBank,
   deleteQuizQuestion,
   ensureQuizInitialized,
@@ -1203,5 +1204,55 @@ describe("quiz store Phase 3 high-scale optimizations", () => {
     assert.equal(getQuizSessionSnapshot(root, "bank-a")?.filters?.tagFilter, "章节A");
     assert.equal(getQuizSessionSnapshot(root, "bank-b")?.filters?.selectedTypes, undefined);
     assert.equal(getQuizSessionSnapshot(root, "bank-b")?.filters?.tagFilter, "章节B");
+  });
+
+  it("filters wrongStatus, sorts deterministically by wrong count or answered time, and clears recoveredOnly", () => {
+    const root = makeRoot();
+    importQuizBank(root, {
+      id: "wrong-sort-bank",
+      name: "错题筛选排序",
+      questions: [
+        { type: "judge", stem: "T1", answer: ["T"] },
+        { type: "judge", stem: "T2", answer: ["T"] },
+        { type: "judge", stem: "T3", answer: ["T"] },
+        { type: "judge", stem: "T4", answer: ["T"] }
+      ]
+    });
+    // q-001: 错1次后改对(recovered)；q-002: 错2次仍错(still)；q-003: 错1次仍错(still)；q-004: 未作答
+    submitQuizAnswer(root, { bankId: "wrong-sort-bank", questionId: "q-001", response: "F" });
+    submitQuizAnswer(root, { bankId: "wrong-sort-bank", questionId: "q-001", response: "T" });
+    submitQuizAnswer(root, { bankId: "wrong-sort-bank", questionId: "q-002", response: "F" });
+    submitQuizAnswer(root, { bankId: "wrong-sort-bank", questionId: "q-002", response: "F" });
+    submitQuizAnswer(root, { bankId: "wrong-sort-bank", questionId: "q-003", response: "F" });
+
+    assert.deepEqual(
+      startQuizRound(root, { bankId: "wrong-sort-bank", wrongStatus: "still", mode: "ordered" }).questionIds,
+      ["q-002", "q-003"]
+    );
+    assert.deepEqual(
+      startQuizRound(root, { bankId: "wrong-sort-bank", wrongStatus: "recovered", mode: "ordered" }).questionIds,
+      ["q-001"]
+    );
+    const progress = getQuizProgressSummary(root, "wrong-sort-bank")!.records;
+    progress["q-001"].lastAnsweredAt = "2027-01-01T10:00:00.000Z";
+    progress["q-002"].lastAnsweredAt = "2027-01-01T12:00:00.000Z";
+    progress["q-003"].lastAnsweredAt = "2027-01-01T11:00:00.000Z";
+    const qs = getQuizBankDetail(root, "wrong-sort-bank")!.questions;
+    assert.deepEqual(
+      buildQuizRound("wrong-sort-bank", qs, { progress, wrongStatus: "all", sortBy: "wrong-desc", mode: "random" }).questionIds,
+      ["q-002", "q-003", "q-001"]
+    );
+    assert.deepEqual(
+      buildQuizRound("wrong-sort-bank", qs, { progress, sortBy: "recent-desc", mode: "random" }).questionIds,
+      ["q-002", "q-003", "q-001", "q-004"]
+    );
+    assert.deepEqual(
+      buildQuizRound("wrong-sort-bank", qs, { progress, sortBy: "recent-asc", mode: "random" }).questionIds,
+      ["q-001", "q-003", "q-002", "q-004"]
+    );
+
+    const cleared = clearQuizWrongBook(root, { bankId: "wrong-sort-bank", recoveredOnly: true });
+    assert.deepEqual(cleared, { cleared: 1, remaining: 2 });
+    assert.deepEqual(getQuizProgressSummary(root, "wrong-sort-bank")!.wrongQuestionIds, ["q-002", "q-003"]);
   });
 });

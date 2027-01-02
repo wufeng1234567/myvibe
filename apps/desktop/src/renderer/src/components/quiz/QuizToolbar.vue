@@ -21,7 +21,7 @@
           class="btn btn-sm quiz-wrong-btn"
           :class="{ 'is-wrong-active': wrongOnlyActive }"
           :disabled="!wrongOnlyActive && wrongCount === 0"
-          :title="wrongOnlyActive ? '点击退出错题专练并回到正常抽题' : wrongCount > 0 ? '只抽本库最近一次答错的题目' : '暂无错题'"
+          :title="wrongOnlyActive ? '点击退出错题专练并回到正常抽题' : wrongCount > 0 ? '只刷错题本中的题目' : '暂无错题'"
           @click="onBeginRound(!wrongOnlyActive)"
         >{{ wrongOnlyActive ? `错题专练 (${queueCount}) ×` : `刷错题 (${wrongCount})` }}</button>
 
@@ -128,6 +128,29 @@
         <option v-if="tagFilter && !availableTags.includes(tagFilter)" :value="tagFilter">{{ tagFilter }}</option>
         <option v-for="t in availableTags" :key="t" :value="t">{{ t }}</option>
       </select>
+      <select
+        v-if="wrongCount > 0 || Boolean(wrongFilter)"
+        :value="wrongFilter || ''"
+        class="quiz-select"
+        aria-label="错题筛选"
+        @change="emit('set-wrong-filter', ($event.target as HTMLSelectElement).value as WrongFilterValue)"
+      >
+        <option value="">{{ wrongOnlyActive ? `全部错题 (${wrongCount})` : "错题：全部" }}</option>
+        <option v-if="!wrongOnlyActive" value="all">错题本 ({{ wrongCount }})</option>
+        <option value="still">仍答错 ({{ wrongStillCount ?? 0 }})</option>
+        <option value="recovered">已改对 ({{ wrongRecoveredCount ?? 0 }})</option>
+      </select>
+      <select
+        :value="sortBy || ''"
+        class="quiz-select"
+        aria-label="排序方式"
+        @change="emit('set-sort-by', ($event.target as HTMLSelectElement).value as RoundSortValue)"
+      >
+        <option value="">默认排序</option>
+        <option value="wrong-desc">错次最多</option>
+        <option value="recent-desc">最近作答</option>
+        <option value="recent-asc">最早作答</option>
+      </select>
       <label class="quiz-check"><input type="checkbox" :checked="untouchedOnly" @change="emit('toggle-untouched')" />仅未答</label>
       <label class="quiz-check"><input type="checkbox" :checked="favoriteOnly" @change="emit('toggle-favorite')" />仅收藏</label>
       <label v-if="(missingAnswerCount ?? 0) > 0 || missingAnswerOnly" class="quiz-check">
@@ -146,7 +169,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { QuizQuestionType } from "@myvibe/core";
-import type { AnswerModeValue } from "./quizBridge.js";
+import type { AnswerModeValue, RoundSortValue, WrongFilterValue } from "./quizBridge.js";
 import type { ExamCountdown } from "./quizExamAndExport.js";
 
 const props = defineProps<{
@@ -172,6 +195,10 @@ const props = defineProps<{
   typeOptions?: Array<{ value: QuizQuestionType; label: string; count: number }>;
   tagFilter: string;
   availableTags: string[];
+  wrongFilter?: WrongFilterValue;
+  wrongStillCount?: number;
+  wrongRecoveredCount?: number;
+  sortBy?: RoundSortValue;
   untouchedOnly: boolean;
   favoriteOnly: boolean;
   missingAnswerOnly?: boolean;
@@ -185,6 +212,8 @@ const emit = defineEmits<{
   (e: "set-view-mode", mode: "waterfall" | "single"): void;
   (e: "toggle-type", type: QuizQuestionType): void;
   (e: "set-tag", tag: string): void;
+  (e: "set-wrong-filter", value: WrongFilterValue): void;
+  (e: "set-sort-by", value: RoundSortValue): void;
   (e: "toggle-untouched"): void;
   (e: "toggle-favorite"): void;
   (e: "toggle-missing"): void;
@@ -223,6 +252,8 @@ const keywordModel = computed({
 });
 const activeFilterCount = computed(() => props.selectedTypes.length
   + (props.tagFilter ? 1 : 0)
+  + (props.wrongFilter ? 1 : 0)
+  + (props.sortBy ? 1 : 0)
   + (props.untouchedOnly ? 1 : 0)
   + (props.favoriteOnly ? 1 : 0)
   + (props.missingAnswerOnly ? 1 : 0)

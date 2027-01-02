@@ -18,7 +18,7 @@ import { toIpcPlain } from "../../utils/ipcPlain.js";
 import { getUiSessionState, patchUiSessionState } from "../../utils/uiSessionStore.js";
 import { nextQuizShuffleSeed, reshuffleOptionKeys } from "../quizViewHelpers.js";
 import { SELECT_QUIZ_BANK_EVENT } from "../common/globalSearchExtras.js";
-import { favoriteIdsOf, quizBridge, type AnswerModeValue } from "./quizBridge.js";
+import { favoriteIdsOf, quizBridge, type AnswerModeValue, type RoundSortValue, type WrongFilterValue } from "./quizBridge.js";
 import { applySessionSnapshot, saveSessionSnapshotChain, type SnapshotRefs } from "./quizSnapshotStore.js";
 import { openBankById, refreshBankProgress, removeBankById, runImportAction, loadBanksInto, errText, type NotifyFn } from "./quizBankActions.js";
 import { createQuizItemActions } from "./useQuizItemActions.js";
@@ -26,15 +26,16 @@ import { createQuizWrongDrill } from "./useQuizWrongDrill.js";
 import { createQuizExamAndExport, readSideCollapsed, writeSideCollapsed } from "./quizExamAndExport.js";
 import type { ImportModalRequest } from "./quizIOActions.js";
 import {
-  buildAnswerSheetGroups, fillBlankCount, fillPayloadFor, fillSlotKey,
+  buildAnswerSheetGroups, computeWrongBookStats, fillBlankCount, fillPayloadFor, fillSlotKey,
   findNextUnansweredIndex, formatElapsed, formatLastAnsweredAt, isQuestionAnswered,
-  matchesKeyword, mergePreservedRoundState, stepMatchingIndex
+  matchesKeyword, mergePreservedRoundState, questionWrongCount, questionWrongStatus, stepMatchingIndex
 } from "./quizRoundHelpers.js";
 import { useQuizKeyboard } from "./useQuizKeyboard.js";
 
 type SettingsPatch = Partial<QuizSettings> & { selectedTypes?: string[] };
 type StartReq = Parameters<Window["myvibe"]["startQuizRound"]>[0] & {
   types?: QuizQuestionType[]; tags?: string[]; favoriteOnly?: boolean; untouchedOnly?: boolean; missingAnswerOnly?: boolean;
+  wrongStatus?: "all" | "still" | "recovered"; sortBy?: "wrong-desc" | "recent-desc" | "recent-asc";
 };
 const VALID_TYPES = new Set(["single", "multiple", "judge", "fill", "short"]);
 
@@ -58,6 +59,7 @@ export function useQuizController(notify: NotifyFn) {
   const snapshotRestoreTick = ref(0); const jumpScrollTick = ref(0);
   const tagFilter = ref(""); const keyword = ref(""); const roundNotice = ref("");
   const untouchedOnly = ref(false); const favoriteOnly = ref(false); const missingAnswerOnly = ref(false);
+  const wrongFilter = ref<WrongFilterValue>(""); const sortBy = ref<RoundSortValue>("");
   const importModalOpen = ref(false); const exportModalOpen = ref(false);
   const exportDocsBusy = ref(false); const importBusy = ref(false);
   const importReceipt = ref<QuizImportResult | null>(null); const importError = ref("");
@@ -77,6 +79,9 @@ export function useQuizController(notify: NotifyFn) {
   const selectedTypes = ref<string[]>([]);
   const favoriteIds = computed(() => favoriteIdsOf(progress.value));
   const wrongBookIdSet = computed(() => new Set(progress.value?.wrongQuestionIds ?? []));
+  const wrongStats = computed(() => detail.value ? computeWrongBookStats(detail.value.questions, progress.value?.records ?? {}) : { total: 0, stillWrong: 0, recovered: 0, byType: [] });
+  const wrongCountFor = (qid: string) => questionWrongCount(progress.value?.records?.[qid]);
+  const wrongStatusFor = (qid: string) => questionWrongStatus(progress.value?.records?.[qid]);
   const selectedTypesSet = computed(() => new Set(selectedTypes.value));
   const displayKeysFor = (q: QuizQuestion) => optionKeys.value[q.id] ?? q.options.map((o) => o.key);
   const isFavorite = (qid: string) => favoriteIds.value.includes(qid);
@@ -171,6 +176,8 @@ export function useQuizController(notify: NotifyFn) {
     untouchedOnly.value = false;
     favoriteOnly.value = false;
     missingAnswerOnly.value = false;
+    wrongFilter.value = "";
+    sortBy.value = "";
   }
 
   function resetSessionState(): void {
@@ -232,7 +239,7 @@ export function useQuizController(notify: NotifyFn) {
   const snapshotRefs = (): SnapshotRefs => ({
     detail, settings, questionById, queue, optionKeys, cursor, answers, fillAnswers, outcomes, roundSeed,
     shortSubmittedIds, examStartedAt, examSubmitted, wrongOnlyActive,
-    filters: { selectedTypes, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly },
+    filters: { selectedTypes, tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, wrongFilter, sortBy },
     wrongDrill: {
       getSavedNormalRound: wrongDrill.getSavedNormalRound,
       setSavedNormalRound: wrongDrill.setSavedNormalRound,
@@ -298,7 +305,9 @@ export function useQuizController(notify: NotifyFn) {
         ...(!opts.ignoreFilters && tagFilter.value ? { tags: [tagFilter.value] } : {}),
         ...(!opts.ignoreFilters && favoriteOnly.value ? { favoriteOnly: true } : {}),
         ...(!opts.ignoreFilters && untouchedOnly.value ? { untouchedOnly: true } : {}),
-        ...(!opts.ignoreFilters && missingAnswerOnly.value ? { missingAnswerOnly: true } : {})
+        ...(!opts.ignoreFilters && missingAnswerOnly.value ? { missingAnswerOnly: true } : {}),
+        ...(!opts.ignoreFilters && wrongFilter.value ? { wrongStatus: wrongFilter.value } : {}),
+        ...(!opts.ignoreFilters && sortBy.value ? { sortBy: sortBy.value } : {})
       };
       const round = await window.myvibe.startQuizRound(toIpcPlain(req));
       if (detail.value?.meta.id !== bankId) return;
@@ -418,6 +427,8 @@ export function useQuizController(notify: NotifyFn) {
   async function toggleFavoriteFilter(): Promise<void> { favoriteOnly.value = !favoriteOnly.value; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
   async function toggleMissingFilter(): Promise<void> { missingAnswerOnly.value = !missingAnswerOnly.value; await beginRound(false, { preserveState: !isExam.value }); }
   async function setTagFilter(tag: string): Promise<void> { tagFilter.value = tag; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
+  async function setWrongFilter(val: WrongFilterValue): Promise<void> { wrongFilter.value = val; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
+  async function setSortBy(val: RoundSortValue): Promise<void> { sortBy.value = val; await beginRound(wrongOnlyActive.value, { preserveState: !isExam.value }); }
   async function onShuffleOptionsChange(): Promise<void> {
     const enabled = settings.value.shuffleOptions;
     if (!enabled) lastShuffledOptionKeys = { ...optionKeys.value };
@@ -597,6 +608,23 @@ export function useQuizController(notify: NotifyFn) {
     }
   }
 
+  async function clearRecoveredWrong(): Promise<void> {
+    if (!detail.value) return;
+    const count = wrongStats.value.recovered;
+    if (count === 0) { notify("没有已改对的错题"); return; }
+    if (typeof window.confirm === "function" && !window.confirm(`移出已改对的 ${count} 道错题？（保留答题记录与正确率）`)) return;
+    const bankId = detail.value.meta.id;
+    try {
+      const res = await quizBridge().clearQuizWrongBook(toIpcPlain({ bankId, recoveredOnly: true }));
+      if (detail.value?.meta.id !== bankId) return;
+      await refreshProgressOnly(bankId);
+      if (wrongOnlyActive.value || wrongFilter.value === "recovered") await beginRound(wrongOnlyActive.value, { preserveState: false });
+      notify(`已移出 ${res.cleared} 道已改对错题`);
+    } catch (err) {
+      notify(`操作失败：${errText(err)}`, true);
+    }
+  }
+
   async function toggleFavorite(q: QuizQuestion): Promise<void> {
     if (!detail.value) return;
     const bankId = detail.value.meta.id;
@@ -720,14 +748,14 @@ export function useQuizController(notify: NotifyFn) {
     loading, banks, selectedBankId, detail, progress, settings, roundLimit, viewMode, waterfallScrollTop, jumpScrollTick, snapshotRestoreTick, sideCollapsed,
     queue, optionKeys, cursor, answers, fillAnswers, outcomes, shortSubmittedIds, examSubmitted,
     examSubmitting, examElapsedText, examLimitMinutes, examCountdown, examAnsweredCount, examGradableCount, exportingNote, savingEdit, wrongOnlyActive, roundNotice,
-    tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
-    answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, questionById, roundQuestions, currentQuestion, visibleEntries,
+    tagFilter, keyword, untouchedOnly, favoriteOnly, missingAnswerOnly, wrongFilter, sortBy, missingAnswerCount, roundMissingCount, importModalOpen, exportModalOpen, exportDocsBusy, importBusy, importReceipt, importError, editingQuestion,
+    answerMode, isExam, isReview, selectedTypes, selectedTypesSet, favoriteIds, wrongStats, questionById, roundQuestions, currentQuestion, visibleEntries,
     showSummary, roundAnsweredCount, roundCorrect, roundWrong, roundAccuracy, shortPendingAssess, availableTags, availableBaseTypes, effectiveSelectedTypes, answerSheetGroups, lastAnsweredText,
     init, reloadBanks, selectBank, removeBank, renameBank, beginRound, redrawRound, retryRoundWrong, setAnswerMode, setViewMode, saveRoundLimit, setExamLimitMinutes,
-    toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, onShuffleOptionsChange, onShuffleQuestionsChange,
-    displayKeysFor, isFavorite, isInWrongBook, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
+    toggleTypeFilter, toggleUntouchedFilter, toggleFavoriteFilter, toggleMissingFilter, setTagFilter, setWrongFilter, setSortBy, onShuffleOptionsChange, onShuffleQuestionsChange,
+    displayKeysFor, isFavorite, isInWrongBook, wrongCountFor, wrongStatusFor, hasShortSubmitted, canSubmitFor, toggleOptionFor, updateFill, updateBlank,
     submitAnswerFor, submitShortAnswer, redoShort, redoQuestion, selfAssessShort, submitExam, toggleFavorite,
-    removeFromWrongBook, clearAllWrongBook,
+    removeFromWrongBook, clearAllWrongBook, clearRecoveredWrong,
     saveEditedQuestion, deleteQuestion, exportBankJson, handleExportDocuments, clearImportFeedback, handleImportRequest, exportMistakes, clearProgress,
     nextQuestion, prevQuestion, jumpToQuestion, jumpNextUnanswered, clearAllFilters, syncWaterfallView, flushPendingSnapshot
   };

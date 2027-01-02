@@ -9,7 +9,9 @@ import type {
   QuizProgressRecord,
   QuizQuestion,
   QuizQuestionType,
-  QuizRound
+  QuizRound,
+  QuizRoundSort,
+  QuizWrongFilter
 } from "../schemas/index.js";
 
 /** 生成一个 32 位随机种子（非 0） */
@@ -48,6 +50,10 @@ export interface BuildQuizRoundOptions {
   limit?: number;
   /** 只抽错题本里的题（答错自动进入，重答对不自动移除，须手动移出） */
   wrongOnly?: boolean;
+  /** 按错题本状态筛选（all=全部错题本；still=最近仍答错；recovered=曾错但已改对） */
+  wrongStatus?: QuizWrongFilter;
+  /** 排序方式（设置后跳过随机洗牌，按确定性顺序排列） */
+  sortBy?: QuizRoundSort;
   /** 只抽指定题型（空数组/缺省=不限题型） */
   types?: QuizQuestionType[];
   /** 只抽带指定标签之一的题（不区分大小写；空数组/缺省=不限标签） */
@@ -73,6 +79,28 @@ export function isQuestionInWrongBook(rec: QuizProgressRecord | undefined): bool
   return rec.lastCorrect === false;
 }
 
+/** 计算某题累计答错次数（主观题未自评的当次提交不计为错误） */
+export function getQuestionWrongCount(rec: QuizProgressRecord | undefined): number {
+  if (!rec) return 0;
+  const gradedAttempts = rec.lastCorrect === null ? Math.max(0, rec.attempts - 1) : rec.attempts;
+  if (gradedAttempts <= 0) return rec.lastCorrect === false ? 1 : 0;
+  const diff = gradedAttempts - rec.correctCount;
+  if (diff > 0) return diff;
+  return rec.lastCorrect === false ? 1 : 0;
+}
+
+/** 判定某题错题状态：still=最近仍答错，recovered=错题本内且已改对，none=不在错题本 */
+export function getQuestionWrongStatus(rec: QuizProgressRecord | undefined): "still" | "recovered" | "none" {
+  if (!rec || !isQuestionInWrongBook(rec)) return "none";
+  return rec.lastCorrect === true ? "recovered" : "still";
+}
+
+function parseAnsweredTs(rec: QuizProgressRecord | undefined): number {
+  if (!rec?.lastAnsweredAt) return 0;
+  const ts = Date.parse(rec.lastAnsweredAt);
+  return Number.isFinite(ts) ? ts : 0;
+}
+
 /**
  * 生成一轮刷题：保证题号不重复、恰好覆盖候选池（受 limit 约束）。
  * 返回的 optionKeys 必须被 UI 用来展示选项，否则选项乱序不生效。
@@ -95,8 +123,14 @@ export function buildQuizRound(
   }
 
   let pool = [...deduped].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  if (options.wrongOnly) {
-    pool = pool.filter((q) => isQuestionInWrongBook(options.progress?.[q.id]));
+  if (options.wrongOnly || options.wrongStatus) {
+    pool = pool.filter((q) => {
+      const rec = options.progress?.[q.id];
+      if (!isQuestionInWrongBook(rec)) return false;
+      if (options.wrongStatus === "still") return getQuestionWrongStatus(rec) === "still";
+      if (options.wrongStatus === "recovered") return getQuestionWrongStatus(rec) === "recovered";
+      return true;
+    });
   }
   const typeSet = new Set((options.types ?? []).filter(Boolean));
   if (typeSet.size > 0) pool = pool.filter((q) => typeSet.has(q.type));
@@ -118,7 +152,26 @@ export function buildQuizRound(
   if (options.missingAnswerOnly) {
     pool = pool.filter((q) => q.answer.length === 0);
   }
-  if (mode === "random") {
+  if (options.sortBy) {
+    pool.sort((a, b) => {
+      const ra = options.progress?.[a.id];
+      const rb = options.progress?.[b.id];
+      if (options.sortBy === "wrong-desc") {
+        const wc = getQuestionWrongCount(rb) - getQuestionWrongCount(ra);
+        if (wc !== 0) return wc;
+        const ts = parseAnsweredTs(rb) - parseAnsweredTs(ra);
+        if (ts !== 0) return ts;
+      } else if (options.sortBy === "recent-desc") {
+        const ts = parseAnsweredTs(rb) - parseAnsweredTs(ra);
+        if (ts !== 0) return ts;
+      } else if (options.sortBy === "recent-asc") {
+        const ta = parseAnsweredTs(ra) || Number.MAX_SAFE_INTEGER;
+        const tb = parseAnsweredTs(rb) || Number.MAX_SAFE_INTEGER;
+        if (ta !== tb) return ta - tb;
+      }
+      return a.order - b.order || a.id.localeCompare(b.id);
+    });
+  } else if (mode === "random") {
     const blocks: QuizQuestion[][] = [];
     const blockByGroup = new Map<string, QuizQuestion[]>();
     for (const q of pool) {

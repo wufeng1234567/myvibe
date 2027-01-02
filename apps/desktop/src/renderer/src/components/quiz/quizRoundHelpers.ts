@@ -2,12 +2,13 @@
  * 刷题纯函数辅助：多空填空读写、已答统计、展示字母映射、多选三态、
  * 关键词过滤与错题经验笔记 Markdown 生成。全部无副作用、可单测。
  */
-import { QUIZ_ANSWER_GROUP_ORDER, isTypeOrSubtypeTag } from "@myvibe/core/browser";
+import { QUIZ_ANSWER_GROUP_ORDER, QUIZ_BASE_TYPE_SHORT_LABELS, isTypeOrSubtypeTag } from "@myvibe/core/browser";
 import type {
   QuizAnswerOutcome,
   QuizOption,
   QuizProgressRecord,
-  QuizQuestion
+  QuizQuestion,
+  QuizQuestionType
 } from "@myvibe/core";
 import { displayLetterAt, questionTypeKind, typeLabelFor } from "../quizViewHelpers.js";
 
@@ -16,6 +17,58 @@ export interface WeakTagInsight {
   wrong: number;
   answered: number;
   accuracy: number;
+}
+
+export interface WrongBookStats {
+  total: number;
+  stillWrong: number;
+  recovered: number;
+  byType: Array<{ type: QuizQuestionType; label: string; count: number }>;
+}
+
+function isWrongRecord(rec: QuizProgressRecord | undefined): boolean {
+  if (!rec) return false;
+  return typeof rec.inWrongBook === "boolean" ? rec.inWrongBook : rec.lastCorrect === false;
+}
+
+/** 计算单题累计答错次数（主观题未自评的当次提交不计为错误） */
+export function questionWrongCount(rec: QuizProgressRecord | undefined): number {
+  if (!rec) return 0;
+  const gradedAttempts = rec.lastCorrect === null ? Math.max(0, rec.attempts - 1) : rec.attempts;
+  if (gradedAttempts <= 0) return rec.lastCorrect === false ? 1 : 0;
+  const diff = gradedAttempts - rec.correctCount;
+  if (diff > 0) return diff;
+  return rec.lastCorrect === false ? 1 : 0;
+}
+
+/** 判定单题错题状态：still=仍答错，recovered=错题本内已改对，none=不在错题本 */
+export function questionWrongStatus(rec: QuizProgressRecord | undefined): "still" | "recovered" | "none" {
+  if (!rec || !isWrongRecord(rec)) return "none";
+  return rec.lastCorrect === true ? "recovered" : "still";
+}
+
+/** 聚合错题本总量、仍答错/已改对拆分与题型分布 */
+export function computeWrongBookStats(
+  questions: readonly QuizQuestion[],
+  progressRecords: Record<string, QuizProgressRecord>
+): WrongBookStats {
+  let total = 0;
+  let stillWrong = 0;
+  let recovered = 0;
+  const counts = new Map<QuizQuestionType, number>();
+  for (const q of questions) {
+    const status = questionWrongStatus(progressRecords[q.id]);
+    if (status === "none") continue;
+    total += 1;
+    if (status === "recovered") recovered += 1;
+    else stillWrong += 1;
+    counts.set(q.type, (counts.get(q.type) ?? 0) + 1);
+  }
+  const order: QuizQuestionType[] = ["single", "multiple", "judge", "fill", "short"];
+  const byType = order
+    .map((type) => ({ type, label: QUIZ_BASE_TYPE_SHORT_LABELS[type], count: counts.get(type) ?? 0 }))
+    .filter((item) => item.count > 0);
+  return { total, stillWrong, recovered, byType };
 }
 
 /** 按知识点标签聚合已答与错题统计，忽略通用题型标签，返回最薄弱的前 maxTags 项 */

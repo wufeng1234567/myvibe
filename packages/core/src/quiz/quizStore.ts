@@ -719,6 +719,8 @@ export function startQuizRound(root: string, payload: StartQuizRoundPayload): Qu
     mode: payload.mode ?? (settings.shuffleQuestions ? "random" : "ordered"),
     limit: payload.limit,
     wrongOnly: payload.wrongOnly,
+    wrongStatus: payload.wrongStatus,
+    sortBy: payload.sortBy,
     seed: payload.seed,
     shuffleOptions: payload.shuffleOptions ?? settings.shuffleOptions,
     types: payload.types,

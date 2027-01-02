@@ -6,7 +6,7 @@
 import type { Ref } from "vue";
 import type { QuizAnswerOutcome, QuizBankDetail, QuizQuestion, QuizSessionSnapshot, QuizSettings } from "@myvibe/core";
 import { toIpcPlain } from "../../utils/ipcPlain.js";
-import { toSnapshotWithExtras, type QuizSnapshotFilters, type QuizSavedNormalRound, type SnapshotExtras } from "./quizBridge.js";
+import { toSnapshotWithExtras, type QuizSnapshotFilters, type QuizSavedNormalRound, type RoundSortValue, type SnapshotExtras, type WrongFilterValue } from "./quizBridge.js";
 import { reconcileSnapshotAnswers, reconcileSnapshotOptionKeys, reconcileSnapshotOutcomes } from "./quizRoundHelpers.js";
 
 export interface SnapshotFilterRefs {
@@ -16,6 +16,8 @@ export interface SnapshotFilterRefs {
   untouchedOnly: Ref<boolean>;
   favoriteOnly: Ref<boolean>;
   missingAnswerOnly: Ref<boolean>;
+  wrongFilter?: Ref<WrongFilterValue>;
+  sortBy?: Ref<RoundSortValue>;
 }
 
 export interface SnapshotWrongDrillRefs {
@@ -52,7 +54,9 @@ function buildFilters(f: SnapshotFilterRefs): QuizSnapshotFilters {
     keyword: f.keyword.value,
     untouchedOnly: Boolean(f.untouchedOnly.value),
     favoriteOnly: Boolean(f.favoriteOnly.value),
-    missingAnswerOnly: Boolean(f.missingAnswerOnly.value)
+    missingAnswerOnly: Boolean(f.missingAnswerOnly.value),
+    ...(f.wrongFilter && f.wrongFilter.value ? { wrongFilter: f.wrongFilter.value } : {}),
+    ...(f.sortBy && f.sortBy.value ? { sortBy: f.sortBy.value } : {})
   };
 }
 
@@ -65,6 +69,14 @@ function applyFilters(f: SnapshotFilterRefs, raw: QuizSnapshotFilters | undefine
   f.untouchedOnly.value = Boolean(raw?.untouchedOnly);
   f.favoriteOnly.value = Boolean(raw?.favoriteOnly);
   f.missingAnswerOnly.value = Boolean(raw?.missingAnswerOnly);
+  if (f.wrongFilter) {
+    const wf = raw?.wrongFilter;
+    f.wrongFilter.value = wf === "all" || wf === "still" || wf === "recovered" ? wf : "";
+  }
+  if (f.sortBy) {
+    const sb = raw?.sortBy;
+    f.sortBy.value = sb === "wrong-desc" || sb === "recent-desc" || sb === "recent-asc" ? sb : "";
+  }
 }
 
 export function buildSessionSnapshot(s: SnapshotRefs): QuizSessionSnapshot | null {

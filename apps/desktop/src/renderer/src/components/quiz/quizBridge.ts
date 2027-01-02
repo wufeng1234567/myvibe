@@ -55,8 +55,11 @@ export interface QuizBridgeExtras {
   exportQuizBank(payload: { bankId: string; embedImages?: boolean }): Promise<QuizExportBankResult>;
   exportQuizDocuments(payload: QuizExportBatchPayload): Promise<QuizExportBatchResult>;
   updateQuizBankMeta(payload: { bankId: string; name?: string; description?: string; tags?: string[] }): Promise<QuizBankMeta>;
-  clearQuizWrongBook(payload: { bankId: string; questionId?: string }): Promise<QuizClearWrongResult>;
+  clearQuizWrongBook(payload: { bankId: string; questionId?: string; recoveredOnly?: boolean }): Promise<QuizClearWrongResult>;
 }
+
+export type WrongFilterValue = "" | "all" | "still" | "recovered";
+export type RoundSortValue = "" | "wrong-desc" | "recent-desc" | "recent-asc";
 
 /** 刷题现场快照里的筛选条件现场（与 QuizSessionSnapshotSchema.filters 对齐） */
 export interface QuizSnapshotFilters {
@@ -66,6 +69,8 @@ export interface QuizSnapshotFilters {
   untouchedOnly?: boolean;
   favoriteOnly?: boolean;
   missingAnswerOnly?: boolean;
+  wrongFilter?: WrongFilterValue;
+  sortBy?: RoundSortValue;
 }
 
 /** 错题专练前的正常轮次暂存快照（与 QuizSessionSnapshotSchema.savedNormalRound 对齐） */

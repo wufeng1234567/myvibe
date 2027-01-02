@@ -7,6 +7,7 @@ import {
   buildOptionExplainRows,
   computeSheetStatus,
   computeWeakTagInsights,
+  computeWrongBookStats,
   expectedDisplayLabels,
   findNextUnansweredIndex,
   formatElapsed,
@@ -14,6 +15,8 @@ import {
   matchesKeyword,
   mergePreservedRoundState,
   optionStateClass,
+  questionWrongCount,
+  questionWrongStatus,
   reconcileSnapshotAnswers,
   reconcileSnapshotOptionKeys,
   reconcileSnapshotOutcomes,
@@ -703,5 +706,84 @@ describe("quizRoundHelpers", () => {
       if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = prevWindow;
     }
+  });
+
+  it("computes wrong-book counts, still/recovered split, type distribution, and round-trips wrongFilter/sortBy", () => {
+    const qs = [
+      makeQuestion({ id: "q1", type: "single" }),
+      makeQuestion({ id: "q2", type: "single" }),
+      makeQuestion({ id: "q3", type: "judge", options: [{ key: "T", text: "对" }, { key: "F", text: "错" }], answer: ["T"] }),
+      makeQuestion({ id: "q4", type: "short", answer: ["参考"] })
+    ];
+    const recs: Record<string, QuizProgressRecord> = {
+      q1: { questionId: "q1", attempts: 3, correctCount: 0, lastCorrect: false, inWrongBook: true },
+      q2: { questionId: "q2", attempts: 2, correctCount: 1, lastCorrect: true, inWrongBook: true },
+      q3: { questionId: "q3", attempts: 1, correctCount: 0, lastCorrect: false, inWrongBook: true },
+      q4: { questionId: "q4", attempts: 1, correctCount: 0, lastCorrect: null }
+    };
+    assert.equal(questionWrongCount(recs.q1), 3);
+    assert.equal(questionWrongCount(recs.q2), 1);
+    assert.equal(questionWrongCount(recs.q4), 0);
+    // 主观题曾经错 1 次后重交待自评（lastCorrect===null），不得多算 1 次
+    assert.equal(
+      questionWrongCount({ questionId: "q5", attempts: 2, correctCount: 0, lastCorrect: null, inWrongBook: true }),
+      1
+    );
+    assert.equal(questionWrongStatus(recs.q1), "still");
+    assert.equal(questionWrongStatus(recs.q2), "recovered");
+    assert.equal(questionWrongStatus(recs.q4), "none");
+    assert.deepEqual(computeWrongBookStats(qs, recs), {
+      total: 3,
+      stillWrong: 2,
+      recovered: 1,
+      byType: [
+        { type: "single", label: "单选", count: 2 },
+        { type: "judge", label: "判断", count: 1 }
+      ]
+    });
+
+    const detail: QuizBankDetail = {
+      meta: { id: "bank-w", name: "bank-w", description: "", sourceFile: "", tags: [], questionCount: 4, createdAt: "2027-01-01T00:00:00Z", updatedAt: "2027-01-01T00:00:00Z" },
+      questions: qs
+    };
+    const mkRefs = (): SnapshotRefs => ({
+      detail: shallowRef<QuizBankDetail | null>(detail),
+      settings: ref<QuizSettings>({ shuffleQuestions: false, shuffleOptions: false, answerMode: "practice", viewMode: "waterfall", roundLimit: 0, selectedTypes: [], lastBankId: "bank-w" }),
+      questionById: ref(new Map(qs.map((q) => [q.id, q]))),
+      queue: ref(["q1", "q2", "q3"]),
+      optionKeys: ref({}),
+      cursor: ref(0),
+      answers: ref({}),
+      fillAnswers: ref({}),
+      outcomes: ref({}),
+      roundSeed: ref(1),
+      shortSubmittedIds: ref([]),
+      examStartedAt: ref(""),
+      examSubmitted: ref(false),
+      wrongOnlyActive: ref(true),
+      filters: {
+        selectedTypes: ref([]),
+        tagFilter: ref(""),
+        keyword: ref(""),
+        untouchedOnly: ref(false),
+        favoriteOnly: ref(false),
+        missingAnswerOnly: ref(false),
+        wrongFilter: ref<"still">("still"),
+        sortBy: ref<"wrong-desc">("wrong-desc")
+      }
+    });
+    const src = mkRefs();
+    const snap = buildSessionSnapshot(src)!;
+    assert.equal(snap.filters?.wrongFilter, "still");
+    assert.equal(snap.filters?.sortBy, "wrong-desc");
+    const dst = mkRefs();
+    dst.filters!.wrongFilter!.value = "";
+    dst.filters!.sortBy!.value = "";
+    applySessionSnapshot(snap, dst);
+    assert.equal(dst.filters!.wrongFilter!.value, "still");
+    assert.equal(dst.filters!.sortBy!.value, "wrong-desc");
+    applySessionSnapshot({ ...snap, filters: {} }, dst);
+    assert.equal(dst.filters!.wrongFilter!.value, "");
+    assert.equal(dst.filters!.sortBy!.value, "");
   });
 });

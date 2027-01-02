@@ -119,6 +119,14 @@ export type QuizProgressRecord = z.infer<typeof QuizProgressRecordSchema>;
 export const QuizAnswerModeSchema = z.enum(["practice", "exam", "review"]);
 export type QuizAnswerMode = z.infer<typeof QuizAnswerModeSchema>;
 
+/** 错题状态筛选（all=全部错题本；still=最近仍答错；recovered=曾错但最近已改对） */
+export const QuizWrongFilterSchema = z.enum(["all", "still", "recovered"]);
+export type QuizWrongFilter = z.infer<typeof QuizWrongFilterSchema>;
+
+/** 轮次排序方式（缺省=遵循随机/原序；非缺省时按确定性顺序排列） */
+export const QuizRoundSortSchema = z.enum(["wrong-desc", "recent-desc", "recent-asc"]);
+export type QuizRoundSort = z.infer<typeof QuizRoundSortSchema>;
+
 /** 刷题设置（持久化到 quiz/settings.json） */
 export const QuizSettingsSchema = z.object({
   shuffleQuestions: z.boolean().default(true),
@@ -176,7 +184,7 @@ export const QuizSessionSnapshotSchema = z.object({
   touchedIds: z.array(z.string()).optional(),
   /** 瀑布流滚动条位置（px） */
   waterfallScrollTop: z.number().int().min(0).optional(),
-  /** 本库筛选条件现场（含题型筛选，严格按题库隔离） */
+  /** 本库筛选条件现场（含题型筛选、错题状态与排序，严格按题库隔离） */
   filters: z
     .object({
       selectedTypes: z.array(z.string().min(1).max(40)).optional(),
@@ -184,7 +192,9 @@ export const QuizSessionSnapshotSchema = z.object({
       keyword: z.string().optional(),
       untouchedOnly: z.boolean().optional(),
       favoriteOnly: z.boolean().optional(),
-      missingAnswerOnly: z.boolean().optional()
+      missingAnswerOnly: z.boolean().optional(),
+      wrongFilter: QuizWrongFilterSchema.optional(),
+      sortBy: QuizRoundSortSchema.optional()
     })
     .optional(),
   cursor: z.number().int().min(0).default(0),
